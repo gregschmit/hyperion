@@ -19,7 +19,7 @@ DHCPv6Client=always
 [DHCPv6]
 # Ask for the same /59 each time, so the LAN's addresses and the AAAA records stay right when the
 # gateway has forgotten this router (e.g. after it restarts). Only a hint; the gateway decides.
-PrefixDelegationHint=2603:300a:2161:caa0::/59
+PrefixDelegationHint=2603:300a:2161:ca80::/59
 # Keep the prefix across reboots (RFC 9096), and keep our own hostname.
 SendRelease=no
 UseHostname=no
