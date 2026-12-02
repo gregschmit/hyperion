@@ -37,8 +37,10 @@ that has client device isolation on. Then check that:
 - `networkctl` shows every link configured. Power-cycle the modem of an uplink that gets no
   address.
 - `ip -6 route show type unreachable proto dhcp` shows the prefix that the Comcast gateway
-  delegated, e.g. `2603:300a:2161:cae0::/59`: `lan` and `guest6` take its first two /64s. If it
-  changes, update the LAN's /64 in `nginx/conf.d/unifi.schmit.net.conf`, and the AAAA records.
+  delegated, e.g. `2603:300a:2161:cae0::/59`: `lan` and `guest6` take its first two /64s. `wan6`
+  asks for the one in `PrefixDelegationHint=` (see `20-wan6.network`), but the gateway decides. If
+  it changes, update that hint, the LAN's /64 in `nginx/conf.d/unifi.schmit.net.conf`, and the
+  AAAA records.
 - LAN clients and guests get addresses, and reach the internet over IPv6 (e.g.
   `curl -6 -I https://ipv6.google.com`). Guests don't reach the LAN.
 - nginx got its certificates (see `/var/log/nginx/error.log`).
