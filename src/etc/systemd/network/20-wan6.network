@@ -1,28 +1,21 @@
-# IPv6 uplink (Comcast): take the default route from the ISP's router advertisements, and ask for
-# a delegated prefix (DHCPv6-PD), so the ISP routes it here. IPv6 isn't NATed.
+# IPv6 uplink (Comcast): take the default route and an address from the ISP's router
+# advertisements. IPv6 isn't NATed.
 #
-# Comcast's gateway routes both of my /56s (2603:300a:2161:ca00::/56 and cb00::/56) to itself, uses
-# ca00::/64 for its own LAN (this link), and delegates a smaller prefix to routers behind it, e.g.
-# cae0::/59. lan and guest6 take its first two /64s, whatever it is (see 20-lan.network and
-# 20-guest6.network).
+# Comcast routes my /56 (2603:300a:2161:ca00::/56) to its gateway, which puts all of it on its own
+# LAN (this link): it advertises ca00::/64 there, and looks for any other address of the /56 by
+# neighbor discovery, as if the host were on this link. lan and guest6 each have a /64 of it (see
+# 20-lan.network and 20-guest6.network), and ndppd answers the gateway for them (see
+# /etc/ndppd.conf). The gateway routes a prefix here only by DHCPv6 prefix delegation: a /59, which
+# it stops routing when it restarts, and gives out as another one when asked again.
 [Match]
 Name=wan6
 
 [Network]
-DHCP=ipv6
 IPv6AcceptRA=yes
 
 [IPv6AcceptRA]
-# Ask for a prefix even if the RA doesn't set the "managed" flag.
-DHCPv6Client=always
-
-[DHCPv6]
-# Ask for the same /59 each time, so the LAN's addresses and the AAAA records stay right when the
-# gateway has forgotten this router (e.g. after it restarts). Only a hint; the gateway decides.
-PrefixDelegationHint=2603:300a:2161:ca80::/59
-# Keep the prefix across reboots (RFC 9096), and keep our own hostname.
-SendRelease=no
-UseHostname=no
+# The advertisements say to ask the gateway's DHCPv6 server for more. It has nothing we need.
+DHCPv6Client=no
 
 [Link]
 # Don't hold up boot when the ISP is down; dnsmasq waits for network-online.target.

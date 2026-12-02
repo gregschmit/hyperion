@@ -1,25 +1,20 @@
-# Guest network for IPv6 only: VLAN 21 on lan, with the second /64 of the delegated prefix and the
-# router at ::1 in it (lan has the first; see 20-lan.network). dnsmasq sends the router
-# advertisements that guests configure their addresses from (SLAAC; see dnsmasq.d/guest.conf),
-# nftables.conf lets guests reach the internet but nothing local, and /usr/local/sbin/guest-shaper
-# limits their bandwidth.
+# Guest network for IPv6 only: VLAN 21 on lan, with a /64 of the ISP's /56 and the router at ::1 in
+# it (like lan; see 20-lan.network). dnsmasq sends the router advertisements that guests configure
+# their addresses from (SLAAC; see dnsmasq.d/guest.conf), nftables.conf lets guests reach the
+# internet but nothing local, and /usr/local/sbin/guest-shaper limits their bandwidth.
 [Match]
 Name=guest6
 
 [Network]
-DHCPPrefixDelegation=yes
 # dnsmasq advertises this router here; never take an address or a route from another one.
 IPv6AcceptRA=no
 # Like lan (see 20-lan.network): configure it even with no link.
 ConfigureWithoutCarrier=yes
 
-[DHCPPrefixDelegation]
-# The second /64 of the prefix, and ::1 in it.
-SubnetId=1
-Token=::1
+[Address]
+Address=2603:300a:2161:ca02::1/64
+# Like lan (see 20-lan.network): don't wait for a link to take the address.
+DuplicateAddressDetection=none
 
 [Link]
-# Its only address comes from the delegated prefix, so don't hold up boot for it: with IPv6 off, or
-# no prefix from the ISP, it never finishes configuring. dnsmasq and nginx wait for
-# network-online.target, and dnsmasq picks up the address whenever it comes (see lan.conf).
-RequiredForOnline=no
+RequiredForOnline=no-carrier

@@ -55,9 +55,9 @@ install_packages() {
   apt-get install -o Dpkg::Options::=--force-confold $missing
 }
 
-# Hand networking from ifupdown (Debian's default) to systemd-networkd, and turn on the firewall
-# and the guest networks' bandwidth limits. The new network, and the NIC names from the .link
-# files, take effect at the next boot.
+# Hand networking from ifupdown (Debian's default) to systemd-networkd, and turn on the firewall,
+# the guest networks' bandwidth limits, and the NDP proxy. The new network, and the NIC names from
+# the .link files, take effect at the next boot.
 install_network() {
   local link mac name nic
 
@@ -75,7 +75,7 @@ install_network() {
     fi
   done
 
-  systemctl enable -q nftables guest-shaper
+  systemctl enable -q nftables guest-shaper ndppd
   if systemctl -q is-enabled systemd-networkd; then return; fi
   echo "Switching:   networking from ifupdown to systemd-networkd, at the next boot"
   if [ -f /etc/network/interfaces ]; then

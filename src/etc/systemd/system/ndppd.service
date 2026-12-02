@@ -1,0 +1,16 @@
+# The NDP proxy that brings packets for the LAN and the guests from the ISP's gateway to this
+# router; see /etc/ndppd.conf. Debian's package has only an init script, which reports success
+# when ndppd can't start; this unit takes its place.
+[Unit]
+Description=NDP proxy on wan6 for the LAN and guest networks
+After=systemd-networkd.service
+# Keep trying: ndppd stops when wan6 isn't there yet, e.g. early at boot.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/sbin/ndppd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

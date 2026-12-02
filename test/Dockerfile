@@ -8,12 +8,12 @@ COPY pkglist /tmp/pkglist
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     $(grep -v '^#' /tmp/pkglist) systemd systemd-sysv dbus udev procps \
-    kea-dhcp6-server radvd busybox ndisc6 socat tcpdump bind9-dnsutils iproute2 iperf3 \
+    radvd busybox ndisc6 socat tcpdump bind9-dnsutils iproute2 iperf3 \
   && rm -rf /var/lib/apt/lists/*
 
-# Start the router's services at boot. Kea and radvd only play the IPv6 ISP, in a namespace.
+# Start the router's services at boot. radvd only plays the IPv6 ISP, in a namespace.
 RUN systemctl enable systemd-networkd nftables dnsmasq \
-  && systemctl disable kea-dhcp6-server radvd
+  && systemctl disable radvd
 
 # The container is privileged, so it can reach the host's consoles and kernel-wide settings. Keep
 # logins off the consoles, and mask the packages' sysctl files, which set kernel.* values. Our

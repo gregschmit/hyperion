@@ -1,9 +1,10 @@
 # IPv4 uplink (Metronet): a static address in 209.173.223.176/29. The LAN shares it through NAT
 # (see /etc/nftables.conf).
 #
-# To carry IPv6 on this uplink too (no wan6), set DHCP=ipv6 and IPv6AcceptRA=yes below, copy the
-# [IPv6AcceptRA] and [DHCPv6] sections from 20-wan6.network, and change the LAN prefix in
-# 20-lan.network to the one this ISP delegates. The wan6 files can stay.
+# To carry IPv6 on this uplink too (no wan6), set IPv6AcceptRA=yes below, and number lan and guest6
+# from this ISP's prefix (see 20-lan.network). If the ISP delegates the prefix over DHCPv6, set
+# DHCP=ipv6 here too, and DHCPPrefixDelegation=yes on lan and guest6 in place of their IPv6
+# addresses. The wan6 files can stay.
 [Match]
 Name=wan4
 

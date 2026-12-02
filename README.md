@@ -28,19 +28,18 @@ reboot. If it warns that no NIC has a MAC address from a `.link` file, fix the f
 again.
 
 Before you reboot (decline `install`'s offer until then), take the old router off the LAN, and
-point `schmit.net` and the subdomains that nginx serves at `209.173.223.178` in public DNS, and
-`gregschmit.com` and `www.gregschmit.com` at `hyperion.schmit.net` on Cloudflare (see their nginx
-config for the settings). After the reboot, restart the LAN switch, so clients get new addresses
-now. In UniFi, add the guest networks (VLAN only, with IDs 20 and 21), each with a WiFi network
-that has client device isolation on. Then check that:
+point `schmit.net` and the subdomains that nginx serves at `209.173.223.178` and
+`2603:300a:2161:ca01::1` in public DNS, and `gregschmit.com` and `www.gregschmit.com` at
+`hyperion.schmit.net` on Cloudflare (see their nginx config for the settings). After the reboot,
+restart the LAN switch, so clients get new addresses now. In UniFi, add the guest networks (VLAN
+only, with IDs 20 and 21), each with a WiFi network that has client device isolation on. Then check
+that:
 
 - `networkctl` shows every link configured. Power-cycle the modem of an uplink that gets no
   address.
-- `ip -6 route show type unreachable proto dhcp` shows the prefix that the Comcast gateway
-  delegated, e.g. `2603:300a:2161:cae0::/59`: `lan` and `guest6` take its first two /64s. `wan6`
-  asks for the one in `PrefixDelegationHint=` (see `20-wan6.network`), but the gateway decides. If
-  it changes, update that hint, the LAN's /64 in `nginx/conf.d/unifi.schmit.net.conf`, and the
-  AAAA records.
+- `systemctl status ndppd` shows it running. Comcast's gateway routes none of the /56 to the
+  router: it asks on its own LAN who has each address, and ndppd answers for the /64s of `lan`
+  and `guest6` (see `ndppd.conf`). Without it, the router has IPv6 and its clients don't.
 - LAN clients and guests get addresses, and reach the internet over IPv6 (e.g.
   `curl -6 -I https://ipv6.google.com`). Guests don't reach the LAN.
 - nginx got its certificates (see `/var/log/nginx/error.log`).
@@ -59,8 +58,9 @@ To push from the server, add `gns`'s SSH key to GitHub, and run
 
 When the ISP's IPv6 is broken and dual-stack clients suffer, `ipv6 off` (or `disable`) makes them
 use IPv4, and `ipv6 on` (or `enable`) brings it back. `ipv6` alone prints which it is. Off lasts
-across reboots. It takes down `wan6`, so guests on `guest6` (IPv6-only) lose the internet. The
-public AAAA records stay, so outside clients try IPv6 first and have to fall back to IPv4.
+across reboots. It takes down `wan6`, and takes the IPv6 addresses off `lan` and `guest6`, so
+guests on `guest6` (IPv6-only) lose the internet. The public AAAA records stay, so outside clients
+try IPv6 first and have to fall back to IPv4.
 
 ## Packet sizes on wan4
 

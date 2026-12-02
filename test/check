@@ -2,8 +2,8 @@
 # shellcheck disable=SC2319 # Each check is a condition, then check $? on the next line.
 
 # Plug fake ISPs, LAN clients, guests, and a host on the old rXg's network into the router, and
-# check DHCP, SLAAC, DNS, NAT, the firewall, the guest networks and their bandwidth limits, and the
-# route to the rXg's network, and the ipv6 command. test/run runs this in the test container,
+# check DHCP, SLAAC, DNS, NAT, the NDP proxy, the firewall, the guest networks and their bandwidth
+# limits, the route to the rXg's network, and the ipv6 command. test/run runs this in the test container,
 # whose own network namespace is the router. The rest of the network is made of namespaces (veth
 # ends in parentheses):
 #
@@ -73,6 +73,17 @@ mac() {
   sed -n 's/^MACAddress=//p' "/etc/systemd/network/10-$1.link"
 }
 
+# Retry the command in $2... once a second for up to $1 seconds, until it succeeds.
+within() {
+  seconds=$1
+  shift
+  for _ in $(seq "$seconds"); do
+    "$@" && return
+    sleep 1
+  done
+  return 1
+}
+
 ## Plug in the NICs, as they would be at boot.
 
 # The router's NICs get their MAC addresses and names from the .link files (the names are
@@ -89,24 +100,26 @@ ip -n isp4 addr add 209.173.223.177/29 dev up4
 ip -n isp4 link set up4 up
 ip netns exec isp4 dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --user=root \
   --log-facility=- --log-queries --no-resolv --no-hosts --host-record=example.com,192.0.2.80 \
-  --host-record=schmit.net,209.173.223.178,2603:300a:2161:cae0::1 \
+  --host-record=schmit.net,209.173.223.178,2603:300a:2161:ca01::1 \
   --cname=unifi.schmit.net,schmit.net </dev/null >$LOG/isp4-dnsmasq.log 2>&1 &
 # Tell clients the address they connect from.
 ip netns exec isp4 socat TCP-LISTEN:7,fork,reuseaddr "SYSTEM:echo \$SOCAT_PEERADDR" \
   </dev/null >/dev/null 2>&1 &
 ip -n isp4 link set wan4 netns router
 
-# The IPv6 ISP: router advertisements without the managed flag (radvd), so the router asks for a
-# prefix only because of DHCPv6Client=always; DHCPv6 with prefix delegation and renewals every 10
-# seconds (Kea); and DNS like the IPv4 ISP. Kea delegates a /59, like Comcast's gateway (see
-# 20-wan6.network). Kea needs a link-local address to start, so skip DAD
-# and keep both veth ends here until it runs. radvd warns if the ISP doesn't route.
+# The IPv6 ISP, like Comcast's gateway: it has the router's whole /56 on its link, so it routes
+# nothing to the router, and asks on the link who has an address (see /etc/ndppd.conf). Its router
+# advertisements (radvd) offer a /64 of the /56 for the router's own address, and set the managed
+# flag, though it has no DHCPv6 server. 2001:db8::1 on its loopback stands for the internet, and
+# its DNS is like the IPv4 ISP's. radvd needs a link-local address to start, so skip DAD and keep
+# both veth ends here until it runs. radvd warns if the ISP doesn't route.
 ip netns add isp6
 ip netns exec isp6 sh -c 'echo 1 >/proc/sys/net/ipv6/conf/all/forwarding'
 ip netns exec isp6 sh -c 'echo 0 >/proc/sys/net/ipv6/conf/default/accept_dad'
 ip -n isp6 link set lo up
+ip -n isp6 addr add 2001:db8::1/128 dev lo
 ip -n isp6 link add up6 type veth peer name wan6 address "$(mac wan6)"
-ip -n isp6 addr add 2001:db8::1/64 dev up6
+ip -n isp6 addr add 2603:300a:2161:ca00::1/56 dev up6
 ip -n isp6 link set up6 up
 ip -n isp6 link set wan6 up
 for _ in $(seq 50); do
@@ -116,51 +129,21 @@ done
 cat >$LOG/radvd.conf <<EOF
 interface up6 {
   AdvSendAdvert on;
-  AdvManagedFlag off;
+  AdvManagedFlag on;
+  AdvOtherConfigFlag on;
   MinRtrAdvInterval 3;
   MaxRtrAdvInterval 10;
-  prefix 2001:db8::/64 {};
+  prefix 2603:300a:2161:ca00::/64 {};
 };
 EOF
 ip netns exec isp6 radvd -n -C $LOG/radvd.conf -p $LOG/radvd.pid -m stderr \
   </dev/null >$LOG/isp6-radvd.log 2>&1 &
-cat >$LOG/kea-dhcp6.conf <<EOF
-{
-  "Dhcp6": {
-    "interfaces-config": { "interfaces": [ "up6" ] },
-    "server-id": { "type": "LL", "persist": false },
-    "lease-database": { "type": "memfile", "persist": false },
-    "renew-timer": 10,
-    "rebind-timer": 20,
-    "preferred-lifetime": 300,
-    "valid-lifetime": 600,
-    "subnet6": [ {
-      "id": 1,
-      "subnet": "2001:db8::/64",
-      "interface": "up6",
-      "pools": [ { "pool": "2001:db8::1000-2001:db8::1fff" } ],
-      "pd-pools": [ { "prefix": "2603:300a:2161:cae0::", "prefix-len": 59, "delegated-len": 59 } ]
-    } ],
-    "loggers": [ {
-      "name": "kea-dhcp6",
-      "output-options": [ { "output": "stdout" } ],
-      "severity": "INFO"
-    } ]
-  }
-}
-EOF
-ip netns exec isp6 env KEA_PIDFILE_DIR=$LOG KEA_LOCKFILE_DIR=none kea-dhcp6 -c $LOG/kea-dhcp6.conf \
-  </dev/null >$LOG/isp6-kea.log 2>&1 &
 ip netns exec isp6 dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --user=root \
   --log-facility=- --log-queries --no-resolv --no-hosts --host-record=example.com,192.0.2.80 \
-  --host-record=schmit.net,209.173.223.178,2603:300a:2161:cae0::1 \
+  --host-record=schmit.net,209.173.223.178,2603:300a:2161:ca01::1 \
   --cname=unifi.schmit.net,schmit.net </dev/null >$LOG/isp6-dnsmasq.log 2>&1 &
 ip netns exec isp6 socat TCP6-LISTEN:7,fork,reuseaddr "SYSTEM:echo \$SOCAT_PEERADDR" \
   </dev/null >/dev/null 2>&1 &
-for _ in $(seq 50); do
-  grep -q DHCP6_STARTED $LOG/isp6-kea.log && break
-  sleep 0.1
-done
 ip -n isp6 link set wan6 netns router
 
 # The upstream DNS servers that lan.conf names live on the ISPs' loopbacks.
@@ -219,9 +202,7 @@ fi
 failed=$(systemctl list-units --failed --plain --no-legend | cut -d' ' -f1 | tr '\n' ' ')
 [ "$state" = running ]
 check $? "systemd booted: $state" || echo "      failed units: $failed"
-# guest6 waits for a link: its only address comes from the delegated prefix. It doesn't hold up
-# boot either (see RequiredForOnline= in 20-guest6.network); "guest6 has ..." below checks it.
-for nic in lan guest4 rxg; do
+for nic in lan guest4 guest6 rxg; do
   networkctl list --no-legend $nic | grep -q "no-carrier *configured"
   check $? "$nic is configured with no link"
 done
@@ -254,6 +235,9 @@ for unit in systemd-networkd nftables dnsmasq; do
   systemctl -q is-active $unit
   check $? "$unit is active"
 done
+# ndppd starts again and again until wan6 is there.
+within 10 systemctl -q is-active ndppd
+check $? "ndppd is active"
 # Warnings name the file and line, e.g. "/etc/systemd/network/20-lan.network:16: Unknown key".
 warning='/etc/systemd/network/[^ ]*:[0-9]*:'
 warnings=$(journalctl -b -q -u systemd-networkd -p warning | grep "$warning")
@@ -281,19 +265,16 @@ check $? "IPv6 forwarding is on"
 
 ## Uplinks
 
-# The uplinks aren't required for network-online.target, so wan6 may still be waiting for its
-# prefix.
-for _ in $(seq 30); do
-  [ -n "$(ip -6 route show type unreachable proto dhcp)" ] && break
-  sleep 1
-done
+# The uplinks aren't required for network-online.target, so wan6 may still be waiting for the
+# ISP's router advertisement.
+wan6_has_route() {
+  [ -n "$(ip -6 route show default dev wan6)" ]
+}
+within 30 wan6_has_route
 wan4_ip=$(addrs -4 dev wan4)
 wan4_gw=$(ip -4 route show default dev wan4 | sed -n 's/.* via \([^ ]*\).*/\1/p')
 wan6_ip=$(addrs -6 dev wan6 scope global | head -n1)
-wan6_ll=$(addrs -6 dev wan6 scope link)
 wan6_gw=$(ip -6 route show default dev wan6 | sed -n 's/.* via \([^ ]*\).*/\1/p')
-# networkd adds an unreachable route for the delegated prefix.
-pd=$(ip -6 route show type unreachable proto dhcp | awk '{ print $2 }')
 lan_ip6=$(addrs -6 dev lan scope global)
 lan_ll=$(addrs -6 dev lan scope link)
 lan_net=$(ip -6 route show dev lan proto kernel | awk '$1 !~ /^fe80/ { print $1 }')
@@ -302,22 +283,17 @@ lan_net=$(ip -6 route show dev lan proto kernel | awk '$1 !~ /^fe80/ { print $1 
 check $? "wan4 has the static $wan4_ip, with a default route via $wan4_gw"
 [ -n "$wan6_gw" ] && [ -n "$wan6_ip" ]
 check $? "wan6 got a default route via $wan6_gw by RA, and the address $wan6_ip"
-[ "$pd" = 2603:300a:2161:cae0::/59 ]
-check $? "wan6 got the delegated prefix $pd"
 ip -4 -o addr show dev lan | grep -q " 172.31.0.1/24 "
 check $? "lan has 172.31.0.1/24"
 ip -4 -o addr show dev guest4 | grep -q " 172.31.20.1/24 " && [ -z "$(ip -6 addr show dev guest4)" ]
 check $? "guest4 has 172.31.20.1/24, and no IPv6 address"
 guest6_ip6=$(addrs -6 dev guest6 scope global)
-[ "$guest6_ip6" = 2603:300a:2161:cae1::1 ] && [ -z "$(ip -4 addr show dev guest6)" ]
+[ "$guest6_ip6" = 2603:300a:2161:ca02::1 ] && [ -z "$(ip -4 addr show dev guest6)" ]
 check $? "guest6 has $guest6_ip6, and no IPv4 address"
 ip -4 -o addr show dev rxg | grep -q " 10.255.0.2/24 " && [ -z "$(ip -6 addr show dev rxg)" ]
 check $? "rxg has 10.255.0.2/24, and no IPv6 address"
-[ "$lan_ip6" = 2603:300a:2161:cae0::1 ] && [ "$lan_net" = 2603:300a:2161:cae0::/64 ]
+[ "$lan_ip6" = 2603:300a:2161:ca01::1 ] && [ "$lan_net" = 2603:300a:2161:ca01::/64 ]
 check $? "lan has $lan_ip6 in $lan_net, and only that"
-
-# The ISP routes the delegated prefixes to the router.
-ip -n isp6 route add 2603:300a:2161:ca00::/55 via "$wan6_ll" dev up6
 
 ## LAN clients
 
@@ -442,7 +418,7 @@ done
 answer=$(dig_c1 unifi.schmit.net 172.31.0.1 | paste -sd' ')
 answer6=$(dig_c1 unifi.schmit.net 172.31.0.1 AAAA | paste -sd' ')
 [ "$answer" = "schmit.net. 209.173.223.178" ] &&
-  [ "$answer6" = "schmit.net. 2603:300a:2161:cae0::1" ]
+  [ "$answer6" = "schmit.net. 2603:300a:2161:ca01::1" ]
 check $? "c1 looks up unifi.schmit.net in public DNS: $answer, $answer6"
 # The router's own lookups go through /etc/resolv.conf, which install links to dnsmasq.
 answer=$(getent hosts example.com | awk '{ print $1 }')
@@ -457,6 +433,33 @@ check $? "c1 reaches the IPv4 ISP from wan4's address: $peer"
 peer=$(tcp c1 '[2001:db8::1]:7')
 [ "$peer" = "[$c1_ip6]" ]
 check $? "c1 reaches the IPv6 ISP from its own address: $peer"
+
+## The NDP proxy
+
+# The IPv6 ISP routes nothing to the router. It asks on its link who has c1's address, and ndppd
+# answers with the router's MAC address (see /etc/ndppd.conf).
+ip -n isp6 neigh get "$c1_ip6" dev up6 2>/dev/null | grep -q "lladdr $(mac wan6) "
+check $? "the IPv6 ISP has the router's MAC address for c1's address"
+# Only for the LAN's and the guests' /64s: not for the ISP's own, or for the rest of the /56.
+for addr in 2603:300a:2161:ca00::99 2603:300a:2161:ca03::1; do
+  ! ip netns exec isp6 ping -6 -c 1 -W 1 $addr >/dev/null 2>&1 &&
+    ! ip -n isp6 neigh get $addr dev up6 2>/dev/null | grep -q lladdr
+  check $? "the router doesn't answer the IPv6 ISP for $addr"
+done
+# Comcast's gateway forgets its neighbors when it restarts, and then asks again.
+ip -n isp6 neigh flush dev up6
+peer=$(tcp c1 '[2001:db8::1]:7')
+[ "$peer" = "[$c1_ip6]" ]
+check $? "after the IPv6 ISP forgets its neighbors, c1 still reaches it: $peer"
+# Without ndppd nobody answers the ISP, so its replies to c1 go nowhere.
+systemctl stop ndppd
+ip -n isp6 neigh flush dev up6
+[ -z "$(tcp c1 '[2001:db8::1]:7')" ]
+check $? "with ndppd stopped, c1 can't reach the IPv6 ISP"
+systemctl start ndppd
+peer=$(within 5 tcp c1 '[2001:db8::1]:7')
+[ "$peer" = "[$c1_ip6]" ]
+check $? "with ndppd started again, c1 reaches the IPv6 ISP: $peer"
 
 ## wan4's MTU
 
@@ -586,6 +589,9 @@ for port in 22 80 443; do
   [ "$(tcp isp6 "[$wan6_ip]:$port")" = router ]
   check $? "isp6 reaches the router on TCP $port"
 done
+# The AAAA records point at the router's lan address, which the ISP finds through ndppd.
+[ "$(tcp isp6 "[$lan_ip6]:443")" = router ]
+check $? "isp6 reaches the router at its lan address, $lan_ip6, on TCP 443"
 for port in 8080 11443; do
   [ -z "$(tcp isp4 "$wan4_ip:$port")" ]
   check $? "isp4 can't reach the router on TCP $port"
@@ -595,17 +601,16 @@ for port in 8080 11443; do
   check $? "c1 reaches the router on TCP $port"
 done
 # Postgres and Redis are open to the internet only for trusted clients (see nftables.conf): isp4's
-# gateway address is in the IPv4 /29, and isp6 borrows an address in the IPv6 /55.
+# address is in the IPv4 /29, and isp6's in the IPv6 /55. Their internet addresses aren't.
 ip -n isp4 addr add 198.51.100.10/32 dev lo
-ip -n isp6 addr add 2603:300a:2161:ca80::5/128 dev lo
 for port in 5432 6379; do
   [ "$(tcp isp4 "$wan4_ip:$port")" = router ]
   check $? "isp4 reaches the router on TCP $port from 209.173.223.177, a trusted client"
   [ -z "$(tcp isp4 "$wan4_ip:$port" 198.51.100.10)" ]
   check $? "isp4 can't reach the router on TCP $port from 198.51.100.10"
-  [ "$(tcp isp6 "[$wan6_ip]:$port" "[2603:300a:2161:ca80::5]")" = router ]
-  check $? "isp6 reaches the router on TCP $port from 2603:300a:2161:ca80::5, a trusted client"
-  [ -z "$(tcp isp6 "[$wan6_ip]:$port")" ]
+  [ "$(tcp isp6 "[$wan6_ip]:$port")" = router ]
+  check $? "isp6 reaches the router on TCP $port from 2603:300a:2161:ca00::1, a trusted client"
+  [ -z "$(tcp isp6 "[$wan6_ip]:$port" "[2001:db8::1]")" ]
   check $? "isp6 can't reach the router on TCP $port from 2001:db8::1"
   [ "$(tcp c1 "172.31.0.1:$port")" = router ]
   check $? "c1 reaches the router on TCP $port"
@@ -753,7 +758,7 @@ check $? "c3 gets no router advertisement, and no IPv6 address"
   [ -z "$(ip -n c4 -4 addr show dev eth0)" ]
 check $? "c4 gets no DHCP offer, and no IPv4 address"
 
-guest6_net=2603:300a:2161:cae1::/64
+guest6_net=2603:300a:2161:ca02::/64
 for c in c4 c5; do
   for _ in $(seq 10); do
     ip -n $c -6 addr show dev eth0 scope global -tentative | grep -q inet6 && break
@@ -786,14 +791,14 @@ check $? "c3 looks up example.com at 1.1.1.1: $answer"
 answer=$(ip netns exec c4 dig +short +time=2 +tries=1 @2606:4700:4700::1111 example.com 2>&1)
 [ "$answer" = 192.0.2.80 ]
 check $? "c4 looks up example.com at 2606:4700:4700::1111: $answer"
-for server in c3:172.31.20.1 c4:2603:300a:2161:cae1::1; do
+for server in c3:172.31.20.1 c4:2603:300a:2161:ca02::1; do
   ! ip netns exec "${server%%:*}" dig +time=2 +tries=1 "@${server#*:}" example.com >/dev/null
   check $? "${server%%:*} gets no DNS answer from the router at ${server#*:}"
 done
 
 # Guests reach on the router only what the internet does, at any of its addresses. That includes
 # Postgres and Redis over IPv6, though guest6's prefix is in trusted_clients_v6 (see nftables.conf).
-for server in c3:172.31.20.1 c3:172.31.0.1 "c4:[2603:300a:2161:cae1::1]" "c4:[$lan_ip6]"; do
+for server in c3:172.31.20.1 c3:172.31.0.1 "c4:[2603:300a:2161:ca02::1]" "c4:[$lan_ip6]"; do
   c=${server%%:*}
   addr=${server#*:}
   for port in 22 80 443; do
@@ -826,9 +831,9 @@ seen=$(arrives c3 209.173.223.177 isp4 "$c3_ip" 172.31.0.99)
 ip -n c3 addr del 172.31.0.99/32 dev eth0
 [ "$seen" = "$c3_ip" ]
 check $? "the router forwards what c3 sends from its own address, not from a LAN one: $seen"
-ip -n c4 addr add 2603:300a:2161:cae0::99/128 dev eth0 nodad
-seen=$(arrives c4 2001:db8::1 isp6 "$c4_ip6" 2603:300a:2161:cae0::99)
-ip -n c4 addr del 2603:300a:2161:cae0::99/128 dev eth0
+ip -n c4 addr add 2603:300a:2161:ca01::99/128 dev eth0 nodad
+seen=$(arrives c4 2001:db8::1 isp6 "$c4_ip6" 2603:300a:2161:ca01::99)
+ip -n c4 addr del 2603:300a:2161:ca01::99/128 dev eth0
 [ "$seen" = "$c4_ip6" ]
 check $? "the router forwards what c4 sends from its own address, not from a LAN one: $seen"
 
@@ -940,8 +945,8 @@ bandwidth_checks() {
   about "$rate1" 20 && about "$rate2" 20
   check $? "c4 and c5 download at once at 20 Mbit/s each: $rate1 and $rate2"
   # A device's addresses share its limit.
-  ip -n c4 addr add 2603:300a:2161:cae1::c4/64 dev eth0 nodad
-  two_downs c4 2001:db8::1 5201 c4 2001:db8::1 5202 "$c4_ip6" 2603:300a:2161:cae1::c4
+  ip -n c4 addr add 2603:300a:2161:ca02::c4/64 dev eth0 nodad
+  two_downs c4 2001:db8::1 5201 c4 2001:db8::1 5202 "$c4_ip6" 2603:300a:2161:ca02::c4
   about "$total" 20
   check $? "c4 downloads to two of its addresses at once at 20 Mbit/s in all: $rate1 + $rate2"
 
@@ -981,41 +986,11 @@ else
   echo "SKIP  bandwidth limits: this kernel has no IFB devices for guest-shaper (Debian's has)"
 fi
 
-## Renewals
-
-# The IPv6 ISP asks for renewals every 10 seconds. Wait for a few, then check that the router got
-# the replies through the firewall: its DHCPv6 address (renewed with the prefix) would have run
-# down otherwise.
-for _ in $(seq 60); do
-  [ "$(grep -c DHCP6_PD_LEASE_RENEW $LOG/isp6-kea.log)" -ge 2 ] && break
-  sleep 1
-done
-left6=$(ip -6 -o addr show dev wan6 scope global |
-  sed -n 's|.*/128 .* valid_lft \([0-9]*\)sec.*|\1|p')
-[ "${left6:-0}" -gt 580 ]
-check $? "wan6 renewed its lease: ${left6}s of 600s left"
-log=$(journalctl -b -q -u systemd-networkd)
-[ "$(echo "$log" | grep -c "wan6: DHCP: received delegated prefix")" = 1 ] &&
-  ! echo "$log" | grep -q "lease lost"
-check $? "networkd got the prefix once and lost no lease"
-
 ## Turning IPv6 off
 
-# Retry the command in $2... once a second for up to $1 seconds, until it succeeds.
-within() {
-  seconds=$1
-  shift
-  for _ in $(seq "$seconds"); do
-    "$@" && return
-    sleep 1
-  done
-  return 1
-}
-
-# wan6 is down, and neither it nor what it fed has IPv6 left.
+# wan6 is down, and neither it nor lan nor guest6 has a global IPv6 address left.
 ipv6_gone() {
-  ip -br link show wan6 | grep -q ' DOWN ' &&
-    [ -z "$(ip -6 route show default)$(ip -6 route show type unreachable proto dhcp)" ] &&
+  ip -br link show wan6 | grep -q ' DOWN ' && [ -z "$(ip -6 route show default)" ] &&
     [ -z "$(addrs -6 dev wan6 scope global)$(addrs -6 dev lan scope global)" ] &&
     [ -z "$(addrs -6 dev guest6 scope global)" ]
 }
@@ -1025,10 +1000,9 @@ c1_ip6_deprecated() {
   [ -z "$(ip -n c1 -6 -o addr show dev eth0 scope global | grep -v 'preferred_lft 0sec')" ]
 }
 
-# The prefix is back on lan and guest6, and c1 uses it again.
+# wan6 has a default route again, lan and guest6 their addresses, and c1 uses its own again.
 ipv6_back() {
-  [ "$(ip -6 route show type unreachable proto dhcp | awk '{ print $2 }')" = "$pd" ] &&
-    [ "$(addrs -6 dev lan scope global)" = "$lan_ip6" ] &&
+  wan6_has_route && [ "$(addrs -6 dev lan scope global)" = "$lan_ip6" ] &&
     [ "$(addrs -6 dev guest6 scope global)" = "$guest6_ip6" ] &&
     ip -n c1 -6 -o addr show dev eth0 scope global | grep -qv 'preferred_lft 0sec'
 }
@@ -1036,7 +1010,7 @@ ipv6_back() {
 [ "$(ipv6)" = on ]
 check $? "ipv6 prints on"
 ipv6 off >/dev/null && [ "$(ipv6)" = off ] && within 15 ipv6_gone
-check $? "ipv6 off takes down wan6, the delegated prefix, and the addresses on lan and guest6"
+check $? "ipv6 off takes down wan6, and takes the IPv6 addresses off lan and guest6"
 [ -n "$(addrs -6 dev lan scope link)" ]
 check $? "lan keeps its link-local address, to advertise the prefix as deprecated"
 within 15 c1_ip6_deprecated
@@ -1066,17 +1040,15 @@ check $? "ipv6 off again changes nothing"
 # Like a reboot: networkd reads the configs afresh.
 systemctl restart systemd-networkd && sleep 5 && ipv6_gone
 check $? "ipv6 off lasts across a networkd restart"
-# dnsmasq and nginx start after network-online.target, so with no prefix (IPv6 off, or the ISP
-# delegating none), boot mustn't wait for the links that only the prefix can configure. The
-# service waits up to 2 minutes; 10 seconds is plenty.
+# dnsmasq and nginx start after network-online.target, so with IPv6 off, boot mustn't wait for
+# wan6, or for guest6, which has no address then. The service waits up to 2 minutes; 10 seconds is
+# plenty.
 /usr/lib/systemd/systemd-networkd-wait-online --timeout=10
-check $? "IPv6 off: the network is online without the prefix, so boot doesn't wait for it" ||
+check $? "IPv6 off: the network is online, so boot doesn't wait for wan6 or guest6" ||
   networkctl list --no-legend | sed 's/^/      /'
 
 ipv6 on >/dev/null && [ "$(ipv6)" = on ] && within 60 ipv6_back
-check $? "ipv6 on brings back $pd, the addresses on lan and guest6, and c1's IPv6"
-# The ISP's route to the router went away with the link.
-ip -n isp6 route replace 2603:300a:2161:ca00::/55 via "$wan6_ll" dev up6
+check $? "ipv6 on brings back wan6, the addresses on lan and guest6, and c1's IPv6"
 c1_ip6_now=$(ip netns exec c1 cat /proc/net/if_inet6 | awk '$6 == "eth0" && $4 == "00" { print $1 }' |
   sed 's/..../&:/g; s/:$//')
 peer=$(within 15 tcp c1 '[2001:db8::1]:7')
