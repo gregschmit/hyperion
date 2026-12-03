@@ -659,6 +659,38 @@ ln -sfn $repo/src/etc/nftables.conf /etc/nftables.conf
 systemctl reload-or-restart nftables && [ "$(tcp c1 209.173.223.177:7)" = "$wan4_ip" ]
 check $? "reload-or-restart with the good file again brings routing back"
 
+# The router drops IPv6 fragments from outside the LAN, before it puts them together (see the
+# fragments chain in nftables.conf). A ping with 2000 bytes of data is two fragments each way.
+fragmented_ping() {
+  ip netns exec "$1" ping -6 -c 1 -W 1 -s 2000 "$2" >/dev/null 2>&1
+}
+# Print how many fragments the router has dropped.
+dropped() {
+  nft list chain inet hyperion fragments | sed -n 's/.*counter packets \([0-9]*\) .*/\1/p'
+}
+ip netns exec isp6 ping -6 -c 1 -W 1 "$wan6_ip" >/dev/null 2>&1 &&
+  ! fragmented_ping isp6 "$wan6_ip"
+check $? "isp6 gets an answer from the router to a ping, but not to a fragmented one"
+fragmented_ping c1 "$lan_ip6"
+check $? "c1 gets an answer from the router to a fragmented ping"
+# c1's own fragments get out. The ISP's answer is two fragments from outside.
+before=$(dropped)
+! fragmented_ping c1 2001:db8::1 && [ "$(dropped)" = $((before + 2)) ]
+check $? "c1 gets none from the IPv6 ISP: the router drops the answer's two fragments"
+# CVE-2026-139281 takes a fragment header that follows 216 bytes or more of other extension
+# headers. Send the first fragment of such a packet: two destination options headers (216 and 8
+# bytes), the fragment header (UDP, offset 0, more to come), and 16 bytes of data.
+{
+  printf '\074\032' && head -c 214 /dev/zero
+  printf '\054\000' && head -c 6 /dev/zero
+  printf '\021\000\000\001\000\000\000\001' && head -c 16 /dev/zero
+} >$LOG/fragment
+before=$(dropped)
+ip netns exec isp6 socat -u - "IP6-SENDTO:[$wan6_ip]:60" <$LOG/fragment
+sleep 0.5
+[ "$(dropped)" = $((before + 1)) ]
+check $? "the router drops a fragment that follows 224 bytes of other extension headers"
+
 ## m8r
 
 # m8r and its agents run as the m8r user (see nftables.conf). A process run as m8r here stands
@@ -810,6 +842,10 @@ for server in c3:172.31.20.1 c3:172.31.0.1 "c4:[2603:300a:2161:ca02::1]" "c4:[$l
     check $? "$c can't reach the router at $addr on TCP $port"
   done
 done
+# The router drops guests' fragments, like the internet's.
+ip netns exec c4 ping -6 -c 1 -W 1 2603:300a:2161:ca02::1 >/dev/null 2>&1 &&
+  ! fragmented_ping c4 2603:300a:2161:ca02::1
+check $? "c4 gets an answer from the router to a ping, but not to a fragmented one"
 
 # The guest networks don't reach the LAN, and the LAN doesn't reach them. (They have no protocol in
 # common with each other.) Check that client $1 can't reach client $2 at address $3.
