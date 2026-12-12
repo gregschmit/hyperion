@@ -55,7 +55,7 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
             .authorization_bearer(&token)
             .json(
                 &json!({ "url": PR_URL, "priority": "high", "note": "Ships on Friday",
-                "requested": true }),
+                "action": "review" }),
             )
             .await;
         let added = json!({
@@ -66,7 +66,7 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
             "category": REQUESTS,
             "priority": "high",
             "note": "Ships on Friday",
-            "requested": true,
+            "action": "review",
             "title": "",
             "checked_at": null,
         });
@@ -85,14 +85,14 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
                 &issue["category"],
                 &issue["priority"],
                 &issue["note"],
-                &issue["requested"]
+                &issue["action"]
             ),
             (
                 &json!(2),
                 &json!(ISSUES),
                 &json!("medium"),
                 &json!(""),
-                &json!(false)
+                &json!("")
             )
         );
 
@@ -111,6 +111,18 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
                 json!({ "url": ISSUE_URL, "priority": "low" }),
                 "The priority is medium, high or urgent.",
             ),
+            (
+                json!({ "url": ISSUE_URL, "action": "review" }),
+                "Only PRs/MRs can be reviewed.",
+            ),
+            (
+                json!({ "url": PR_URL, "action": "triage" }),
+                "Only issues can be triaged.",
+            ),
+            (
+                json!({ "url": ISSUE_URL, "action": "ship" }),
+                "The action must be triage, review, work or blank.",
+            ),
         ] {
             let res = request
                 .post(items)
@@ -120,29 +132,79 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
             assert_eq!(answer(&res), bad_request(why), "{body}");
         }
 
-        // The same URL again changes the item that's there.
+        // A supplied action must be a string. A JSON null is ambiguous on a partial update.
+        for value in [json!(null), json!(true)] {
+            let res = request
+                .patch(&format!("{items}/1"))
+                .authorization_bearer(&token)
+                .json(&json!({ "action": value }))
+                .await;
+            assert_eq!(res.status_code(), 422);
+        }
+
+        // The same URL again changes the action without losing the developer's note.
         let res = request
             .post(items)
             .authorization_bearer(&token)
-            .json(&json!({ "url": PR_URL, "requested": true }))
+            .json(&json!({ "url": PR_URL, "action": "work" }))
             .await;
         let (_, again) = answer(&res);
         assert_eq!(
-            (&again["id"], &again["priority"], &again["note"]),
-            (&json!(1), &json!("medium"), &json!(""))
+            (
+                &again["id"],
+                &again["priority"],
+                &again["note"],
+                &again["action"]
+            ),
+            (
+                &json!(1),
+                &json!("high"),
+                &json!("Ships on Friday"),
+                &json!("work")
+            )
         );
+
+        let res = request
+            .get(items)
+            .add_query_param("action", "work")
+            .add_query_param("priority", "high")
+            .add_query_param("q", "friday")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(answer(&res), (200, json!([again])));
+        let res = request
+            .get(items)
+            .add_query_param("action", "")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(answer(&res), (200, json!([issue])));
+        let res = request
+            .get(items)
+            .add_query_param("action", "plan")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(
+            answer(&res),
+            bad_request("The action must be triage, review, work or blank.")
+        );
+        let res = request
+            .patch(&format!("{items}/1"))
+            .authorization_bearer(&token)
+            .json(&json!({ "action": "triage" }))
+            .await;
+        assert_eq!(answer(&res), bad_request("Only issues can be triaged."));
 
         // A change names only what changes, as m8r's prompt does after a review.
         let res = request
             .patch(&format!("{items}/1"))
             .authorization_bearer(&token)
-            .json(&json!({ "requested": false }))
+            .json(&json!({ "action": "" }))
             .await;
         let (status, changed) = answer(&res);
         assert_eq!(status, 200);
         assert_eq!(
-            (&changed["requested"], &changed["category"], &changed["url"]),
-            (&json!(false), &json!(REQUESTS), &json!(PR_URL))
+            (&changed["action"], &changed["category"], &changed["url"]),
+            (&json!(""), &json!(REQUESTS), &json!(PR_URL))
         );
         let res = request
             .patch(&format!("{items}/1"))
@@ -159,7 +221,7 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), (200, changed.clone()));
-        // One category's items, one repo's, or both. The issues come before the PRs/MRs.
+        // One category's items, one repo's, or both. The high priority PR comes first.
         let res = request
             .get(items)
             .add_query_param("category", ISSUES)
@@ -171,7 +233,7 @@ async fn watchlist_items_are_listed_added_changed_and_removed() {
             .add_query_param("repo_id", repo.id)
             .authorization_bearer(&token)
             .await;
-        assert_eq!(answer(&res), (200, json!([issue, changed])));
+        assert_eq!(answer(&res), (200, json!([changed, issue])));
         let res = request
             .get(items)
             .add_query_param("repo_id", other.id)

@@ -74,10 +74,22 @@ button.danger { color: var(--bad); }
 label { display: block; margin: 0.9rem 0 0.25rem; font-weight: 600; }
 label small { font-weight: 400; }
 label.check { display: inline-flex; gap: 0.35rem; align-items: center; margin: 0; font-weight: 400; white-space: nowrap; }
-nav.tabs { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 1rem 0 0.5rem; }
-nav.tabs a { text-decoration: none; }
-nav.tabs a[aria-current] { color: var(--text); font-weight: 600; }
-nav.tabs form { margin-left: auto; }
+nav.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin: 1rem 0 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+nav.tabs a {
+  padding: 0.5rem 0;
+  border-bottom: 2px solid transparent;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+nav.tabs a[aria-current] { color: var(--text); font-weight: 600; border-color: var(--link); }
+nav.tabs span { margin-left: auto; }
 form.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.75rem 0; }
 form.row input[type="text"], form.row input[type="url"] { flex: 1 1 14rem; min-width: 0; }
 td input[type="text"], input.wide { width: 100%; }
@@ -187,3 +199,51 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .markdown summary { font-weight: 600; cursor: pointer; }
 .markdown summary > * { display: inline; }
 .markdown details[open] > summary { margin-bottom: 0.5rem; }
+
+/* Keep the filters and row edits usable on a narrow screen. */
+.watch-add summary { width: fit-content; cursor: pointer; color: var(--link); }
+.watch-filters select { max-width: 100%; }
+.watch-filters input { flex: 1 1 14rem; min-width: 0; }
+.watch-title { width: 38%; overflow-wrap: anywhere; }
+.watch-title a { font-weight: 600; }
+.watch-title small { margin-left: 0.35rem; }
+.watch-items select:has([value="urgent"]:checked) { color: var(--bad); }
+.watch-items select[name="action"]:has([value=""]:checked) { color: var(--muted); }
+.watch-items option { color: var(--text); }
+@media (max-width: 52rem) {
+  .watch-items, .watch-items tbody { display: block; }
+  .watch-items thead { display: none; }
+  .watch-items tr { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+  .watch-items td { border: 0; padding: 0; }
+  .watch-title, .watch-note { flex: 1 0 100%; min-width: 0; }
+  .watch-note textarea { min-width: 0; }
+  .watch-items .actions { margin-left: auto; }
+}
+
+/* The dashboard picker and the reports on the selected dashboard. */
+.board-heading, .artifact-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.board-heading { justify-content: space-between; margin: 1.5rem 0 1rem; }
+.board-heading h1 { margin: 0; }
+.board-empty h2 { margin-block: 0; }
+.board-settings summary { color: var(--link); cursor: pointer; text-align: right; }
+.board-settings[open] { width: 100%; }
+.board-settings[open] summary { text-align: left; }
+.board-settings > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.board-empty { padding: clamp(1rem, 5vw, 3rem); border: 1px dashed var(--line); border-radius: 8px; }
+.board-empty > * { max-width: 36rem; margin-inline: auto; }
+.board-empty > :last-child { margin-bottom: 0; }
+.board-empty form.row { margin: 1.5rem auto; }
+.artifact { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 1rem 0; }
+.artifact-bar { padding: 0.65rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.artifact-bar h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.artifact-bar small { margin-right: auto; }
+.artifact-bar a, .artifact-bar button { font-size: 0.85rem; }
+.hosted summary { color: var(--link); cursor: pointer; padding: 0.75rem 1rem; overflow-wrap: anywhere; }
+.artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 55rem); border: 0; color-scheme: light; }
+@media (max-width: 42rem) {
+  header { align-items: flex-start; gap: 1rem; }
+  header nav { gap: 0.5rem 1rem; }
+  .artifact-bar { display: grid; grid-template-columns: 1fr auto; }
+  .artifact-bar small { grid-row: 2; }
+  .artifact-bar form { text-align: right; }
+}

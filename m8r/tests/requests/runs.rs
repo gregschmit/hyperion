@@ -35,8 +35,7 @@ async fn reviewed(db: &DatabaseConnection, name: &str) -> runs::Model {
 #[serial]
 async fn a_new_install_says_how_to_set_it_up() {
     signed_in(|request, ctx| async move {
-        // The runs are the home page.
-        let res = request.get("/").await;
+        let res = request.get("/runs").await;
         assert_eq!(res.status_code(), 200);
         let page = res.text();
         assert!(page.contains("<h1>Runs</h1>"), "{page}");
@@ -50,7 +49,7 @@ async fn a_new_install_says_how_to_set_it_up() {
 
         // With a schedule, m8r is set up, and its first run is yours to queue.
         unchecked(&ctx.db, "triage", "~/git/rxg", "claude -p").await;
-        let page = request.get("/").await.text();
+        let page = request.get("/runs").await.text();
         assert!(!page.contains("has nothing to do yet"), "{page}");
         assert!(page.contains("No runs yet."), "{page}");
     })

@@ -1,10 +1,10 @@
-//! Nothing answers without a session, a token or a share link, and one guard decides for every
-//! path: a page, the API, a static file.
+//! One guard decides for every page, API path and static file. Only passkey sign-in can
+//! start without a session, a token or a share link.
 //!
 //! Who asks is one of three:
 //!
-//! - The holder of a session, who covers everything. The only way to get a session is an access
-//!   link. A link carries a short signed token that says when it stops working. Opening it
+//! - The holder of a session, who covers everything. A passkey or an access link starts a
+//!   session. A link carries a short signed token that says when it stops working. Opening it
 //!   starts a session (Loco's signed cookie, which the server stops accepting after
 //!   `auth.session.max_age`), and redirects to the same address without the token.
 //! - The holder of a token, in an `Authorization: Bearer` header, who covers the token's
@@ -47,6 +47,7 @@ use serde_json::{json, Map, Value};
 use sha2::Sha256;
 
 use crate::{
+    controllers::passkeys,
     models::{runs, tokens, used_links},
     settings::Settings,
 };
@@ -61,15 +62,14 @@ const SEAL: usize = 16;
 /// How long a run's share link works.
 pub const SHARE_LIMIT: Duration = Duration::from_secs(72 * 60 * 60);
 
-/// What a session's user is called. m8r has one user: whoever holds a link.
-const USER: &str = "m8r";
+/// m8r has one account.
+pub(crate) const USER: &str = "m8r";
 
 /// What the holder of a session is called, where a token's holder is called by the token's
 /// name.
 const SESSION: &str = "session";
 
-/// What a run's token covers: the watchlist, which m8r's part of the prompt tells the agent
-/// to keep.
+/// A run can keep the watchlist. The guard also lets it publish artifacts.
 const RUN_SCOPE: &str = "watchlist_items";
 
 /// Who makes a request. The guard puts it in the request, for what answers.
@@ -77,7 +77,12 @@ const RUN_SCOPE: &str = "watchlist_items";
 pub enum Caller {
     /// Someone who covers a scope (see `tokens::covers`): the holder of a session, called
     /// `session`, or of a token, called by the token's name, or `run <id>` for a run's own.
-    Holder { name: String, scope: String },
+    Holder {
+        name: String,
+        scope: String,
+        /// Only a verified run token carries this, regardless of a token's name.
+        run_id: Option<i64>,
+    },
     /// The holder of this run's share link, who reads the run: its page shows no way to the
     /// rest of m8r.
     Guest { run_id: i64 },
@@ -107,6 +112,7 @@ impl Initializer for AccessInitializer {
     }
 
     async fn after_routes(&self, router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        ctx.shared_store.insert(passkeys::Challenges::default());
         Ok(router.layer(middleware::from_fn_with_state(ctx.clone(), guard)))
     }
 }
@@ -314,7 +320,12 @@ impl Refusal {
     /// For someone with no session, or with a link that starts none: how to get a session.
     fn no_session(why: impl Into<String>) -> Self {
         Self {
-            how: "<p>Make a link on the server, and open it here:</p><pre>m8r task link</pre>",
+            how: concat!(
+                include_str!("../../assets/views/passkeys/login.html"),
+                "<script>",
+                include_str!("../../assets/static/passkeys.js"),
+                "</script>"
+            ),
             ..Self::unknown(why)
         }
     }
@@ -344,7 +355,11 @@ impl Refusal {
                  margin: 4rem auto; padding: 0 1rem; line-height: 1.5\"><h1>m8r</h1>\
                  <p>{why}</p>{how}</body></html>\n"
             );
-            return no_store((status, Html(page))).into_response();
+            let headers = [
+                (header::REFERRER_POLICY, "no-referrer"),
+                (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+            ];
+            return no_store((status, headers, Html(page))).into_response();
         }
         let error = match status {
             StatusCode::UNAUTHORIZED => "unauthorized",
@@ -363,8 +378,30 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     let (mut parts, body) = request.into_parts();
     let path = parts.uri.path().to_string();
     let mcp = path == "/mcp" || path.starts_with("/mcp/");
-    // The API and the MCP endpoint answer in JSON. Anything else is for a reader.
-    let json = mcp || path == "/api" || path.starts_with("/api/");
+    let passkeys = path == "/passkeys" || path.starts_with("/passkeys/");
+    let login = parts.method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/passkeys/login/start" | "/passkeys/login/finish"
+        );
+    let json = login
+        || path.starts_with("/passkeys/register/")
+        || mcp
+        || path == "/api"
+        || path.starts_with("/api/");
+
+    // Even an all-scope API token can't manage passkeys. Only sign-in itself is public.
+    if passkeys && bearer(&parts).is_some() {
+        return Refusal::new(StatusCode::FORBIDDEN, "Use a browser session for passkeys.")
+            .answer(json);
+    }
+    if login {
+        if !from_m8r(&parts) {
+            return Refusal::new(StatusCode::FORBIDDEN, "Sign in from m8r's own page.")
+                .answer(true);
+        }
+        return no_store(next.run(Request::from_parts(parts, body)).await).into_response();
+    }
 
     let entry = if mcp {
         with_token(&ctx, &parts).await
@@ -384,6 +421,9 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     let covered = match &caller {
         // The MCP endpoint's tools look at the scope themselves.
         Caller::Holder { .. } if mcp => true,
+        Caller::Holder {
+            run_id: Some(_), ..
+        } if parts.method == Method::POST && path == "/api/artifacts" => true,
         Caller::Holder { scope, .. } => {
             resource(&path).is_none_or(|resource| tokens::covers(scope, resource))
         }
@@ -401,6 +441,10 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     if guest {
         return for_guest(answer);
     }
+    if passkeys {
+        let headers = [(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")];
+        return no_store((headers, answer)).into_response();
+    }
     answer
 }
 
@@ -413,8 +457,7 @@ fn resource(path: &str) -> Option<&str> {
     match first {
         "static" => None,
         "api" => Some(rest.split('/').next().unwrap_or_default()),
-        // The home page lists the runs.
-        "" => Some("runs"),
+        "" => Some("dashboards"),
         "watchlist" => Some("watchlist_items"),
         page => Some(page),
     }
@@ -489,16 +532,17 @@ async fn entry(ctx: &AppContext, parts: &Parts, json: bool) -> std::result::Resu
     }
 
     if session.user_id().is_none() {
-        // A page's reader needs a link. The API's caller is more likely to have a token.
+        // An API caller is more likely to have a token.
         return Err(if json {
             Refusal::unknown("You need a session, or a token: \"Authorization: Bearer <token>\".")
         } else {
-            Refusal::no_session("You need an access link to get in.")
+            Refusal::no_session("Sign in to continue.")
         });
     }
     let caller = Caller::Holder {
         name: SESSION.to_string(),
         scope: tokens::ALL.to_string(),
+        run_id: None,
     };
     Ok(Entry::Caller {
         caller,
@@ -512,10 +556,11 @@ async fn with_token(ctx: &AppContext, parts: &Parts) -> std::result::Result<Entr
         let why = "Send a token: \"Authorization: Bearer <token>\".";
         return Err(Refusal::unknown(why));
     };
-    let holder = |name: String, scope: &str| {
+    let holder = |name: String, scope: &str, run_id| {
         let caller = Caller::Holder {
             name,
             scope: scope.to_string(),
+            run_id,
         };
         Entry::Caller {
             caller,
@@ -528,7 +573,7 @@ async fn with_token(ctx: &AppContext, parts: &Parts) -> std::result::Result<Entr
             .await
             .map_err(Refusal::failed)?
             .ok_or_else(|| Refusal::unknown("That token isn't m8r's, or it was revoked."))?;
-        return Ok(holder(row.name, &row.scope));
+        return Ok(holder(row.name, &row.scope, None));
     }
 
     // A run's own token: a JWT that names the run.
@@ -547,7 +592,7 @@ async fn with_token(ctx: &AppContext, parts: &Parts) -> std::result::Result<Entr
     if !running {
         return Err(Refusal::unknown("That run is over, and so is its token."));
     }
-    Ok(holder(format!("run {run_id}"), RUN_SCOPE))
+    Ok(holder(format!("run {run_id}"), RUN_SCOPE, Some(run_id)))
 }
 
 /// The token of an `Authorization: Bearer <token>` header.

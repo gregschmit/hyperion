@@ -17,11 +17,13 @@
   {% else %}
   <a class="brand" href="/">m8r</a>
   <nav>
+    <a href="/dashboards"{% if section == "dashboards" %} aria-current="page"{% endif %}>Dashboards</a>
     <a href="/runs"{% if section == "runs" %} aria-current="page"{% endif %}>Runs</a>
     <a href="/watchlist"{% if section == "watchlist" %} aria-current="page"{% endif %}>Watchlist</a>
     <a href="/schedules"{% if section == "schedules" %} aria-current="page"{% endif %}>Schedules</a>
     <a href="/repos"{% if section == "repos" %} aria-current="page"{% endif %}>Repos</a>
     <a href="/errors"{% if section == "errors" %} aria-current="page"{% endif %}>Errors</a>
+    <a href="/passkeys"{% if section == "passkeys" %} aria-current="page"{% endif %}>Passkeys</a>
   </nav>
   {% endif %}
 </header>

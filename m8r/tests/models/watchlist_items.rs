@@ -15,8 +15,10 @@ use crate::support::{self, Sandbox, GH, GLAB};
 fn params(url: &str, priority: &str) -> Params {
     Params {
         url: url.to_string(),
-        priority: priority.to_string(),
-        ..Params::default()
+        changes: Changes {
+            priority: Some(priority.to_string()),
+            ..Changes::default()
+        },
     }
 }
 
@@ -178,8 +180,6 @@ async fn refuses_an_item_that_it_cannot_keep() {
 
     let not_one = problem(db, &params("https://example.com/", "high")).await;
     assert!(not_one.starts_with("That isn't the URL"), "{not_one}");
-    let priority = problem(db, &params(issue, "low")).await;
-    assert_eq!(priority, "The priority is medium, high or urgent.");
 
     // An item is in a repo, and m8r has none for this one's project yet.
     assert_eq!(
@@ -198,25 +198,57 @@ async fn refuses_an_item_that_it_cannot_keep() {
     // project's path without case. Nobody said how much it matters, so it's medium: with no
     // priority, and with a blank one.
     let repo = support::repo(db, "/clones/r", "https://github.com/O/R").await;
-    assert_eq!(Params::default().priority, "medium");
-    for unsaid in [Params::default().priority, String::new()] {
-        let listed = watchlist_items::Model::create(db, &params(issue, &unsaid)).await;
+    let priority = problem(db, &params(issue, "low")).await;
+    assert_eq!(priority, "The priority is medium, high or urgent.");
+    for unsaid in [None, Some(String::new())] {
+        let mut input = params(issue, "");
+        input.changes.priority = unsaid;
+        let listed = watchlist_items::Model::create(db, &input).await;
         let (item, its_repo) = listed.unwrap().unwrap();
         assert_eq!((its_repo.id, item.repo_id), (repo.id, repo.id));
         assert_eq!(item.category, "issues");
         assert_eq!(item.priority, "medium");
     }
+}
 
-    // Someone can ask you for any item: for an issue too.
-    for url in [issue, "https://github.com/o/r/pull/2"] {
-        let asked = Params {
-            requested: true,
-            ..params(url, "medium")
-        };
-        let listed = watchlist_items::Model::create(db, &asked).await;
-        assert!(listed.unwrap().unwrap().0.requested, "{url}");
+#[tokio::test]
+#[serial]
+async fn actions_follow_the_category_on_add_and_change() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    support::repo(db, "/clones/r", "https://github.com/o/r").await;
+    for (url, allowed, refused) in [
+        ("https://github.com/o/r/issues/1", "triage", "review"),
+        ("https://github.com/o/r/pull/2", "review", "triage"),
+    ] {
+        let mut input = params(url, "high");
+        let (first, _) = watchlist_items::Model::create(db, &input)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.action, "");
+        for action in ["work", "", allowed] {
+            input.changes.action = Some(action.to_string());
+            let saved = watchlist_items::Model::create(db, &input)
+                .await
+                .unwrap()
+                .unwrap()
+                .0;
+            assert_eq!(saved.action, action);
+            let changed = watchlist_items::Model::change(db, first.id, input.changes.clone()).await;
+            assert_eq!(changed.unwrap().unwrap().0.action, action);
+        }
+        for action in [refused, "ship", "done", " ", "WORK"] {
+            input.changes.action = Some(action.to_string());
+            input.changes.priority = Some("urgent".to_string());
+            let why = problem(db, &input).await;
+            let changed = watchlist_items::Model::change(db, first.id, input.changes.clone()).await;
+            assert_eq!(changed.unwrap().unwrap_err(), why);
+            let (item, _) = watchlist_items::Model::find(db, first.id).await.unwrap();
+            assert_eq!(item.action, allowed);
+            assert_eq!(item.priority, "high");
+        }
     }
-    assert_eq!(items(db).await[1].category, "pull/merge requests");
 }
 
 #[tokio::test]
@@ -231,10 +263,8 @@ async fn the_list_has_the_most_pressing_items_first() {
     watch(db, "https://github.com/o/r/pull/1").await;
     watch(db, "https://github.com/o/r/issues/2").await;
     let high = params("https://github.com/o/r/issues/3", "high");
-    let asked = Params {
-        requested: true,
-        ..params("https://github.com/o/r/pull/4", "medium")
-    };
+    let mut asked = params("https://github.com/o/r/pull/4", "medium");
+    asked.changes.action = Some("review".to_string());
     let urgent = params("https://github.com/o/r/issues/5", "urgent");
     for params in [high, asked, urgent] {
         let listed = watchlist_items::Model::create(db, &params).await;
@@ -244,8 +274,8 @@ async fn the_list_has_the_most_pressing_items_first() {
         listed.iter().map(|(item, _)| item.label()).collect()
     };
 
-    // What's urgent, then what's high, then the rest. Of the rest, first what someone asked
-    // for. Then repo by repo, and in each, the issues before the PRs/MRs, by their numbers:
+    // What's urgent, then what's high, then the rest. Within a priority, actions come
+    // first. Then repo by repo, and in each, the issues before the PRs/MRs, by their numbers:
     // 2 is before 10, whichever was added first.
     let all = watchlist_items::Model::list(db, Filter::default()).await;
     let all = all.unwrap();
@@ -272,6 +302,7 @@ async fn the_list_has_the_most_pressing_items_first() {
     let neither = Filter {
         repo_id: Some(two.id),
         category: Some(Category::Requests),
+        ..Filter::default()
     };
     let none = watchlist_items::Model::list(db, neither).await.unwrap();
     assert!(none.is_empty());
@@ -284,19 +315,17 @@ async fn a_run_gets_its_repos_items_and_the_first_of_them() {
     let db = &boot.app_context.db;
     let one = support::repo(db, "/clones/a", "https://github.com/o/r").await;
     let two = support::repo(db, "/clones/b", "https://git.example.com/g/p").await;
-    for (url, priority, requested) in [
-        ("https://github.com/o/r/issues/1", "medium", false),
-        ("https://github.com/o/r/pull/2", "medium", false),
-        ("https://github.com/o/r/issues/3", "high", false),
-        ("https://github.com/o/r/pull/4", "medium", true),
-        ("https://git.example.com/g/p/-/issues/5", "high", true),
-        ("https://github.com/o/r/pull/6", "urgent", false),
-        ("https://github.com/o/r/issues/7", "high", true),
+    for (url, priority, action) in [
+        ("https://github.com/o/r/issues/1", "medium", ""),
+        ("https://github.com/o/r/pull/2", "medium", ""),
+        ("https://github.com/o/r/issues/3", "high", ""),
+        ("https://github.com/o/r/pull/4", "medium", "review"),
+        ("https://git.example.com/g/p/-/issues/5", "high", "triage"),
+        ("https://github.com/o/r/pull/6", "urgent", ""),
+        ("https://github.com/o/r/issues/7", "high", "work"),
     ] {
-        let asked = Params {
-            requested,
-            ..params(url, priority)
-        };
+        let mut asked = params(url, priority);
+        asked.changes.action = Some(action.to_string());
         let listed = watchlist_items::Model::create(db, &asked).await;
         listed.unwrap().unwrap();
     }
@@ -306,13 +335,13 @@ async fn a_run_gets_its_repos_items_and_the_first_of_them() {
         ids
     };
 
-    // Its own repo's, and no other's. The requested ones come first, and the more pressing
+    // Its own repo's, and no other's. Actions come first, and the more pressing
     // of them before the other. Then the urgent one, the high one, and the rest.
     assert_eq!(got(one.id, None, 0).await, [7, 4, 6, 3, 1, 2]);
     assert_eq!(got(two.id, None, 0).await, [5]);
     assert_eq!(got(one.id, Some(Category::Issues), 0).await, [7, 3, 1]);
     assert_eq!(got(one.id, Some(Category::Requests), 0).await, [4, 6, 2]);
-    // A cutoff keeps the first ones, so what someone asked for is in.
+    // A cutoff keeps the first ones, including the pending review.
     assert_eq!(got(one.id, None, 3).await, [7, 4, 6]);
     assert_eq!(got(one.id, Some(Category::Requests), 1).await, [4]);
     assert_eq!(got(one.id, None, 9).await, [7, 4, 6, 3, 1, 2]);
@@ -324,18 +353,16 @@ async fn a_change_keeps_what_it_does_not_name() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     support::repo(db, "/clones/r", "https://github.com/o/r").await;
-    let first = Params {
-        note: "Ships on Friday".to_string(),
-        requested: true,
-        ..params("https://github.com/o/r/pull/1", "high")
-    };
+    let mut first = params("https://github.com/o/r/pull/1", "high");
+    first.changes.note = Some("Ships on Friday".to_string());
+    first.changes.action = Some("review".to_string());
     let (item, _) = watchlist_items::Model::create(db, &first)
         .await
         .unwrap()
         .unwrap();
 
     let reviewed = Changes {
-        requested: Some(false),
+        action: Some(String::new()),
         ..Changes::default()
     };
     let (changed, repo) = watchlist_items::Model::change(db, item.id, reviewed)
@@ -343,7 +370,7 @@ async fn a_change_keeps_what_it_does_not_name() {
         .unwrap()
         .unwrap();
 
-    assert!(!changed.requested);
+    assert_eq!(changed.action, "");
     assert_eq!(
         (changed.priority.as_str(), changed.note.as_str()),
         ("high", "Ships on Friday")
@@ -408,13 +435,11 @@ async fn adding_something_twice_updates_the_item() {
     let first = watch(db, " https://github.com/o/r/pull/1 ").await;
     assert_eq!(first.url, "https://github.com/o/r/pull/1");
     assert_eq!(first.label(), "o/r#1");
-    assert!(!first.requested);
+    assert_eq!(first.action, "");
 
-    let again = Params {
-        note: "Now it's urgent".to_string(),
-        requested: true,
-        ..params("https://github.com/o/r/pull/1", "high")
-    };
+    let mut again = params("https://github.com/o/r/pull/1", "high");
+    again.changes.note = Some("Now it's urgent".to_string());
+    again.changes.action = Some("review".to_string());
     let (same, _) = watchlist_items::Model::create(db, &again)
         .await
         .unwrap()
@@ -423,7 +448,7 @@ async fn adding_something_twice_updates_the_item() {
     assert_eq!(same.id, first.id);
     assert_eq!(same.priority, "high");
     assert_eq!(same.note, "Now it's urgent");
-    assert!(same.requested);
+    assert_eq!(same.action, "review");
     assert_eq!(urls(db).await.len(), 1);
 }
 

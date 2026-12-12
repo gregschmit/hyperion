@@ -1,7 +1,10 @@
 mod access;
 mod api;
+mod artifacts;
+mod dashboards;
 mod errors;
 mod mcp;
+mod passkeys;
 mod repos;
 mod runs;
 mod schedules;

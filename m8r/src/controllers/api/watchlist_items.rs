@@ -1,30 +1,20 @@
 #![allow(clippy::missing_errors_doc)]
 use loco_rs::prelude::*;
-use serde::Deserialize;
 
 use super::saved;
 use crate::{
-    models::watchlist_items::{self, Category, Changes, Model, Params},
+    models::watchlist_items::{Changes, Criteria, Model, Params},
     views::api::watchlist_item,
 };
 
-#[derive(Debug, Deserialize)]
-pub struct Filter {
-    /// A category's name: only its items.
-    pub category: Option<String>,
-    /// A repo's id: only its items.
-    pub repo_id: Option<i64>,
-}
-
 #[debug_handler]
-pub async fn list(State(ctx): State<AppContext>, Query(filter): Query<Filter>) -> Result<Response> {
-    let category = match Category::named(filter.category.as_deref()) {
-        Ok(category) => category,
+pub async fn list(
+    State(ctx): State<AppContext>,
+    Query(criteria): Query<Criteria>,
+) -> Result<Response> {
+    let filter = match criteria.checked() {
+        Ok(filter) => filter,
         Err(problem) => return bad_request(problem),
-    };
-    let filter = watchlist_items::Filter {
-        repo_id: filter.repo_id,
-        category,
     };
     let items = Model::list(&ctx.db, filter).await?;
     format::json(items.iter().map(watchlist_item).collect::<Vec<_>>())

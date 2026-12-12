@@ -8,24 +8,28 @@ use serde_json::{json, Value};
 use crate::models::{repos, schedules::Items, watchlist_items};
 
 /// m8r's own part of a prompt: where the agent is, that its answer is its report, and how it
-/// changes the watchlist. A run's environment has the API's address and the token (see
-/// `tasks::tick`), so the prompt holds neither.
+/// changes the watchlist and publishes artifacts. The API address and token are in the
+/// environment (see `tasks::tick`), so the prompt holds neither.
 ///
 /// A paragraph is one line of the prompt, for its reader to wrap. A line here that ends with
 /// `\` goes on in the next one, whose indent doesn't count.
 const M8R_PROMPT: &str = "\
 You are running in m8r, a maintainer automation tool. Nobody is here to answer questions, so \
 decide for yourself. Your answer is your report: m8r shows what you print to the developer, as \
-markdown. If you made something that is online, such as a comment or a PR/MR, put its link in \
+markdown. If you made something on the forge, such as a comment or a PR/MR, put its link in \
 your answer.
 
 ## How to use m8r's watchlist
 
-m8r keeps the developer's watchlist: the issues and PRs/MRs that they follow, each in one of \
-the repos that m8r works in. You work in one repo, and its items are yours. Each item has a \
-number, a priority (medium: the developer cares about it; high: it matters more; urgent: it \
-can't wait), a note, and whether someone asked the developer for it (\"requested\"): for a \
-PR/MR, a review.
+m8r keeps the issues and PRs/MRs the developer follows. Each item has an id, a priority \
+(medium, high or urgent), a note and an action. An action after the priority is the next \
+task for automation. Follow your schedule's instructions about which actions to handle.
+
+- triage (issues only) means assess the issue and recommend next steps.
+- review (PRs/MRs only) means review the changes.
+- work (either) means implement the issue or make changes to the PR/MR.
+- A blank action (\"\", the default, omitted from watchlist lines) means automation is done \
+for now. Keep watching the item until it closes or merges.
 
 You can change the watchlist while you work, through m8r's API. Its address is in $M8R_URL, and \
 $M8R_TOKEN lets you in until this run ends. Both are in your environment.
@@ -34,15 +38,15 @@ List your repo's items:
 
     curl -sS \"$M8R_URL/api/watchlist_items{of_repo}\" -H \"Authorization: Bearer $M8R_TOKEN\"
 
-Add an item, or change the one that has this URL:
+Add an item or change the one with this URL. Omitted fields stay as they are.
 
     curl -sS \"$M8R_URL/api/watchlist_items\" -H \"Authorization: Bearer $M8R_TOKEN\" --json \
       '{\"url\": \"URL\", \"priority\": \"medium\", \"note\": \"Why the developer follows it\"}'
 
-Change an item, by its number:
+Change an item by id. For example, clear its action after completing the task.
 
     curl -sS -X PATCH \"$M8R_URL/api/watchlist_items/NUMBER\" \
-      -H \"Authorization: Bearer $M8R_TOKEN\" --json '{\"requested\": false}'
+      -H \"Authorization: Bearer $M8R_TOKEN\" --json '{\"action\": \"\"}'
 
 Remove an item, by its number:
 
@@ -53,9 +57,27 @@ Remove an item, by its number:
 - Add an item when you make something that the developer must follow, such as a PR/MR that \
   waits for a review. Its URL says which repo it's in, and m8r takes it only for a repo that it \
   works in.
-- When you have done what a requested item asks for, such as the review of a PR/MR, set its \
-  `requested` to false.
+- Set action to triage, review or work when instructed to flag the next task. Setting it \
+does not start a run.
+- Clear only the action you completed. Leave unfinished actions for the next run.
 - Leave the other items' priorities and notes as they are: they are the developer's.
+
+## Artifacts
+
+Use \"$M8R_ARTIFACT\" for a private design, diagram or report that belongs with this run. \
+Use --dashboard for a recurring report on the developer's home page. A dashboard is created \
+by name. Reuse the same dashboard and artifact names to refresh the report. When several \
+repos publish to one dashboard, include the repo in the artifact name.
+
+    \"$M8R_ARTIFACT\" 'Design' design.html
+
+    \"$M8R_ARTIFACT\" 'Open reviews' report/ --dashboard 'Daily'
+
+The source can also be an HTTPS link the developer can open. For a static page use UTF-8 HTML \
+or a directory with index.html, relative img sources and stylesheets under it, up to 8 MiB \
+bundled. Inline CSS assets as data URLs. Use absolute HTTPS links to open issues and PRs in \
+new tabs. Scripts and network assets are blocked. Publish only the intended files. Keep private \
+links and content out of your printed report, which the developer may share.
 ";
 
 /// What a new schedule's prompt starts as: m8r's part, and the watchlist. After them, you say
@@ -73,17 +95,17 @@ pub const VARIABLES: [(&str, &str); 9] = [
     (
         "{{ m8r_prompt }}",
         "m8r's own part: where the agent is, that its answer is its report, and how it adds, \
-         changes and removes watchlist items while it runs.",
+         changes and removes watchlist items and publishes artifacts.",
     ),
     (
         "{{ watchlist }}",
         "The watchlist items that the run gets, one to a line: its repo's, of the schedule's \
-         category. The requested ones come first, then the most pressing ones, and the schedule's \
-         max items cuts the list there.",
+         category. Items with an action come first, in priority order. The schedule's \
+         max items limits this list.",
     ),
     (
-        "{{ requested_watchlist }}",
-        "Only the requested ones of those items, one to a line.",
+        "{{ action_watchlist }}",
+        "Only the items in that list with an action, one to a line.",
     ),
     ("{{ repo }}", "The run's repo: the path of its clone."),
     (
@@ -102,11 +124,11 @@ pub const VARIABLES: [(&str, &str); 9] = [
     (
         "{% for item in watchlist_items %}…{% endfor %}",
         "The same items, to write the lines yourself. Each has id, url, category, priority, \
-         note and requested.",
+         note and action.",
     ),
     (
-        "{% for item in requested_watchlist_items %}…{% endfor %}",
-        "Only the requested ones, the same way.",
+        "{% for item in action_watchlist_items %}…{% endfor %}",
+        "Only the items with an action, the same way.",
     ),
 ];
 
@@ -162,11 +184,7 @@ impl Context {
     pub fn compile(&self, prompt: &str) -> std::result::Result<String, String> {
         // Not HTML: nothing in a prompt is escaped.
         let autoescape = false;
-        let requested: Vec<&watchlist_items::Model> = self
-            .watchlist
-            .iter()
-            .filter(|item| item.requested)
-            .collect();
+        let pending = self.watchlist.iter().filter(|item| !item.action.is_empty());
         let (repo, repo_url) = self
             .repo
             .as_ref()
@@ -175,11 +193,13 @@ impl Context {
         let mut context = tera::Context::new();
         context.insert("watchlist_items", &items(self.watchlist.iter()));
         context.insert("watchlist", &lines(self.watchlist.iter()));
-        context.insert(
-            "requested_watchlist_items",
-            &items(requested.iter().copied()),
-        );
-        context.insert("requested_watchlist", &lines(requested.iter().copied()));
+        let pending_items = items(pending.clone());
+        let pending_lines = lines(pending);
+        context.insert("action_watchlist_items", &pending_items);
+        context.insert("action_watchlist", &pending_lines);
+        // Read-only aliases for saved schedule templates.
+        context.insert("requested_watchlist_items", &pending_items);
+        context.insert("requested_watchlist", &pending_lines);
         context.insert("category", &self.category);
         context.insert("max_items", &self.max_items);
         context.insert("repo", repo);
@@ -211,7 +231,8 @@ fn items<'a>(items: impl Iterator<Item = &'a watchlist_items::Model>) -> Vec<Val
                 "category": item.category,
                 "priority": item.priority,
                 "note": item.note,
-                "requested": item.requested,
+                "action": item.action,
+                "requested": !item.action.is_empty(),
             })
         })
         .collect()
@@ -222,10 +243,10 @@ fn items<'a>(items: impl Iterator<Item = &'a watchlist_items::Model>) -> Vec<Val
 fn lines<'a>(items: impl Iterator<Item = &'a watchlist_items::Model>) -> String {
     let lines: Vec<String> = items
         .map(|item| {
-            let requested = if item.requested { ", requested" } else { "" };
+            let separator = if item.action.is_empty() { "" } else { ", " };
             let line = format!(
-                "- item {} ({}{requested}): {} {}",
-                item.id, item.priority, item.url, item.note
+                "- item {} ({}{separator}{}): {} {}",
+                item.id, item.priority, item.action, item.url, item.note
             );
             line.trim_end().to_string()
         })

@@ -13,6 +13,7 @@ iputils-ping
 curl
 git
 jq
+python3
 speedtest-cli
 podman
 uidmap

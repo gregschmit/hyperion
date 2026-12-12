@@ -5,14 +5,14 @@ use serde_json::json;
 
 use crate::{
     initializers::access::{self, Caller},
-    models::{runs, schedules},
+    models::{artifacts::Owner, runs, schedules},
     views,
 };
 
 /// How many runs the page lists.
 const RUNS: u64 = 200;
 
-/// The queue and the history. It's the home page too.
+/// The queue and the history.
 #[debug_handler]
 pub async fn index(
     ViewEngine(v): ViewEngine<TeraView>,
@@ -47,6 +47,9 @@ pub async fn show(
     if caller.is_guest() {
         return views::guest_page(&v, "runs/show.html", data);
     }
+    if caller.covers("artifacts") {
+        data["artifacts"] = json!(views::artifacts(&ctx.db, Owner::Run(run.id)).await?);
+    }
     let (url, until) = access::share_link(&ctx, run.id, access::SHARE_LIMIT.as_secs())?;
     data["share"] = json!({ "url": url, "until": views::time(&until.into()) });
     views::page(&v, &ctx, &caller, "runs/show.html", "runs", data).await
@@ -54,7 +57,6 @@ pub async fn show(
 
 pub fn routes() -> Routes {
     Routes::new()
-        .add("/", get(index))
         .add("/runs", get(index))
         .add("/runs/{id}", get(show))
 }

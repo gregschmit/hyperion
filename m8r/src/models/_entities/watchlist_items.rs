@@ -16,9 +16,9 @@ pub struct Model {
     pub category: String,
     pub priority: String,
     pub note: String,
-    pub requested: bool,
     pub title: String,
     pub checked_at: Option<DateTimeWithTimeZone>,
+    pub action: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

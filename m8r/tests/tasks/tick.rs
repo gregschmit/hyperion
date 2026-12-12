@@ -109,8 +109,7 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     );
     assert!(
         run.prompt.ends_with(
-            "they are the developer's.\n\n\
-             Review these:\n\
+            "\n\nReview these:\n\
              - item 2 (medium): https://github.com/o/r/pull/2"
         ),
         "{}",
@@ -182,8 +181,10 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     let merged = watch(&ctx, "https://github.com/o/r/pull/1").await;
     let review = watchlist_items::Params {
         url: "https://github.com/o/r/pull/2".to_string(),
-        requested: true,
-        ..watchlist_items::Params::default()
+        changes: watchlist_items::Changes {
+            action: Some("review".to_string()),
+            ..watchlist_items::Changes::default()
+        },
     };
     watchlist_items::Model::create(&ctx.db, &review)
         .await
@@ -196,10 +197,10 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
 
     let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{} {}", run.error, run.output);
-    // It read the list of its own repo: the requested item first, and no other repo's.
+    // It read the list of its own repo: the pending review first, and no other repo's.
     assert!(
         run.output
-            .starts_with(r#"listed: [{"category":"pull/merge requests","checked_at":null,"id":2,"#),
+            .starts_with(r#"listed: [{"action":"review","category":"pull/merge requests","checked_at":null,"id":2,"#),
         "{}",
         run.output
     );
@@ -213,23 +214,26 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
         "{}",
         run.output
     );
-    // Its token covers the watchlist alone.
+    // Its token cannot change schedules.
     assert!(run.output.ends_with("schedules: 403\n"), "{}", run.output);
     // The prompt, which the run's page shows, holds neither the address nor the token.
     assert!(!run.prompt.contains("http://127.0.0.1"), "{}", run.prompt);
     assert!(!run.prompt.contains("eyJ"), "{}", run.prompt);
 
-    let left: Vec<_> = watchlist_items::Model::list(&ctx.db, watchlist_items::Filter::default())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|(item, repo)| (item.url, item.requested, item.note, repo.url))
-        .collect();
+    let mut left: Vec<_> =
+        watchlist_items::Model::list(&ctx.db, watchlist_items::Filter::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(item, repo)| (item.url, item.action, item.note, repo.url))
+            .collect();
+    // The path of the temporary clone sorts differently on different hosts.
+    left.sort();
     assert!(!left.iter().any(|item| item.0 == merged.url));
     let item = |url: &str, note: &str, project: &str| {
         (
             url.to_string(),
-            false,
+            String::new(),
             note.to_string(),
             project.to_string(),
         )
@@ -237,6 +241,7 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     assert_eq!(
         left,
         [
+            item(&other.url, "", "https://git.example.com/g/p"),
             item(
                 "https://github.com/o/r/pull/2",
                 "",
@@ -247,7 +252,6 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
                 "Why the developer follows it",
                 "https://github.com/o/r"
             ),
-            item(&other.url, "", "https://git.example.com/g/p"),
         ]
     );
 
@@ -613,6 +617,7 @@ async fn the_pages_say_when_the_scheduler_does_not_tick() {
     let engine = TeraView::build().unwrap();
     let page = |ctx: AppContext, engine: TeraView| async move {
         let caller = m8r::initializers::access::Caller::Holder {
+            run_id: None,
             name: "session".to_string(),
             scope: "all".to_string(),
         };
@@ -817,23 +822,24 @@ async fn each_run_gets_the_items_of_its_own_repo() {
     let (one, two) = (sandbox.repo(), sandbox.another_repo("second"));
     repo(&ctx, &one, "https://github.com/o/r").await;
     repo(&ctx, &two, "https://git.example.com/g/p").await;
-    // Three items in the first repo: the last one is high, and someone asked for the
-    // second. One item in the second repo.
-    for (url, priority, requested) in [
-        ("https://github.com/o/r/issues/1", "medium", false),
-        ("https://github.com/o/r/pull/2", "medium", true),
-        ("https://github.com/o/r/issues/3", "high", false),
+    // One pending review and two done items in the first repo. One in the second repo.
+    for (url, priority, action) in [
+        ("https://github.com/o/r/issues/1", "medium", ""),
+        ("https://github.com/o/r/pull/2", "medium", "review"),
+        ("https://github.com/o/r/issues/3", "high", ""),
         (
             "https://git.example.com/g/p/-/merge_requests/4",
             "medium",
-            false,
+            "",
         ),
     ] {
         let params = watchlist_items::Params {
             url: url.to_string(),
-            priority: priority.to_string(),
-            requested,
-            ..watchlist_items::Params::default()
+            changes: watchlist_items::Changes {
+                priority: Some(priority.to_string()),
+                action: Some(action.to_string()),
+                ..watchlist_items::Changes::default()
+            },
         };
         let listed = watchlist_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
@@ -848,7 +854,7 @@ async fn each_run_gets_the_items_of_its_own_repo() {
             .into(),
         ..schedule_params(
             &one,
-            "{{ repo_url }}\nFirst:\n{{ requested_watchlist }}\n\
+            "{{ repo_url }}\nFirst:\n{{ action_watchlist }}\n\
              All, {{ max_items }} at most:\n{{ watchlist }}",
         )
     };
@@ -857,16 +863,16 @@ async fn each_run_gets_the_items_of_its_own_repo() {
 
     tick(&ctx).await;
 
-    // `cat` prints its prompt back. Each run got its own repo's items and no other's: what
-    // someone asked for, then what's high, and the cutoff left the third one out.
+    // `cat` prints its prompt back. Each run got its own repo's items and no other's: the
+    // pending review, then what's high, and the cutoff left the third one out.
     let in_one = runs::Model::find(&ctx.db, queued[0].id).await.unwrap();
     assert_eq!(
         in_one.output,
         "https://github.com/o/r\n\
          First:\n\
-         - item 2 (medium, requested): https://github.com/o/r/pull/2\n\
+         - item 2 (medium, review): https://github.com/o/r/pull/2\n\
          All, 2 at most:\n\
-         - item 2 (medium, requested): https://github.com/o/r/pull/2\n\
+         - item 2 (medium, review): https://github.com/o/r/pull/2\n\
          - item 3 (high): https://github.com/o/r/issues/3"
     );
     let in_two = runs::Model::find(&ctx.db, queued[1].id).await.unwrap();

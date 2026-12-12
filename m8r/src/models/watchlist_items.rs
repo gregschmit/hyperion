@@ -6,7 +6,7 @@ use std::{
 pub use super::_entities::watchlist_items::{ActiveModel, Column, Entity, Model};
 use chrono::{DateTime, Utc};
 use loco_rs::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::{errors, repos, Checked};
 use crate::tools;
@@ -90,6 +90,65 @@ impl Category {
         Self::parse(name)
             .map(Some)
             .ok_or_else(|| format!("There's no category \"{name}\". The categories are: {names}."))
+    }
+}
+
+/// What automation should do next. Done items stay on the watchlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Done,
+    Triage,
+    Review,
+    Work,
+}
+
+impl Action {
+    pub const ALL: [Self; 4] = [Self::Done, Self::Triage, Self::Review, Self::Work];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "",
+            Self::Triage => "triage",
+            Self::Review => "review",
+            Self::Work => "work",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.as_str() == name)
+    }
+
+    #[must_use]
+    pub const fn allowed(self, category: Category) -> bool {
+        match self {
+            Self::Triage => matches!(category, Category::Issues),
+            Self::Review => matches!(category, Category::Requests),
+            Self::Done | Self::Work => true,
+        }
+    }
+
+    /// The actions to offer for an item or a filter.
+    pub fn choices(category: Option<Category>) -> impl Iterator<Item = &'static str> {
+        Self::ALL
+            .into_iter()
+            .filter(move |action| category.is_none_or(|kind| action.allowed(kind)))
+            .map(Self::as_str)
+    }
+
+    fn checked(name: &str, category: Option<Category>) -> Checked<Self> {
+        let Some(action) = Self::parse(name) else {
+            return Err("The action must be triage, review, work or blank.".to_string());
+        };
+        if category.is_some_and(|kind| !action.allowed(kind)) {
+            return Err(match action {
+                Self::Triage => "Only issues can be triaged.",
+                _ => "Only PRs/MRs can be reviewed.",
+            }
+            .to_string());
+        }
+        Ok(action)
     }
 }
 
@@ -228,69 +287,56 @@ impl Forge {
     }
 }
 
-/// What the watchlist's forms and the API send. The URL says the rest: which repo the item is
-/// in, and whether it's an issue or a PR/MR.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(default)]
+/// A new item, or a change by URL. A field left out keeps its value on an existing item.
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Params {
     pub url: String,
-    /// Medium, unless it says more. Blank is medium too.
-    pub priority: String,
-    pub note: String,
-    /// Someone asked you for it: a review, if it's a PR/MR. A checkbox, which a form sends
-    /// only when it's checked.
-    pub requested: bool,
+    #[serde(flatten)]
+    pub changes: Changes,
 }
 
-impl Default for Params {
-    /// A new item is medium until someone says more: in the page's form, and for a caller
-    /// that names no priority.
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            priority: Priority::Medium.as_str().to_string(),
-            note: String::new(),
-            requested: false,
-        }
-    }
-}
-
-/// What changes on an item: only what's there.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Changes {
     pub priority: Option<String>,
     pub note: Option<String>,
-    pub requested: Option<bool>,
+    #[serde(default, deserialize_with = "action_string")]
+    pub action: Option<String>,
+}
+
+// An omitted action leaves it alone. Clearing it requires "", so reject JSON null.
+fn action_string<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+impl Changes {
+    fn apply(&self, item: &mut ActiveModel, category: Category) -> Checked<()> {
+        if let Some(priority) = &self.priority {
+            let priority = match priority.trim() {
+                "" => Priority::Medium,
+                name => Priority::parse(name).ok_or_else(|| NO_SUCH_PRIORITY.to_string())?,
+            };
+            item.priority = Set(priority.as_str().to_string());
+        }
+        if let Some(action) = &self.action {
+            Action::checked(action, Some(category))?;
+            item.action = Set(action.clone());
+        }
+        if let Some(note) = &self.note {
+            // A prompt has one line for each item.
+            item.note = Set(note.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+        Ok(())
+    }
 }
 
 impl Params {
-    /// The item as it is, with `changes`.
-    #[must_use]
-    pub fn changed(item: &Model, changes: Changes) -> Self {
-        Self {
-            url: item.url.clone(),
-            priority: changes.priority.unwrap_or_else(|| item.priority.clone()),
-            note: changes.note.unwrap_or_else(|| item.note.clone()),
-            requested: changes.requested.unwrap_or(item.requested),
-        }
-    }
-
-    fn priority(&self) -> &str {
-        if self.priority.trim().is_empty() {
-            return Priority::Medium.as_str();
-        }
-        self.priority.trim()
-    }
-
-    /// Where the URL says the item is, and the repo that it's in. Or why these can't be
-    /// saved: an item is in a repo that m8r has.
+    /// The URL says which repo the item is in and whether it's an issue or a PR/MR.
     async fn checked<C: ConnectionTrait>(
         &self,
         db: &C,
     ) -> ModelResult<Checked<(Forge, repos::Model)>> {
-        if Priority::parse(self.priority()).is_none() {
-            return Ok(Err(NO_SUCH_PRIORITY.to_string()));
-        }
         let Some(forge) = Forge::parse(&self.url) else {
             return Ok(Err(
                 "That isn't the URL of an issue or a PR/MR on GitHub or GitLab.".to_string(),
@@ -307,11 +353,51 @@ impl Params {
     }
 }
 
-/// Which items a list holds: all of them, or only a repo's, or only a category's.
-#[derive(Debug, Clone, Copy, Default)]
+/// What the API and MCP clients can filter on.
+#[derive(Debug, Default, Deserialize)]
+pub struct Criteria {
+    pub repo_id: Option<i64>,
+    pub category: Option<String>,
+    pub priority: Option<String>,
+    /// Omit for all actions. Blank matches done items.
+    #[serde(default, deserialize_with = "action_string")]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub q: String,
+}
+
+impl Criteria {
+    /// # Errors
+    /// When the category, priority or action is invalid.
+    pub fn checked(self) -> Checked<Filter> {
+        let category = Category::named(self.category.as_deref())?;
+        let priority = self
+            .priority
+            .as_deref()
+            .map(|name| Priority::parse(name).ok_or_else(|| NO_SUCH_PRIORITY.to_string()))
+            .transpose()?;
+        let action = self
+            .action
+            .as_deref()
+            .map(|name| Action::checked(name, category))
+            .transpose()?;
+        Ok(Filter {
+            repo_id: self.repo_id,
+            category,
+            priority,
+            action,
+            q: self.q,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub repo_id: Option<i64>,
     pub category: Option<Category>,
+    pub priority: Option<Priority>,
+    pub action: Option<Action>,
+    pub q: String,
 }
 
 /// An item and its repo: what the pages, the API and the MCP tools show.
@@ -343,7 +429,7 @@ impl ActiveModelBehavior for ActiveModel {
 
 impl Model {
     /// The watchlist, or the part of it that `filter` names, as a reader wants it: the most
-    /// pressing items first, and of those the requested ones. Then repo by repo, and in each,
+    /// pressing items first, and of those the ones with an action. Then repo by repo, and in each,
     /// the issues before the PRs/MRs, by their numbers.
     ///
     /// # Errors
@@ -356,6 +442,12 @@ impl Model {
         if let Some(category) = filter.category {
             items = items.filter(Column::Category.eq(category.as_str()));
         }
+        if let Some(priority) = filter.priority {
+            items = items.filter(Column::Priority.eq(priority.as_str()));
+        }
+        if let Some(action) = filter.action {
+            items = items.filter(Column::Action.eq(action.as_str()));
+        }
         // Every item has a repo: the database sees to it.
         let mut listed: Vec<Listed> = items
             .all(db)
@@ -363,13 +455,22 @@ impl Model {
             .into_iter()
             .filter_map(|(item, repo)| Some((item, repo?)))
             .collect();
+        // Search the same labels the reader sees, including the forge's # and !.
+        let query = filter.q.trim().to_lowercase();
+        if !query.is_empty() {
+            listed.retain(|(item, _)| {
+                [&item.title, &item.note, &item.url, &item.label()]
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&query))
+            });
+        }
         // Not the query's work: only the URL has the number, and the names of the priorities
         // don't sort by how pressing they are.
         listed.sort_by_cached_key(|(item, repo)| {
             let forge = Forge::parse(&item.url);
             (
                 Reverse(Priority::parse(&item.priority)),
-                Reverse(item.requested),
+                item.action.is_empty(),
                 repo.path.clone(),
                 forge.as_ref().map(|forge| forge.category),
                 forge.map(|forge| forge.number),
@@ -380,7 +481,7 @@ impl Model {
     }
 
     /// The items that a run in repo `repo_id` gets: the repo's, of `category` or of both. The
-    /// requested ones come first, then the most pressing ones, and `max_items` cuts the list
+    /// items with an action come first, then the most pressing ones, and `max_items` cuts the list
     /// there (0: all of them).
     ///
     /// # Errors
@@ -398,7 +499,7 @@ impl Model {
         let mut items = items.all(db).await?;
         items.sort_by_key(|item| {
             (
-                Reverse(item.requested),
+                item.action.is_empty(),
                 Reverse(Priority::parse(&item.priority)),
                 item.id,
             )
@@ -420,8 +521,7 @@ impl Model {
         Ok((item, repo))
     }
 
-    /// Put an issue or a PR/MR on the watchlist. One that's already there gets the new
-    /// priority, note and request.
+    /// Add an item or change the one with this URL. Only the supplied fields change.
     ///
     /// # Errors
     /// When a query fails.
@@ -438,7 +538,9 @@ impl Model {
         item.url = Set(url.to_string());
         item.repo_id = Set(repo.id);
         item.category = Set(forge.category.as_str().to_string());
-        item.set(params);
+        if let Err(problem) = params.changes.apply(&mut item, forge.category) {
+            return Ok(Err(problem));
+        }
         let item = if is_new {
             item.insert(&txn).await?
         } else {
@@ -446,24 +548,6 @@ impl Model {
         };
         txn.commit().await?;
         Ok(Ok((item, repo)))
-    }
-
-    /// Change the item: `params` are all that it has from you. Its URL stays, and so do its
-    /// repo and its category, which the URL says.
-    ///
-    /// # Errors
-    /// When a query fails.
-    pub async fn revised(
-        self,
-        db: &DatabaseConnection,
-        params: &Params,
-    ) -> ModelResult<Checked<Self>> {
-        if Priority::parse(params.priority()).is_none() {
-            return Ok(Err(NO_SUCH_PRIORITY.to_string()));
-        }
-        let mut item = self.into_active_model();
-        item.set(params);
-        Ok(Ok(item.update(db).await?))
     }
 
     /// Change item `id`: only what `changes` has.
@@ -476,8 +560,14 @@ impl Model {
         changes: Changes,
     ) -> ModelResult<Checked<Listed>> {
         let (item, repo) = Self::find(db, id).await?;
-        let params = Params::changed(&item, changes);
-        Ok(item.revised(db, &params).await?.map(|item| (item, repo)))
+        let Some(category) = Category::parse(&item.category) else {
+            return Ok(Err(format!("Unknown item category {}.", item.category)));
+        };
+        let mut item = item.into_active_model();
+        if let Err(problem) = changes.apply(&mut item, category) {
+            return Ok(Err(problem));
+        }
+        Ok(Ok((item.update(db).await?, repo)))
     }
 
     /// Take item `id` off the watchlist.
@@ -613,14 +703,6 @@ impl Model {
 }
 
 impl ActiveModel {
-    fn set(&mut self, params: &Params) {
-        self.priority = Set(params.priority().to_string());
-        // One line: a prompt has a line for each item, and the page's text box takes more.
-        let note: Vec<&str> = params.note.split_whitespace().collect();
-        self.note = Set(note.join(" "));
-        self.requested = Set(params.requested);
-    }
-
     /// Record what the forge said.
     ///
     /// # Errors

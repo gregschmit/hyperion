@@ -1,6 +1,9 @@
 pub mod api;
+pub mod artifacts;
+pub mod dashboards;
 pub mod errors;
 pub mod mcp;
+pub mod passkeys;
 pub mod repos;
 pub mod runs;
 pub mod schedules;

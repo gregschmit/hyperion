@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Passkeys · m8r{% endblock title %}
+{% block content %}
+<h1>Passkeys</h1>
+<p>Sign in with your device or password manager when your session ends.
+  You can always get a new access link with <code>m8r task link</code>.</p>
+
+<form class="row" id="passkey" action="/passkeys/register" method="post">
+  <input type="text" name="name" aria-label="Passkey name" maxlength="80" placeholder="Passkey name, e.g. Laptop" autocomplete="off" required>
+  <button type="submit" class="primary" disabled>Add passkey</button>
+</form>
+<p id="passkey-status" role="status"></p>
+<noscript>Enable JavaScript to add a passkey.</noscript>
+<script src="/static/passkeys.js"></script>
+
+{% if passkeys %}
+<table>
+  <tr><th>Passkey</th><th>Last used</th><th></th></tr>
+  {% for key in passkeys %}
+  <tr>
+    <td class="message">{{ key.name }}<br><small>Added {{ key.added }}</small></td>
+    <td>{{ key.last_used }}</td>
+    <td class="actions">
+      <form method="post" action="/passkeys/{{ key.id }}/remove" onsubmit="return confirm('Remove this passkey from m8r?')">
+        <button class="danger">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="muted">Removing a passkey prevents future sign-ins with it. Current sessions stay open.</p>
+{% else %}
+<p class="muted">You haven't added a passkey yet.</p>
+{% endif %}
+
+<h2>This browser</h2>
+<form method="post" action="/passkeys/sign-out">
+  <button>Sign out</button>
+</form>
+{% endblock content %}

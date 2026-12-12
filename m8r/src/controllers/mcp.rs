@@ -30,7 +30,7 @@ use crate::{
     initializers::access::Caller,
     models::{
         repos, runs,
-        watchlist_items::{self, Category, Priority},
+        watchlist_items::{self, Action, Category, Priority},
         Checked,
     },
     views::api,
@@ -49,13 +49,15 @@ in the repos that it works in, and it keeps their watchlist: the issues and PRs/
 follow, which those agents work on. Use these tools when you need to change that watchlist, or \
 to see what's on it.
 
-A watchlist item is a URL on GitHub or GitLab, which says which repo the item is in and \
-whether it's an issue or a PR/MR. It has a priority (medium: the developer cares about it, and \
-it's what an item gets when nobody says; high: it matters more; urgent: it can't wait), a note \
-that says why, and whether someone asked the developer for it (requested): for a PR/MR, a \
-review. An agent gets the items of the repo that it runs in: the requested ones first, then \
-the most pressing ones. m8r takes an item only for a repo that it works in, and it removes an \
-item by itself when its issue or PR/MR closes or merges.
+A watchlist item is a URL on GitHub or GitLab. The URL identifies an issue or a PR/MR in \
+one of m8r's repos. The priority can be medium (default), high or urgent. A note explains \
+why the developer follows it. Closed and merged items leave the list automatically.
+
+Set action to triage to assess an issue, review to review a PR/MR, or work to implement \
+changes on either. A blank action (\"\", the default) means the automation is done for now. \
+Clear the action when the task is complete and keep the item on the watchlist. Setting \
+an action does not start a run. Scheduled agents get items with an action first, then \
+items with no action, in priority order within each group.
 
 You can also list those repos, and read the agents' runs with what they reported. You change \
 neither: the developer does, in m8r's pages.";
@@ -100,27 +102,25 @@ const TOOLS: [Spec; 7] = [
         "List the watchlist",
         "watchlist_items",
         Effect::Reads,
-        "List the watchlist: the issues and PRs/MRs that the developer follows, or only a \
-         repo's or a category's. Each item has an id, a url, its repo, its category, a \
-         priority, a note, requested, and the title that the forge gives it.",
+        "List the issues and PRs/MRs the developer follows. Combine filters to find a repo's \
+         items, a category, a priority or an action. Each item includes its id, URL, repo, \
+         category, priority, action, note and title.",
     ),
     spec(
         "add_watchlist_item",
         "Add a watchlist item",
         "watchlist_items",
         Effect::Sets,
-        "Put an issue or a PR/MR on the watchlist, by its URL on GitHub or GitLab. With no \
-         priority, it's medium. The URL says which repo it's in, and m8r refuses one whose repo \
-         it doesn't have: only the developer adds a repo, in m8r's pages. If the URL is already \
-         there, this changes that item.",
+        "Add an issue or PR/MR by its URL in a known repo. New items default to medium \
+         priority and no action. For an existing URL, change only the supplied fields.",
     ),
     spec(
         "update_watchlist_item",
         "Change a watchlist item",
         "watchlist_items",
         Effect::Sets,
-        "Change a watchlist item: its priority, note or requested. What you leave out stays \
-         as it is.",
+        "Change an item's action, priority or note. Send an empty action to mark the \
+         automation done. Omitted fields stay as they are.",
     ),
     spec(
         "remove_watchlist_item",
@@ -187,14 +187,22 @@ impl Spec {
                             urgent: it can't wait.",
         });
         let note = text("Why the developer follows it, in a few words.");
-        let requested = json!({
-            "type": "boolean",
-            "description": "Someone asked the developer for it: for a PR/MR, a review.",
+        let action = json!({
+            "type": "string",
+            "enum": Action::ALL.map(Action::as_str),
+            "description": "triage for issues only, review for PRs/MRs only, work for either, \
+                            or an empty string when automation is done.",
         });
 
         let (properties, required): (Value, &[&str]) = match self.name {
             "list_watchlist_items" => (
-                json!({ "category": category, "repo_id": id("repo whose items to list") }),
+                json!({
+                    "category": category,
+                    "repo_id": id("repo whose items to list"),
+                    "priority": priority,
+                    "action": action,
+                    "q": text("Find text in the URL, label, title or note."),
+                }),
                 &[],
             ),
             "add_watchlist_item" => (
@@ -202,7 +210,7 @@ impl Spec {
                     "url": text("The URL of the issue or PR/MR."),
                     "priority": priority,
                     "note": note,
-                    "requested": requested,
+                    "action": action,
                 }),
                 &["url"],
             ),
@@ -211,7 +219,7 @@ impl Spec {
                     "id": id("item"),
                     "priority": priority,
                     "note": note,
-                    "requested": requested,
+                    "action": action,
                 }),
                 &["id"],
             ),
@@ -251,12 +259,6 @@ struct Target<T> {
 
 #[derive(Debug, Default, Deserialize)]
 struct Nothing {}
-
-#[derive(Debug, Default, Deserialize)]
-struct ItemFilter {
-    category: Option<String>,
-    repo_id: Option<i64>,
-}
 
 #[derive(Debug, Default, Deserialize)]
 struct RunFilter {
@@ -305,12 +307,8 @@ impl Server {
         let db = &self.ctx.db;
         Ok(match name {
             "list_watchlist_items" => {
-                let filter: ItemFilter = parse(arguments)?;
-                let filter = watchlist_items::Filter {
-                    repo_id: filter.repo_id,
-                    category: checked(Category::named(filter.category.as_deref()))?,
-                };
-                let items = watchlist_items::Model::list(db, filter).await?;
+                let criteria: watchlist_items::Criteria = parse(arguments)?;
+                let items = watchlist_items::Model::list(db, checked(criteria.checked())?).await?;
                 json!(items.iter().map(api::watchlist_item).collect::<Vec<_>>())
             }
             "add_watchlist_item" => {

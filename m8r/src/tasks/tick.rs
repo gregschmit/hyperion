@@ -153,6 +153,13 @@ async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Resul
     let env = [
         ("M8R_URL", settings::local_url(ctx)),
         (
+            "M8R_ARTIFACT",
+            std::env::current_dir()?
+                .join("bin/artifact")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        (
             "M8R_TOKEN",
             access::run_token(ctx, run.id, limit.as_secs() + 60)?,
         ),

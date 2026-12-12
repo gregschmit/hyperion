@@ -344,13 +344,13 @@ async fn a_schedules_page_says_what_a_prompt_can_use_and_shows_it_compiled() {
         for variable in [
             "{{ m8r_prompt }}",
             "{{ watchlist }}",
-            "{{ requested_watchlist }}",
+            "{{ action_watchlist }}",
             "{{ repo }}",
             "{{ repo_url }}",
             "{{ category }}",
             "{{ max_items }}",
             "{% for item in watchlist_items %}",
-            "{% for item in requested_watchlist_items %}",
+            "{% for item in action_watchlist_items %}",
         ] {
             assert!(
                 page.contains(&format!("<code>{variable}")),

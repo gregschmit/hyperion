@@ -1,0 +1,28 @@
+{% for item in artifacts %}
+<article class="artifact">
+  <div class="artifact-bar">
+    <h3>{{ item.name }}</h3>
+    <small>Updated {{ item.updated_at }}</small>
+    {% if item.url %}
+    <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">Open original ↗</a>
+    {% else %}
+    <a href="{{ item.path }}" target="_blank" rel="noopener noreferrer">Open full page ↗</a>
+    {% endif %}
+    <form method="post" action="{{ item.path }}/remove"
+          onsubmit="return confirm('Remove this artifact?')">
+      <button class="danger">Remove</button>
+    </form>
+  </div>
+  {% if item.url %}
+  <details class="hosted" data-url="{{ item.url }}"
+           ontoggle="this.querySelector('iframe').src = this.open ? this.dataset.url : 'about:blank'">
+    <summary>Preview from {{ item.host }}</summary>
+    <iframe title="{{ item.name }}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+  </details>
+  {% else %}
+  <iframe src="{{ item.path }}" title="{{ item.name }}"
+          sandbox="allow-popups allow-popups-to-escape-sandbox"
+          referrerpolicy="no-referrer" loading="lazy"></iframe>
+  {% endif %}
+</article>
+{% endfor %}

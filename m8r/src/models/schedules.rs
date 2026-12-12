@@ -99,7 +99,7 @@ pub struct Params {
     /// Which of its repo's watchlist items a run gets: `all`, or a category's name. Blank: no
     /// items.
     pub category: String,
-    /// How many items a run gets at most: the first ones, and the requested ones are first.
+    /// How many items a run gets at most: items with an action come first.
     /// 0: all of them.
     pub max_items: u32,
     /// The repos that the runs start in, one run in each: the paths of their clones, as m8r

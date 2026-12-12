@@ -9,7 +9,7 @@
 <details class="share">
   <summary>Share</summary>
   <p class="muted">Whoever has this link can read this page until {{ share.until }}, with no
-    session. It opens nothing else of m8r.</p>
+    session. Artifacts stay private.</p>
   <input type="text" class="wide mono" value="{{ share.url }}" readonly aria-label="Share link">
   <p class="muted copied" hidden>Copied to the clipboard.</p>
 </details>
@@ -34,6 +34,15 @@
 <div class="problem">{{ run.error }}</div>
 {% endif %}
 </div>
+
+{% if not shared %}
+<div id="run-artifacts">
+  {% if artifacts %}
+  <h2>Private artifacts</h2>
+  {% include "artifacts/list.html" %}
+  {% endif %}
+</div>
+{% endif %}
 
 <h2>Command</h2>
 <pre>{{ run.command }}</pre>
@@ -130,7 +139,7 @@
     on('over', async () => {
       events.close();
       const picked = document.getElementById('output-raw').checked;
-      await refresh(['run-status', 'run-error', 'output', 'run-prompt']);
+      await refresh(['run-status', 'run-error', 'output', 'run-prompt'{% if not shared %}, 'run-artifacts'{% endif %}]);
       const tab = document.getElementById('output-raw');
       if (tab) tab.checked = picked;
     });

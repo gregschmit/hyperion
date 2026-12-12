@@ -2,7 +2,10 @@
 
 pub mod prelude;
 
+pub mod artifacts;
+pub mod dashboards;
 pub mod errors;
+pub mod passkeys;
 pub mod repos;
 pub mod runs;
 pub mod schedule_repos;

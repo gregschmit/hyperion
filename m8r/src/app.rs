@@ -15,7 +15,10 @@ use std::path::Path;
 
 use crate::{
     controllers, initializers,
-    models::{errors, repos, runs, schedule_repos, schedules, tokens, used_links, watchlist_items},
+    models::{
+        artifacts, dashboards, errors, passkeys, repos, runs, schedule_repos, schedules, tokens,
+        used_links, watchlist_items,
+    },
     tasks,
 };
 
@@ -56,13 +59,16 @@ impl Hooks for App {
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
         Ok(vec![
             Box::new(initializers::view_engine::ViewEngineInitializer),
-            // Last, so it's the outermost layer: nothing answers without a session.
+            // Last so the guard covers every route, including static files.
             Box::new(initializers::access::AccessInitializer),
         ])
     }
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::empty() // controller routes below
+            .add_route(controllers::artifacts::routes())
+            .add_route(controllers::dashboards::routes())
+            .add_route(controllers::passkeys::routes())
             .add_route(controllers::runs::routes())
             .add_route(controllers::watchlist::routes())
             .add_route(controllers::schedules::routes())
@@ -92,6 +98,9 @@ impl Hooks for App {
     }
 
     async fn truncate(ctx: &AppContext) -> Result<()> {
+        truncate_table(&ctx.db, artifacts::Entity).await?;
+        truncate_table(&ctx.db, dashboards::Entity).await?;
+        truncate_table(&ctx.db, passkeys::Entity).await?;
         truncate_table(&ctx.db, runs::Entity).await?;
         truncate_table(&ctx.db, watchlist_items::Entity).await?;
         truncate_table(&ctx.db, schedule_repos::Entity).await?;

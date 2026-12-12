@@ -8,7 +8,7 @@ use crate::{
     initializers::access::Caller,
     models::{
         repos,
-        watchlist_items::{self, Category, Filter, Params, Priority},
+        watchlist_items::{self, Action, Category, Changes, Filter, Params, Priority},
     },
     views,
 };
@@ -17,31 +17,64 @@ use crate::{
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Shown {
-    /// A category's name. Blank, or anything else: all of them.
     pub category: String,
-    /// A repo's id. Blank, or anything else: all of them.
     pub repo_id: String,
+    pub priority: String,
+    /// Blank is done. The form sends "all" to show every action.
+    pub action: Option<String>,
+    pub q: String,
 }
 
 impl Shown {
     fn filter(&self) -> Filter {
+        let category = Category::parse(self.category.trim());
+        let action = self
+            .action
+            .as_deref()
+            .and_then(Action::parse)
+            .filter(|action| category.is_none_or(|kind| action.allowed(kind)));
         Filter {
+            category,
             repo_id: self.repo_id.trim().parse().ok(),
-            category: Category::parse(self.category.trim()),
+            priority: Priority::parse(&self.priority),
+            action,
+            q: self.q.trim().to_string(),
         }
+    }
+
+    fn redirect(&self) -> Result<Response> {
+        let filter = self.filter();
+        format::redirect(&format!("/watchlist{}", query(&filter, filter.category)))
     }
 }
 
-/// `text` as an address holds it after the `?`.
-fn encoded(text: &str) -> String {
-    text.bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                char::from(byte).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
+/// A tab or an edit keeps the filters that apply to its category.
+fn query(filter: &Filter, category: Option<Category>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(category) = category {
+        query.append_pair("category", category.as_str());
+    }
+    if let Some(id) = filter.repo_id {
+        query.append_pair("repo_id", &id.to_string());
+    }
+    if let Some(priority) = filter.priority {
+        query.append_pair("priority", priority.as_str());
+    }
+    if let Some(action) = filter
+        .action
+        .filter(|action| category.is_none_or(|kind| action.allowed(kind)))
+    {
+        query.append_pair("action", action.as_str());
+    }
+    if !filter.q.is_empty() {
+        query.append_pair("q", &filter.q);
+    }
+    let query = query.finish();
+    if query.is_empty() {
+        query
+    } else {
+        format!("?{query}")
+    }
 }
 
 /// The watchlist's page, with `form` in its form for a new item, and what's wrong, if
@@ -55,22 +88,18 @@ async fn page(
     problem: Option<String>,
 ) -> Result<Response> {
     let filter = shown.filter();
-    let items: Vec<_> = watchlist_items::Model::list(&ctx.db, filter)
+    let items: Vec<_> = watchlist_items::Model::list(&ctx.db, filter.clone())
         .await?
         .iter()
         .map(views::watchlist_item)
         .collect();
-    // A tab for all of them, and one for each category. A tab keeps the repo that's shown.
-    let of_repo = filter.repo_id.map(|id| format!("repo_id={id}"));
-    let tab = |category: Option<Category>| {
-        let name = category.map_or("all", Category::as_str);
-        let of_category = category.map(|it| format!("category={}", encoded(it.as_str())));
-        let query: Vec<String> = of_category.into_iter().chain(of_repo.clone()).collect();
-        let href = if query.is_empty() {
-            "/watchlist".to_string()
-        } else {
-            format!("/watchlist?{}", query.join("&"))
+    let tab = |category| {
+        let name = match category {
+            None => "All",
+            Some(Category::Issues) => "Issues",
+            Some(Category::Requests) => "PRs/MRs",
         };
+        let href = format!("/watchlist{}", query(&filter, category));
         json!({ "name": name, "href": href, "current": category == filter.category })
     };
     let tabs: Vec<Value> = std::iter::once(None)
@@ -89,9 +118,21 @@ async fn page(
         "items": items,
         "tabs": tabs,
         "repos": repos,
+        "query": query(&filter, filter.category),
+        "reset": format!("/watchlist{}", query(&Filter::default(), filter.category)),
         "category": filter.category.map(Category::as_str).unwrap_or_default(),
+        "priority": filter.priority.map(Priority::as_str).unwrap_or_default(),
+        "action": filter.action.map_or("all", Action::as_str),
+        "q": filter.q,
         "priorities": Priority::ALL.map(Priority::as_str),
-        "form": form,
+        "actions": Action::choices(filter.category).collect::<Vec<_>>(),
+        "all_actions": Action::ALL.map(Action::as_str),
+        "form": {
+            "url": form.url,
+            "priority": form.changes.priority.as_deref().unwrap_or(Priority::Medium.as_str()),
+            "action": form.changes.action.as_deref().unwrap_or_default(),
+            "note": form.changes.note.as_deref().unwrap_or_default(),
+        },
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
     });
@@ -114,11 +155,12 @@ pub async fn add(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
+    Query(shown): Query<Shown>,
     Form(params): Form<Params>,
 ) -> Result<Response> {
     match watchlist_items::Model::create(&ctx.db, &params).await? {
-        Ok(_) => format::redirect("/watchlist"),
-        Err(problem) => page(&v, &ctx, &caller, &Shown::default(), &params, Some(problem)).await,
+        Ok(_) => shown.redirect(),
+        Err(problem) => page(&v, &ctx, &caller, &shown, &params, Some(problem)).await,
     }
 }
 
@@ -128,23 +170,23 @@ pub async fn update(
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
-    Form(params): Form<Params>,
+    Query(shown): Query<Shown>,
+    Form(changes): Form<Changes>,
 ) -> Result<Response> {
-    // A row's form sends no URL: an item keeps its own.
-    let (item, _) = watchlist_items::Model::find(&ctx.db, id).await?;
-    match item.revised(&ctx.db, &params).await? {
-        Ok(_) => format::redirect("/watchlist"),
-        Err(problem) => {
-            let form = Params::default();
-            page(&v, &ctx, &caller, &Shown::default(), &form, Some(problem)).await
-        }
+    match watchlist_items::Model::change(&ctx.db, id, changes).await? {
+        Ok(_) => shown.redirect(),
+        Err(problem) => page(&v, &ctx, &caller, &shown, &Params::default(), Some(problem)).await,
     }
 }
 
 #[debug_handler]
-pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+pub async fn remove(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    Query(shown): Query<Shown>,
+) -> Result<Response> {
     watchlist_items::Model::remove(&ctx.db, id).await?;
-    format::redirect("/watchlist")
+    shown.redirect()
 }
 
 pub fn routes() -> Routes {

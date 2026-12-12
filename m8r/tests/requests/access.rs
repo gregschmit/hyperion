@@ -343,7 +343,8 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
 
         // A page is part of the same resource as the API's part of that name.
         for (path, covered_by_reader, covered_by_duet) in [
-            ("/", true, false),
+            ("/", false, false),
+            ("/dashboards", false, false),
             ("/runs", true, false),
             ("/watchlist", false, true),
             ("/schedules", false, false),

@@ -1,4 +1,7 @@
+mod artifacts;
+mod dashboards;
 mod errors;
+mod passkeys;
 mod repos;
 mod runs;
 mod schedules;

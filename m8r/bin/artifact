@@ -1,0 +1,130 @@
+#!/usr/bin/env -S python3 -I
+"""Publish a link or a self-contained page from a run, without giving m8r a file path."""
+
+import argparse
+import base64
+import http.client
+import json
+import os
+import sys
+from html import escape
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+
+TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+    ".avif": "image/avif", ".css": "text/css",
+}
+LIMIT = 8 * 1024 * 1024
+
+
+def read(root, path):
+    if not path.resolve().is_relative_to(root) or not path.is_file():
+        raise ValueError(f"Use a file inside {root}: {path}")
+    if path.stat().st_size > LIMIT:
+        raise ValueError(f"{path} exceeds 8 MiB.")
+    return path.read_bytes()
+
+
+class Page(HTMLParser):
+    """Inline local assets and open external links outside the report's sandbox."""
+
+    def __init__(self, root, html):
+        super().__init__()
+        self.root = root
+        self.lines = [0]
+        for line in html.split("\n"):
+            self.lines.append(self.lines[-1] + len(line) + 1)
+        self.html = html
+        self.cursor = 0
+        self.parts = []
+        self.size = len(html)
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "a" and (fields.get("href") or "").lower().startswith("https://"):
+            fields.update(target="_blank", rel="noopener noreferrer")
+            self.replace_tag(tag, fields)
+            return
+        if tag in ("img", "source") and "srcset" in fields:
+            raise ValueError("Use img src instead of srcset in static pages.")
+        if tag == "img":
+            key = "src"
+        elif tag == "link" and "stylesheet" in (fields.get("rel") or "").lower().split():
+            key = "href"
+        else:
+            return
+        target = fields.get(key)
+        if not target or target.startswith("data:"):
+            return
+        url = urlsplit(target)
+        if url.scheme or url.netloc:
+            raise ValueError(f"Use a local image or stylesheet: {target}")
+        path = self.root / unquote(url.path)
+        mime = TYPES.get(path.suffix.lower(), "")
+        if not mime.startswith("image/" if tag == "img" else "text/css"):
+            raise ValueError(f"Unsupported asset: {target}")
+        data = base64.b64encode(read(self.root, path)).decode("ascii")
+        self.size += len(data)
+        if self.size > LIMIT:
+            raise ValueError("The page with its assets exceeds 8 MiB.")
+        fields[key] = f"data:{mime};base64,{data}"
+        self.replace_tag(tag, fields)
+
+    def replace_tag(self, tag, fields):
+        line, column = self.getpos()
+        start = self.lines[line - 1] + column
+        self.parts.append(self.html[self.cursor:start])
+        attributes = " ".join(
+            f'{name}="{escape(value)}"' if value is not None else name
+            for name, value in fields.items()
+        )
+        self.parts.append(f"<{tag} {attributes}>")
+        self.cursor = start + len(self.get_starttag_text())
+
+    def bundle(self):
+        self.feed(self.html)
+        self.close()
+        return "".join(self.parts) + self.html[self.cursor:]
+
+
+def publish(args):
+    params = {"name": args.name}
+    if args.dashboard is not None:
+        params["dashboard"] = args.dashboard
+    if args.source.startswith("https://"):
+        params["url"] = args.source
+    else:
+        path = Path(args.source)
+        if path.is_dir():
+            path /= "index.html"
+        root = path.parent.resolve()
+        params["html"] = Page(root, read(root, path).decode("utf-8")).bundle()
+
+    payload = json.dumps(params, ensure_ascii=False).encode()
+    if len(payload) > LIMIT:
+        raise ValueError("The upload exceeds 8 MiB.")
+    api = urlsplit(os.environ["M8R_URL"])
+    transport = http.client.HTTPSConnection if api.scheme == "https" else http.client.HTTPConnection
+    conn = transport(api.netloc, timeout=30)
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["M8R_TOKEN"]}
+    conn.request("POST", "/api/artifacts", payload, headers)
+    response = conn.getresponse()
+    body = response.read().decode()
+    if response.status != 200:
+        raise ValueError(f"m8r returned {response.status}: {body}")
+    print(body)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name", help="artifact name, reused on each update")
+    parser.add_argument("source", help="HTTPS URL, HTML file or directory with index.html")
+    parser.add_argument("--dashboard", help="publish here instead of on the current run")
+    try:
+        publish(parser.parse_args())
+    except (ValueError, OSError, KeyError, http.client.HTTPException) as error:
+        sys.exit(f"artifact: {error}")

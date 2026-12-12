@@ -95,6 +95,15 @@ async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
             "{instructions}"
         );
         assert!(!instructions.contains("Your part"), "{instructions}");
+        for hint in [
+            "triage",
+            "review",
+            "work",
+            "A blank action",
+            "does not start a run",
+        ] {
+            assert!(instructions.contains(hint), "{instructions}");
+        }
 
         let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         assert_eq!(send(&request, &duet, &ready).await.status_code(), 202);
@@ -181,7 +190,18 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
         assert_eq!(add["required"], json!(["url"]));
         assert_eq!(add["additionalProperties"], json!(false));
         assert_eq!(add["properties"].get("category"), None);
-        assert_eq!(add["properties"]["requested"]["type"], json!("boolean"));
+        for tool in &for_duet[..3] {
+            let properties = &tool["inputSchema"]["properties"];
+            assert_eq!(properties.get("requested"), None);
+            assert_eq!(properties["action"]["type"], json!("string"));
+            assert_eq!(
+                properties["action"]["enum"],
+                json!(["", "triage", "review", "work"])
+            );
+            let hint = properties["action"]["description"].as_str().unwrap();
+            assert!(hint.contains("triage for issues only"), "{hint}");
+            assert!(hint.contains("review for PRs/MRs only"), "{hint}");
+        }
         assert_eq!(
             add["properties"]["priority"]["enum"],
             json!(["medium", "high", "urgent"])
@@ -203,7 +223,7 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         let mr = "https://git.example.com/g/p/-/merge_requests/9";
 
         // Someone asks for a review in a chat. The URL says the repo and the category.
-        let asked = json!({ "url": mr, "requested": true, "note": "Bob asked in chat" });
+        let asked = json!({ "url": mr, "action": "review", "note": "Bob asked in chat" });
         let added = call(&request, &duet, "add_watchlist_item", asked)
             .await
             .unwrap();
@@ -217,7 +237,7 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
                 "category": REQUESTS,
                 "priority": "medium",
                 "note": "Bob asked in chat",
-                "requested": true,
+                "action": "review",
                 "title": "",
                 "checked_at": null,
             })
@@ -232,21 +252,21 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
             .await
             .unwrap();
         assert_eq!(
+            (&changed["priority"], &changed["note"], &changed["action"]),
             (
-                &changed["priority"],
-                &changed["note"],
-                &changed["requested"]
-            ),
-            (&json!("urgent"), &json!("Bob asked in chat"), &json!(true))
+                &json!("urgent"),
+                &json!("Bob asked in chat"),
+                &json!("review")
+            )
         );
-        // Someone asks for the issue too.
-        let asked = json!({ "id": 1, "requested": true });
+        // Flag the issue for triage.
+        let asked = json!({ "id": 1, "action": "triage" });
         let issue = call(&request, &duet, "update_watchlist_item", asked)
             .await
             .unwrap();
         assert_eq!(
-            (&issue["requested"], &issue["category"]),
-            (&json!(true), &json!(ISSUES))
+            (&issue["action"], &issue["category"]),
+            (&json!("triage"), &json!(ISSUES))
         );
 
         let listed = call(&request, &duet, "list_watchlist_items", json!({}))
@@ -257,10 +277,39 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         for filter in [
             json!({ "category": REQUESTS }),
             json!({ "repo_id": repo.id }),
+            json!({ "action": "review", "priority": "urgent", "q": "BOB" }),
         ] {
             let listed = call(&request, &duet, "list_watchlist_items", filter.clone()).await;
             assert_eq!(listed, Ok(json!([changed])), "{filter}");
         }
+
+        let work = call(
+            &request,
+            &duet,
+            "add_watchlist_item",
+            json!({"url": mr, "action": "work"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(work["note"], changed["note"]);
+        assert_eq!(work["action"], "work");
+        let done = call(
+            &request,
+            &duet,
+            "update_watchlist_item",
+            json!({"id": 2, "action": ""}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done["action"], "");
+        let filtered = call(
+            &request,
+            &duet,
+            "list_watchlist_items",
+            json!({"action": ""}),
+        )
+        .await;
+        assert_eq!(filtered, Ok(json!([done])));
 
         // What the model got wrong, it can read and put right.
         for (name, arguments, why) in [
@@ -279,6 +328,21 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
                 json!({ "url": "https://git.example.com/g/other/-/issues/1" }),
                 "m8r has no repo for https://git.example.com/g/other. Add that repo first: an \
                  item is in one.",
+            ),
+            (
+                "add_watchlist_item",
+                json!({ "url": mr, "action": "triage" }),
+                "Only issues can be triaged.",
+            ),
+            (
+                "update_watchlist_item",
+                json!({ "id": 1, "action": "review" }),
+                "Only PRs/MRs can be reviewed.",
+            ),
+            (
+                "update_watchlist_item",
+                json!({ "id": 2, "action": "plan" }),
+                "The action must be triage, review, work or blank.",
             ),
             (
                 "update_watchlist_item",

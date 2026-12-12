@@ -2,6 +2,30 @@
 -- each time it runs its migrations: `cargo loco db migrate` does, and so does a start. Don't
 -- edit it: it follows the migrations.
 
+CREATE TABLE "artifacts" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL DEFAULT '',
+  "url" varchar NOT NULL DEFAULT '',
+  "html" text NOT NULL DEFAULT '',
+  "dashboard_id" integer NULL,
+  "run_id" integer NULL,
+  UNIQUE ("dashboard_id", "name"),
+  UNIQUE ("run_id", "name"),
+  FOREIGN KEY ("dashboard_id") REFERENCES "dashboards" ("id") ON DELETE CASCADE,
+  FOREIGN KEY ("run_id") REFERENCES "runs" ("id") ON DELETE CASCADE,
+  CHECK ((url = '') <> (html = '')),
+  CHECK ((dashboard_id IS NULL) <> (run_id IS NULL))
+);
+
+CREATE TABLE "dashboards" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL DEFAULT '' UNIQUE
+);
+
 CREATE TABLE "errors" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -13,6 +37,16 @@ CREATE TABLE "errors" (
   FOREIGN KEY ("run_id") REFERENCES "runs" ("id") ON DELETE SET NULL ON UPDATE NO ACTION
 );
 CREATE UNIQUE INDEX idx_errors_one_open ON errors (subject) WHERE cleared_at IS NULL;
+
+CREATE TABLE "passkeys" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL DEFAULT '',
+  "credential_id" varchar NOT NULL UNIQUE,
+  "credential" text NOT NULL,
+  "last_used_at" timestamp_with_timezone_text NULL
+);
 
 CREATE TABLE "repos" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -88,8 +122,8 @@ CREATE TABLE "watchlist_items" (
   "category" varchar NOT NULL,
   "priority" varchar NOT NULL DEFAULT 'medium',
   "note" varchar NOT NULL DEFAULT '',
-  "requested" boolean NOT NULL DEFAULT FALSE,
   "title" varchar NOT NULL DEFAULT '',
   "checked_at" timestamp_with_timezone_text NULL,
+  action varchar NOT NULL DEFAULT '',
   FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
 );

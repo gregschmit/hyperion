@@ -86,7 +86,9 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     // A schedule that was there is enabled: it goes on as it did.
     assert!(review.enabled);
     let items = watchlist_items::Model::list(&db, Filter::default()).await;
-    assert_eq!(items.unwrap().len(), 1);
+    let items = items.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].0.action, "review");
     let history = runs::Model::recent(&db, 10).await.unwrap();
     assert_eq!(
         (history[0].schedule_id, history[0].repo_id),
@@ -97,8 +99,8 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert_eq!(statuses, ["failed", "done"]);
     assert_eq!(tokens::Model::list(&db).await.unwrap().len(), 1);
 
-    // The artifacts are gone: a run's report is what it printed.
-    assert!(ids(&db, "artifacts").await.is_err());
+    // The new artifacts table starts empty.
+    assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
     // The configurations are gone, and the error that asked for one is over: the list keeps
     // it. The schedule's error stays.
     assert!(ids(&db, "configurations").await.is_err());
@@ -114,9 +116,8 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     let queued = runs::Model::queue(&db, review, in_repos).await.unwrap();
     assert_eq!((queued[0].id, queued[0].status.as_str()), (3, "queued"));
 
-    // The latest step can be taken back. The artifacts don't come back, so there's no way
-    // back past that.
-    Migrator::down(&db, Some(1)).await.unwrap();
+    // Go back to just before the rename of the run status.
+    Migrator::down(&db, Some(2)).await.unwrap();
     assert_eq!(runs::Model::find(&db, 1).await.unwrap().status, "ok");
     let back = Migrator::down(&db, Some(1)).await;
     assert!(back
@@ -215,7 +216,7 @@ async fn a_migration_runs_on_connections_that_know_the_schema_from_before() {
     // Whichever connection answers, it reads what the migration made.
     let read = || async {
         assert!(ids(&db, "configurations").await.is_err());
-        assert!(ids(&db, "artifacts").await.is_err());
+        assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
         assert_eq!(schedules::Model::list(&db).await.unwrap().len(), 1);
         let history = runs::Model::recent(&db, 10).await.unwrap();
         assert_eq!(history[0].name, "review");
@@ -262,7 +263,7 @@ async fn a_new_database_starts_with_no_repos() {
     assert!(repos::Model::list(&db).await.unwrap().is_empty());
     assert!(schedules::Model::list(&db).await.unwrap().is_empty());
     // A migration that can't be taken back says so.
-    let back = Migrator::down(&db, Some(2)).await;
+    let back = Migrator::down(&db, Some(3)).await;
     assert!(back
         .unwrap_err()
         .to_string()
@@ -403,5 +404,41 @@ async fn development_alone_keeps_the_schema_file() {
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         schema::sql().await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn actions_keep_requested_work_and_default_to_done() {
+    let db = empty("watchlist-actions").await;
+    Migrator::up(&db, Some(9)).await.unwrap();
+    db.execute_unprepared(
+        "INSERT INTO repos (path, url) VALUES ('/r', 'https://github.com/o/r');
+         INSERT INTO watchlist_items (url, repo_id, category, note, requested) VALUES
+          ('https://github.com/o/r/issues/1', 1, 'issues', 'Keep me', TRUE),
+          ('https://github.com/o/r/pull/2', 1, 'pull/merge requests', '', TRUE),
+          ('https://github.com/o/r/issues/3', 1, 'issues', '', FALSE);",
+    )
+    .await
+    .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    db.execute_unprepared(
+        "INSERT INTO watchlist_items (url, repo_id, category)
+            VALUES ('https://github.com/o/r/pull/4', 1, 'pull/merge requests');",
+    )
+    .await
+    .unwrap();
+    let items = watchlist_items::Entity::find()
+        .order_by_asc(watchlist_items::Column::Id)
+        .all(&db)
+        .await
+        .unwrap();
+    let actions: Vec<_> = items.iter().map(|row| row.action.as_str()).collect();
+    assert_eq!(actions, ["triage", "review", "", ""]);
+    assert_eq!(items[0].note, "Keep me");
+    Migrator::down(&db, Some(1)).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(
+        watchlist_items::Model::find(&db, 1).await.unwrap().0.action,
+        "triage"
     );
 }

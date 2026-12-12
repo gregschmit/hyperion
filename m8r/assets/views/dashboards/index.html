@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Dashboards · m8r{% endblock title %}
+{% block content %}
+<div class="board-heading">
+  <h1>Dashboards</h1>
+  {% if current %}
+  <details class="board-settings"{% if problem %} open{% endif %}>
+    <summary>Manage dashboards</summary>
+    <div>
+      {% include "dashboards/create.html" %}
+      <form method="post" action="/dashboards/{{ current }}/remove"
+            onsubmit="return confirm('Remove this dashboard and all its artifacts?')">
+        <button class="danger">Remove current dashboard</button>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+</div>
+
+{% if problem %}<div class="problem" role="alert">{{ problem }}</div>{% endif %}
+{% if current %}
+<nav class="tabs" aria-label="Dashboards">
+  {% for board in dashboards %}
+  <a href="/dashboards/{{ board.id }}"{% if board.selected %} aria-current="page"{% endif %}>{{ board.name }}</a>
+  {% endfor %}
+</nav>
+{% if artifacts %}
+{% include "artifacts/list.html" %}
+{% else %}
+<section class="board-empty">
+  <h2>Waiting for the first artifact</h2>
+  <p>Ask a <a href="/schedules">scheduled agent</a> to publish a report to this dashboard by name.
+    Include <code>{% raw %}{{ m8r_prompt }}{% endraw %}</code> in the prompt for publishing instructions.</p>
+</section>
+{% endif %}
+{% else %}
+<section class="board-empty">
+  <h2>Create your first dashboard</h2>
+  <p>Give a dashboard a name and ask a <a href="/schedules/new">scheduled agent</a> to publish
+    reports there. Each report stays in place when the agent refreshes it.</p>
+  {% include "dashboards/create.html" %}
+  <p class="muted">Agents can also create dashboards by name. Reports for a single run stay
+    on its <a href="/runs">run page</a>.</p>
+</section>
+{% endif %}
+{% endblock content %}

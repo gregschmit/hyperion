@@ -18,37 +18,34 @@ const REQUESTS: Items = Items::Of(Category::Requests);
 const ISSUES: Items = Items::Of(Category::Issues);
 
 /// Two repos and a watchlist of five. In the first repo: an issue, a high MR with a note,
-/// an MR that someone asked for, and a high issue. In the second: one MR.
+/// an MR to review, and a high issue. In the second: one MR.
 async fn watchlist(ctx: &AppContext) -> (repos::Model, repos::Model) {
     let one = support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
     let two = support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
-    for (url, priority, note, requested) in [
-        (
-            "https://git.example.com/g/p/-/issues/1",
-            "medium",
-            "",
-            false,
-        ),
+    for (url, priority, note, action) in [
+        ("https://git.example.com/g/p/-/issues/1", "medium", "", ""),
         (
             "https://git.example.com/g/p/-/merge_requests/2",
             "high",
             "Ship by <Friday>",
-            false,
+            "",
         ),
         (
             "https://git.example.com/g/p/-/merge_requests/3",
             "medium",
             "",
-            true,
+            "review",
         ),
-        ("https://git.example.com/g/p/-/issues/4", "high", "", false),
-        ("https://github.com/o/r/pull/5", "medium", "Theirs", false),
+        ("https://git.example.com/g/p/-/issues/4", "high", "", ""),
+        ("https://github.com/o/r/pull/5", "medium", "Theirs", ""),
     ] {
         let params = watchlist_items::Params {
             url: url.to_string(),
-            priority: priority.to_string(),
-            note: note.to_string(),
-            requested,
+            changes: watchlist_items::Changes {
+                priority: Some(priority.to_string()),
+                note: Some(note.to_string()),
+                action: Some(action.to_string()),
+            },
         };
         let listed = watchlist_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
@@ -94,13 +91,12 @@ async fn a_prompt_gets_each_part_where_it_says() {
         prompt.contains("\n## How to use m8r's watchlist\n"),
         "{prompt}"
     );
-    // Then the repo's items of the category: the one that someone asked for first, then the
+    // Then the repo's items of the category: the one to review first, then the
     // high one. Nothing is escaped: a prompt isn't HTML.
     assert!(
         prompt.ends_with(
-            "they are the developer's.\n\n\
-             Follow these:\n\
-             - item 3 (medium, requested): https://git.example.com/g/p/-/merge_requests/3\n\
+            "\n\nFollow these:\n\
+             - item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3\n\
              - item 2 (high): https://git.example.com/g/p/-/merge_requests/2 Ship by <Friday>\n\
              After."
         ),
@@ -116,7 +112,7 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
     let (one, two) = watchlist(ctx).await;
     let ids = "{% for item in watchlist_items %}{{ item.id }} {% endfor %}";
 
-    // Every item of its repo: what someone asked for, then what's high, then the rest. No
+    // Every item of its repo: the pending review, then what's high, then the rest. No
     // other repo's.
     let all = context(ctx, Some(&one), Items::All, 0).await;
     assert_eq!(all.compile(ids).unwrap(), "3 2 4 1 ");
@@ -151,15 +147,15 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
 
     // The items are there to write the lines another way.
     let own = "{% for item in watchlist_items %}{{ item.id }} {{ item.priority }} \
-               {{ item.category }} {{ item.requested }} {{ item.url }} {{ item.note }};\
+               {{ item.category }} {{ item.action }} {{ item.url }} {{ item.note }};\
                {% endfor %}";
     assert_eq!(
         context(ctx, Some(&one), REQUESTS, 0)
             .await
             .compile(own)
             .unwrap(),
-        "3 medium pull/merge requests true https://git.example.com/g/p/-/merge_requests/3 ;\
-         2 high pull/merge requests false https://git.example.com/g/p/-/merge_requests/2 \
+        "3 medium pull/merge requests review https://git.example.com/g/p/-/merge_requests/3 ;\
+         2 high pull/merge requests  https://git.example.com/g/p/-/merge_requests/2 \
          Ship by <Friday>;"
     );
 
@@ -182,27 +178,34 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
 
 #[tokio::test]
 #[serial]
-async fn the_requested_items_are_first_and_have_a_list_of_their_own() {
+async fn items_with_an_action_are_first_and_have_a_list_of_their_own() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let (one, two) = watchlist(ctx).await;
-    let both = "{{ requested_watchlist }}\n--\n{{ watchlist }}";
-    let ids = "{% for item in requested_watchlist_items %}{{ item.id }}{% endfor %}/\
+    let both = "{{ action_watchlist }}\n--\n{{ watchlist }}";
+    let ids = "{% for item in action_watchlist_items %}{{ item.id }}{% endfor %}/\
                {% for item in watchlist_items %}{{ item.id }}{% endfor %}";
 
     let all = context(ctx, Some(&one), Items::All, 0).await;
     assert_eq!(
         all.compile(both).unwrap(),
-        "- item 3 (medium, requested): https://git.example.com/g/p/-/merge_requests/3\n\
+        "- item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3\n\
          --\n\
-         - item 3 (medium, requested): https://git.example.com/g/p/-/merge_requests/3\n\
+         - item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3\n\
          - item 2 (high): https://git.example.com/g/p/-/merge_requests/2 Ship by <Friday>\n\
          - item 4 (high): https://git.example.com/g/p/-/issues/4\n\
          - item 1 (medium): https://git.example.com/g/p/-/issues/1"
     );
     assert_eq!(all.compile(ids).unwrap(), "3/3241");
+    // Saved templates that ask whether there is work can still compile.
+    let saved = "{{ requested_watchlist }}{% for item in requested_watchlist_items %} \
+                 {{ item.requested }}{% endfor %}";
+    assert_eq!(
+        all.compile(saved).unwrap(),
+        format!("{} true", all.compile("{{ action_watchlist }}").unwrap())
+    );
 
-    // A schedule's max items keeps the first ones, so what someone asked for is in. A prompt
+    // A schedule's max items keeps the first ones, so the pending review is in. A prompt
     // can say the number, and can tell when there's none.
     let limit = "{% if max_items %}{{ max_items }} at most{% else %}all{% endif %}";
     assert_eq!(all.compile(limit).unwrap(), "all");
@@ -212,15 +215,15 @@ async fn the_requested_items_are_first_and_have_a_list_of_their_own() {
     assert_eq!(two_at_most.compile(limit).unwrap(), "2 at most");
     let one_issue = context(ctx, Some(&one), ISSUES, 1).await;
     assert_eq!(one_issue.compile(ids).unwrap(), "/4");
-    // Nobody asked for anything in the other repo, and a prompt can tell.
+    // The other repo has no actions, and a prompt can tell.
     let other = context(ctx, Some(&two), Items::All, 0).await;
     assert_eq!(
-        other.compile("{{ requested_watchlist }}").unwrap(),
+        other.compile("{{ action_watchlist }}").unwrap(),
         "(nothing)"
     );
     assert_eq!(
         other
-            .compile("{% if requested_watchlist_items %}first{% else %}none{% endif %}")
+            .compile("{% if action_watchlist_items %}first{% else %}none{% endif %}")
             .unwrap(),
         "none"
     );
@@ -258,8 +261,15 @@ async fn m8rs_part_says_how_to_change_the_watchlist_and_holds_no_secret() {
         ),
         "{part}"
     );
-    assert!(part.contains(r#"--json '{"requested": false}'"#), "{part}");
-    assert!(part.ends_with("they are the developer's."), "{part}");
+    for hint in [
+        "triage (issues only)",
+        "review (PRs/MRs only)",
+        "work (either)",
+        r#"--json '{"action": ""}'"#,
+        "Leave unfinished actions for the next run.",
+    ] {
+        assert!(part.contains(hint), "{hint} missing from {part}");
+    }
     // Whoever reads it wraps it: a paragraph is one line, and so is a command. Only the items
     // of a list follow each other with no blank line between.
     let lines: Vec<&str> = part.lines().collect();
@@ -301,7 +311,7 @@ async fn a_prompt_says_where_each_part_goes_or_goes_without_it() {
     let starter = context.compile(STARTER).unwrap();
     assert!(starter.starts_with("You are running in m8r"), "{starter}");
     assert!(
-        starter.ends_with("they are the developer's.\n\nThe watchlist now:\n(nothing)\n\n"),
+        starter.ends_with("\n\nThe watchlist now:\n(nothing)\n\n"),
         "{starter}"
     );
 }

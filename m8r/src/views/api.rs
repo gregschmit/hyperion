@@ -25,7 +25,7 @@ pub fn watchlist_item((item, repo): &watchlist_items::Listed) -> Value {
         "category": item.category,
         "priority": item.priority,
         "note": item.note,
-        "requested": item.requested,
+        "action": item.action,
         // The forge's title, once m8r has asked for it.
         "title": item.title,
         "checked_at": time(item.checked_at.as_ref()),

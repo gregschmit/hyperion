@@ -7,8 +7,8 @@ You set up one Unix user the way you set up any computer of yours: dotfiles, age
 logins, clones. m8r runs your commands and prompts there on a schedule, in the repos that you
 name: to triage issues, to review PRs/MRs, to develop, or for anything else. It keeps a
 watchlist of the issues and PRs/MRs that you follow, which you, your agents and Claude Duet
-all keep current, and gives each run the items of its own repo. And it lists the runs, with
-what each one printed.
+all keep current, and gives each run the items of its own repo. Each run has a report. Agents
+can also publish private designs on a run or refresh reports on a dashboard.
 
 It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion at
 `m8r.schmit.net`. [AGENTS.md](AGENTS.md) points coding agents at Loco's own skill, in
@@ -18,7 +18,7 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
 
 ```
  you, in a browser                      Duet, or any program
-      │ an access link, then a session       │ a token
+      │ an access link or a passkey          │ a token
       ▼                                      ▼
  nginx          m8r.schmit.net, TLS
       │
@@ -47,11 +47,11 @@ Everything runs as one user, `m8r`.
   which, and which run gets which, so an agent starts in one repo with that repo's items.
   What to do with them is the prompt's to say.
 - **The forge is the source of truth.** About an issue or a PR/MR, m8r stores only its link and
-  what you say about it: your priority, your note, and whether someone asked you for it. The
+  what you say about it: your priority, your note, and the next action. The
   link says which repo it's in, and whether it's an issue or a PR/MR. m8r asks the forge for
   the rest.
-- **One way in.** A person gets a session, and a program gets a token. Either opens the pages
-  and the API by the same rules. A share link shows one run to someone who has neither.
+- **Access.** A person signs in with a link or a passkey. A program uses a token.
+  A share link shows one run to a guest. Its artifacts stay private.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
 - **Idle until it has a schedule.** m8r installs up, like any other service. It runs nothing
@@ -84,6 +84,9 @@ this order:
    m8r task link
    ```
 
+   To sign in next time without a link, open **Passkeys**, name this device and select
+   **Add passkey**. Follow the browser prompt.
+
 4. Set up the environment. m8r installs no tools, dotfiles or logins. Become its user, and set
    its home up as you would a new computer:
 
@@ -104,6 +107,52 @@ another one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and 
 units.
 
 ## Using it
+
+### Dashboards and artifacts
+
+The home page opens the first dashboard you created. Pick a tab to see another, or bookmark
+its address. **Manage dashboards** lets you create a dashboard or remove the selected one
+and its artifacts. Creating one with an existing name opens it.
+
+A run can leave a private artifact on its own page, such as a design for an issue. For a
+report you want to see every morning, ask the agent to publish to a named dashboard. For
+example, use this schedule prompt with the pull/merge requests category.
+
+```
+{{ m8r_prompt }}
+
+Summarize these PRs and MRs in a static HTML table grouped by priority.
+Publish it as "Open reviews" on the "Daily" dashboard. Include the repo in the
+artifact name if the schedule runs in more than one repo.
+
+{{ watchlist }}
+```
+
+The agent gets a [helper](bin/artifact) in `M8R_ARTIFACT`. A dashboard can have several
+artifacts. The helper creates a missing dashboard by name. Reusing an artifact name within
+one dashboard or run replaces the content in place. Different runs keep separate copies.
+m8r keeps up to 64 dashboards and 32 artifacts per dashboard or run. At the limit you can
+still refresh an existing artifact.
+
+```sh
+"$M8R_ARTIFACT" 'Design' design.html
+"$M8R_ARTIFACT" 'Open reviews' report/ --dashboard 'Daily'
+"$M8R_ARTIFACT" 'Prototype' 'https://example.org/shared/prototype'
+```
+
+- **Static HTML** can be one UTF-8 file or a directory with `index.html`. The helper bundles
+  local `<img src>` images and `<link rel="stylesheet" href>` CSS from that directory and its
+  subdirectories. Use PNG, JPEG, GIF, WebP, AVIF or SVG. Inline any assets referenced inside
+  CSS, such as backgrounds and fonts, as data URLs. The upload limit is 8 MiB including the
+  encoded assets and JSON. Only the bundled page goes into SQLite. Scripts, forms and network
+  assets are blocked in the preview and in **Open full page**. The helper opens HTTPS links
+  in new tabs. For direct API uploads use `target="_blank" rel="noopener noreferrer"` on links.
+- **A hosted artifact** takes an HTTPS link that you can open, such as a shared Claude or
+  ChatGPT artifact. Select **Preview** to load it in a sandboxed frame. If the provider blocks
+  embedding or needs a login, use **Open original**. Access on the provider's site depends
+  on its own sharing settings.
+- **A share link to a run** leaves out the artifacts. It still shows the prompt and output,
+  including any private details or URLs the agent put there. Check both before sharing.
 
 ### Repos
 
@@ -131,9 +180,8 @@ its runs at once.
 - **The category** says which watchlist items a run's prompt gets: `all` the items of the
   run's repo, its `issues`, its `pull/merge requests`, or none. A run never gets another
   repo's items.
-- **Max items** cuts that list: a run gets the first ones, and no more than this many. The
-  requested items come first, then the most pressing ones: urgent, high, then medium. 0 means
-  all of them.
+- **Max items** limits the prompt. Items with an action come first, followed by the rest.
+  Each group goes from urgent to high to medium. A limit of 0 includes all items.
 - **When** is the schedule's times, in words: `every weekday at 06:00`, `every 12 hours`,
   `every monday, thursday at 9:00, 15:00`
   ([hron](https://github.com/simpllyf/hron#expression-syntax) has more). A five-field cron
@@ -158,22 +206,22 @@ when the run starts. It can use these, and the schedule's page lists them:
 
 - `{{ m8r_prompt }}`: m8r's own part, which is in the code. It says where the agent is, that
   what it prints is its report, with the links to what it made, and how it adds, changes and
-  removes watchlist items while it runs, with `curl` commands for m8r's API.
+  removes watchlist items with `curl`. It also explains how to publish artifacts.
 - `{{ watchlist }}`: the watchlist items that the run gets, one to a line, such as
-  `- item 12 (high, requested): https://… Ship by Friday`. They're the items of the run's
+  `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
   repo, of the schedule's category, in the order above, and no more than its max items. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
-- `{{ requested_watchlist }}`: only the requested ones of those items, the same way. They're
-  in `watchlist` too, at its top.
+- `{{ action_watchlist }}` contains the items with a pending action from that same list.
+  They also appear at the top of `watchlist`.
 - `{{ repo }}` and `{{ repo_url }}`: the run's repo, as the path of its clone and as the URL of
   its project. The URL is blank if m8r doesn't know it.
 - `{{ category }}`: the schedule's category: `all`, `issues` or `pull/merge requests`. Blank
   with none.
 - `{{ max_items }}`: the schedule's max items. It's 0 when a run gets all of them, so a prompt
   can say `{% if max_items %}Do no more than {{ max_items }} of them.{% endif %}`.
-- `{% for item in watchlist_items %}` and `{% for item in requested_watchlist_items %}`: the
+- `{% for item in watchlist_items %}` and `{% for item in action_watchlist_items %}`: the
   same two lists, to write the lines yourself. Each item has `id`, `url`, `category`,
-  `priority`, `note` and `requested`.
+  `priority`, `note` and `action`.
 
 A new schedule's prompt starts as this, and then you say what to do:
 
@@ -191,20 +239,22 @@ a prompt that doesn't compile, and shows Tera's error.
 
 ### The watchlist
 
-The watchlist is the issues and PRs/MRs that you follow, each by its URL. The page shows all
-of it, or a category's or a repo's part. The most pressing items are at the top: urgent, high,
-then medium. In each of those, the requested items come first. Then the list goes repo by
-repo, with a repo's issues before its PRs/MRs, by their numbers. The API and the MCP tools
-list the items in the same order.
+The watchlist tracks issues and PRs/MRs by URL. Pick **All**, **Issues** or **PRs/MRs**,
+then combine the repo, priority and action filters with a search for text in a title, URL,
+label or note. The address keeps your filters. The page, API and MCP list urgent items
+first, then high and medium. Within each priority, items with an action come first. The
+rest of the order is by repo, then issues before PRs/MRs, then by number.
 
 - **The URL says where and what.** An item is in the repo whose project its URL names, and
   it's an issue or a pull/merge request. You say neither. m8r takes an item only for a repo
   that it has: add the repo first.
 - **Priority.** Medium means you care about it, high means it matters more, and urgent means
   it can't wait. An item is medium until someone says more.
-- **Requested.** Check it when someone asks you for an item: for a PR/MR, a review. A run gets
-  the requested items first, so a schedule that takes only some items takes those. The agent
-  that does what was asked unchecks it.
+- **Action** tells an automation what to do next. Use `triage` to assess an issue, `review`
+  to review a PR/MR, or `work` to make changes for either. **Done** is the empty string
+  (`""`), the default. It keeps the item on the watchlist with no work pending. Setting an
+  action starts no run. A schedule decides which actions to handle. Clear the action when
+  the task is complete, or leave it for the next run if it isn't.
 - **The note** says why you follow the item. It's one line, as a prompt has a line for each
   item: m8r makes one line of a note that has more.
 - **m8r asks the forge** for each item's title and state every ten minutes: `gh` answers for
@@ -246,11 +296,11 @@ A run:
   one in each of its repos, so a schedule with ten repos starts ten agents at once. Two
   schedules never work in the same clone at the same time. Like cron, a minute that passes
   while the scheduler is off is skipped.
-- **The API is at hand.** The command's environment has `M8R_URL`, the address of m8r's pages
-  on this host, and `M8R_TOKEN`, a token for the watchlist's items that works while the run
-  does. The commands in `m8r_prompt` use both.
-- **What a run prints is its report.** m8r keeps that, and no files. `m8r_prompt` tells the
-  agent to put the link to what it made online, such as a comment or a PR/MR, in its answer.
+- **The API is at hand.** The command gets `M8R_URL`, the address on this host, and
+  `M8R_TOKEN`, a token that lasts for the run. It can update watchlist items and publish
+  artifacts for this run or a dashboard. `M8R_ARTIFACT` points to the publishing helper.
+- **What a run prints is its report.** Include links to public work such as a PR/MR in the
+  report. Publish private material as an artifact. m8r collects no other files.
 - **A stream is read.** With `--output-format stream-json --verbose` in a schedule's command,
   `claude -p` prints a stream: a line of JSON for each thing that the agent says and does, as
   it does it, and at the end its answer. m8r knows that stream by its first line. The run's
@@ -315,9 +365,19 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 
 ### Access
 
-Nothing answers without a session, a token or a share link. One guard decides for every path,
-and the rules are the same for a page and for the API.
+A browser session, a token or a share link opens m8r. Only the sign-in page and the
+two steps of passkey sign-in are public.
 
+- **Passkeys** let you sign in again after a session ends. Start with a link. In **Passkeys**,
+  name a device or password manager and click **Add passkey**. Next time, choose **Sign in
+  with a passkey** and follow the device prompt. You return to the page you asked for with
+  a new 8-hour session. Use a recent browser at the configured HTTPS address, or
+  `http://localhost:5150` in development. Prompts expire after five minutes or a web service
+  restart. nginx limits how often one address can start a sign-in.
+- **Removing a passkey** prevents future sign-ins with it. **Sign out** ends the session
+  in this browser. Only a signed-in browser can manage passkeys. This excludes tokens with
+  scope `all`. If you lose a device, get a new link, remove its passkey and rotate the
+  signing secret to end existing sessions.
 - **An access link** starts a session: `m8r task link` prints one. It works any number of
   times for 8 hours. `hours:72` changes that, and `once:true` makes a link that works one time.
   A session lasts 8 hours and covers everything: the pages, and the API.
@@ -328,16 +388,16 @@ and the rules are the same for a page and for the API.
 - **A share link** makes a guest of whoever opens it, for one run and for 72 hours: "Share"
   on the run's page makes one. A guest reads what that page shows: the run's command, the
   prompt it got and what it printed, also as the API has them. The link starts no session,
-  so only the link itself opens the run. A guest gets no other run and nothing else of m8r,
-  and changes nothing.
+  so only the link itself opens the run. A guest gets no artifacts or other runs and
+  changes nothing.
 - **A change on a session must come from m8r's own pages.** A browser sends a session's
   cookie with every request to m8r, whichever site's page makes the request. So m8r looks at
   where a request comes from, as the browser says it (`Sec-Fetch-Site`, or `Origin`), before
   a session changes anything. A token needs none of this: it's in a header, which no other
   site can make a browser send. With `curl` and a session's cookie, send
   `-H 'Sec-Fetch-Site: same-origin'`.
-- **No revoking.** A link is a signed token that m8r doesn't store, so it can't end one. To end
-  every link and session, delete the line in `m8r/.env`, run `install`, and restart the units.
+- **Rotating the secret** ends all signed links and sessions. Delete the secret line in
+  `m8r/.env`, run `install` and restart the units. Enrolled passkeys and API tokens remain.
 
 ## The API and Duet
 
@@ -352,25 +412,27 @@ m8r task revoke name:duet                                   # ends one
 ```
 
 - **A scope** says what a token covers: `all`, or one or more of `watchlist_items`, `repos`,
-  `schedules` and `runs`, with commas between them. A token for `schedules` can write a
-  command, which runs as `m8r`: give each token the least it needs. m8r keeps a token's
-  SHA-256, and not the token.
+  `schedules`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
+  `schedules` can write a command that runs as `m8r`. Give each token the least it needs.
+  m8r keeps a SHA-256 digest of each token.
 - **The API** takes and gives JSON:
 
   ```sh
   curl https://m8r.schmit.net/api/watchlist_items -H "Authorization: Bearer $TOKEN"
   curl https://m8r.schmit.net/api/watchlist_items -H "Authorization: Bearer $TOKEN" \
-    --json '{"url": "https://github.com/o/r/pull/7", "requested": true}'
+    --json '{"url": "https://github.com/o/r/pull/7", "action": "review"}'
   curl -X PATCH https://m8r.schmit.net/api/watchlist_items/1 -H "Authorization: Bearer $TOKEN" \
     --json '{"priority": "high"}'
   curl -X DELETE https://m8r.schmit.net/api/watchlist_items/1 -H "Authorization: Bearer $TOKEN"
   ```
 
   `repos` and `schedules` work the same way. A column goes by its own name. A `POST` of a
-  watchlist item whose URL is already there changes that item, and a `PATCH` changes what it
-  names. An item's answer has its `repo` and its `category`, which its URL says, and
-  `?category=issues` and `?repo_id=1` narrow the list. A repo has a `path` and a `url`. A
-  schedule's `repos` and `when` are arrays: the repos by the paths of their clones. Its
+  watchlist item whose URL is already there and a `PATCH` by id both update only the fields
+  supplied. Set `"action": ""` to clear an action. The URL determines `repo` and `category`.
+  Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
+  Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
+  same fields and filters. A repo has a `path` and a `url`. A schedule's `repos` and `when`
+  are arrays. Identify repos by the paths of their clones. A schedule's
   `enabled` is true or false, and its `next` is null while it's false.
   `POST /api/schedules/<id>/run` queues the schedule's runs and answers with them, and
   `/api/runs` can be read. `GET /api/runs/<id>/output` sends what a run prints as it comes,
@@ -378,6 +440,20 @@ m8r task revoke name:duet                                   # ends one
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
   when a run that waited starts, and `over`. What can't be saved comes back as a 400 with
   the reason in `description`.
+- **Publishing** takes `POST /api/artifacts` with a `name` and either `html` (a self-contained
+  page) or `url` (HTTPS). A run token identifies the run automatically. Supply `dashboard` to
+  publish to that dashboard instead. A token with scope `artifacts` can publish to dashboards
+  by name. A dashboard name is required outside a run. The response gives the artifact
+  `id`, `name`, `dashboard_id` and `run_id`, with one of those last two null.
+
+  ```sh
+  curl https://m8r.schmit.net/api/artifacts -H "Authorization: Bearer $TOKEN" \
+    --json '{"name":"Open reviews","dashboard":"Daily","html":"<h1>All clear</h1>"}'
+  ```
+
+  The `dashboards` scope opens the home page and manages dashboards and their contents.
+  Viewing or removing a run's artifacts requires both `runs` and `artifacts`. The run JSON
+  and MCP reports omit artifacts.
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
   only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
@@ -402,6 +478,14 @@ m8r task revoke name:duet                                   # ends one
 - **A run needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`.
 
 ## Updating
+
+For the action migration, wait for active runs to finish and back up SQLite before updating.
+Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
+start with a blank action. Update API and MCP callers to send `action`. Saved prompts can
+still read `requested_watchlist`, `requested_watchlist_items` and `item.requested` as
+aliases for the pending lists and the presence of an action. Check any prompt text that
+tells agents to write a boolean. Rolling the migration back drops dashboards, artifacts
+and passkeys, and reduces all pending actions to a single boolean.
 
 As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` restarts nothing. When it
 says that it rebuilt m8r, and nothing is running, restart it:
@@ -486,8 +570,10 @@ wrote. Expect a prompt injection someday.
 - **A share link shows its run to whoever holds it,** for 72 hours. The prompt on the run's
   page has the watchlist items that the run got, with your notes. The link opens nothing
   else, and changes nothing.
-- **The site is public,** with no IP limits, and every request needs a session, a token or a
-  share link. Keep Loco, rmcp and their dependencies current.
+- **Artifacts come from agents.** Static pages run in a sandbox with a restrictive content
+  policy, even when opened directly. Opening a hosted preview contacts the provider from your
+  browser. Treat links and preview content as untrusted.
+- **The site is public.** Keep Loco, WebAuthn, rmcp and their dependencies current.
 
 Know these too, before you rely on it:
 
@@ -528,8 +614,9 @@ cargo test
 ```
 
 The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins and no network.
-One stand-in agent runs the commands of `m8r_prompt` against the API on loopback, with `curl`
-(7.82 or newer, for `--json`). New models, controllers and tasks start from
+Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need
+`curl` 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The passkey
+tests use a software authenticator. New models, controllers and tasks start from
 `cargo loco generate`, which also wires them in.
 
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
@@ -557,8 +644,8 @@ One stand-in agent runs the commands of `m8r_prompt` against the API on loopback
   the name of something else on the page. In a table, a line breaks between words and never
   inside one, and a table that's too wide for the page that way scrolls sideways.
 - **The pages** are Tera templates and plain forms, with no frontend build, and three small
-  scripts: one gives the errors their turns, one copies a run's share link, and one shows
-  what a run prints as it comes. That one reads server-sent events, which a browser's
+  scripts for errors and run pages, plus a script for passkeys. The run page shows
+  what a run prints as it comes. It reads server-sent events, which a browser's
   `EventSource` gets over plain HTTP and connects to again by itself. m8r only sends there,
   so it needs no WebSocket. The markdown is rendered on the server, where the rules that keep
   it harmless are tested: the script puts each step's HTML in its place. A page asks for the
@@ -576,7 +663,14 @@ repos            path (unique), url (blank, or one repo's)
 
 watchlist_items  url (unique), repo → repos ON DELETE RESTRICT,
                  category (issues|pull/merge requests), priority (medium|high|urgent),
-                 note, requested, title, checked_at
+                 note, action (blank|triage|review|work), title, checked_at
+
+dashboards       name (unique)
+
+artifacts        name, url or html, unique per owner by name
+                 exactly one owner → dashboards or runs ON DELETE CASCADE
+
+passkeys         name, credential_id (unique), credential, last_used_at
 
 schedules        name (unique), category (blank|all|issues|pull/merge requests), max_items,
                  when (a list, one to a line), enabled, command, prompt
@@ -607,8 +701,7 @@ used_links       token_id (unique), expires_at
   A client such as Duet can't add a repo, or write or start a schedule: the pages and the API
   do that.
 - **Requests from the forge.** m8r could ask each forge which PRs/MRs wait for your review, and
-  put them on the watchlist by itself, as requested. Until then, you or Duet check
-  "requested".
+  put them on the watchlist for review. You or another automation can set the action now.
 - **A run for each item.** A run gets its repo's items in one prompt, and one agent works
   through them. m8r could start an agent for each item, with a limit on how many run at once
   and a worktree for each.

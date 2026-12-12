@@ -23,13 +23,8 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
         ] {
             assert!(page.contains(option), "{option}\n{page}");
         }
-        // A column goes by its name. An item's URL names its repo's project, so the repo
-        // has no column of its own. The note gets the room that the others leave.
         assert!(
-            page.contains(
-                "<th>URL</th><th>Priority</th><th>Title</th><th>Requested</th>\
-                 <th class=\"rest\">Note</th>"
-            ),
+            page.contains("<th>Item</th><th>Priority</th><th>Action</th><th>Note</th>"),
             "{page}"
         );
 
@@ -39,7 +34,7 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
             .form(&[
                 ("url", "https://example.com/x"),
                 ("priority", "high"),
-                ("requested", "true"),
+                ("action", "work"),
                 ("note", "why"),
             ])
             .await;
@@ -49,7 +44,7 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
         assert!(page.contains(r#"value="https://example.com/x""#), "{page}");
         assert!(page.contains(r#"<option value="high" selected>"#), "{page}");
         assert!(
-            page.contains(r#"name="requested" value="true" checked"#),
+            page.contains(r#"<option value="work" selected>work</option>"#),
             "{page}"
         );
         let listed = |db| async move {
@@ -85,15 +80,11 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
             "{page}"
         );
         // The page says what the URL says: what the item is.
-        assert!(
-            page.contains("</a><br><small>pull/merge requests</small>"),
-            "{page}"
-        );
+        assert!(page.contains("<small>PR/MR</small>"), "{page}");
         assert!(!page.contains("<td class=\"mono\">"), "{page}");
         assert!(page.contains("not checked yet"), "{page}");
 
-        // The forge's title: its start, so that the note has room. All of it shows when you
-        // point at it.
+        // The full title wraps and remains plain text.
         let (item, _) = watchlist_items::Model::find(&ctx.db, 1).await.unwrap();
         let title = "Speed up the nightly review of <big> merge requests";
         item.into_active_model()
@@ -102,10 +93,7 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
             .unwrap();
         let page = request.get("/watchlist").await.text();
         assert!(
-            page.contains(
-                "<span title=\"Speed up the nightly review of &lt;big&gt; merge requests\">\
-                 Speed up the nightly rev…</span>"
-            ),
+            page.contains("Speed up the nightly review of &lt;big&gt; merge requests"),
             "{page}"
         );
 
@@ -156,69 +144,81 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
 
 #[tokio::test]
 #[serial]
-async fn a_request_is_a_checkbox_on_an_item() {
+async fn action_choices_follow_the_item_type_and_preserve_filters() {
     signed_in(|request, ctx| async move {
         support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
         support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
-        let requested = |id| {
-            let db = ctx.db.clone();
-            async move {
-                let (item, _) = watchlist_items::Model::find(&db, id).await.unwrap();
-                item.requested
-            }
+        let mr = [
+            ("url", MR_URL),
+            ("priority", "high"),
+            ("action", "review"),
+            ("note", "Build & test"),
+        ];
+        let query = "?repo_id=1&priority=high&action=review&q=build+%26+test";
+        let filtered = format!("/watchlist{query}");
+        let added = request.post(&filtered).form(&mr).await;
+        assert_eq!(location(&added), filtered);
+        let refused = request
+            .post("/watchlist")
+            .form(&[("url", ISSUE_URL), ("action", "review")])
+            .await;
+        assert!(refused.text().contains("Only PRs/MRs can be reviewed."));
+        watch(&ctx, ISSUE_URL).await;
+
+        let page = request.get("/watchlist").await.text();
+        let actions = |id: i64| {
+            page.split(&format!(r#"name="action" form="item-{id}""#))
+                .nth(1)
+                .unwrap()
+                .split("</select>")
+                .next()
+                .unwrap()
         };
+        assert!(actions(1).contains(r#"<option value="review" selected>"#));
+        assert!(!actions(1).contains("triage"));
+        assert!(actions(2).contains(r#"<option value="" selected>done</option>"#));
+        assert!(actions(2).contains("triage"));
+        assert!(!actions(2).contains("review"));
+        assert!(actions(1).contains("work") && actions(2).contains("work"));
 
-        let res = request
-            .post("/watchlist")
-            .form(&[
-                ("url", MR_URL),
-                ("priority", "medium"),
-                ("requested", "true"),
-                ("note", ""),
-            ])
-            .await;
-        assert_eq!(res.status_code(), 303);
-        // Someone can ask you for an issue too. This one, nobody asked for.
-        let res = request
-            .post("/watchlist")
-            .form(&[("url", ISSUE_URL), ("priority", "medium"), ("note", "")])
-            .await;
-        assert_eq!(res.status_code(), 303);
+        for (query, has_mr, has_issue) in [
+            ("action=review", true, false),
+            ("action=", false, true),
+            ("action=all", true, true),
+            ("action=triage", false, false),
+            ("priority=high", true, false),
+            ("priority=medium&action=review", false, false),
+            ("q=%231", false, true),
+            ("q=%214521", true, false),
+            ("q=GitHub", false, true),
+        ] {
+            let page = request.get(&format!("/watchlist?{query}")).await.text();
+            assert_eq!(page.contains(">g/p!4521</a>"), has_mr, "{query}");
+            assert_eq!(page.contains(">o/r#1</a>"), has_issue, "{query}");
+        }
 
-        // Each row has the checkbox: the MR's is checked, and the issue's isn't.
-        let page = request.get("/watchlist").await.text();
-        assert!(
-            page.contains(r#"name="requested" value="true" form="item-1" checked"#),
-            "{page}"
-        );
-        assert!(
-            page.contains(r#"name="requested" value="true" form="item-2"> requested"#),
-            "{page}"
-        );
-
-        // A row saved without the checkbox turns the request off, and with it, on again.
-        let off = [("priority", "medium"), ("note", "")];
-        let on = [("priority", "medium"), ("note", ""), ("requested", "true")];
-        assert_eq!(
-            request.post("/watchlist/1").form(&off).await.status_code(),
-            303
-        );
-        assert!(!requested(1).await);
-        let page = request.get("/watchlist").await.text();
-        assert!(
-            page.contains(r#"name="requested" value="true" form="item-1"> requested"#),
-            "{page}"
-        );
-        assert_eq!(
-            request.post("/watchlist/1").form(&on).await.status_code(),
-            303
-        );
-        assert!(requested(1).await);
-        assert_eq!(
-            request.post("/watchlist/2").form(&on).await.status_code(),
-            303
-        );
-        assert!(requested(2).await);
+        let page = request.get(&filtered).await.text();
+        assert!(page.contains(">g/p!4521</a>"));
+        let escaped = query.replace('&', "&amp;");
+        for path in ["/watchlist", "/watchlist/1"] {
+            assert!(
+                page.contains(&format!(r#"action="{path}{escaped}""#)),
+                "{page}"
+            );
+        }
+        // The Issues tab keeps the search, repo and priority, dropping the inapplicable review.
+        let tab = "/watchlist?category=issues&amp;repo_id=1&amp;priority=high&amp;q=build+%26+test";
+        assert!(page.contains(&format!(r#"href="{tab}""#)), "{page}");
+        let path = format!("/watchlist/1{query}");
+        let refused = request.post(&path).form(&[("action", "triage")]).await;
+        assert!(refused.text().contains("Only issues can be triaged."));
+        let done = request.post(&path).form(&[("action", "")]).await;
+        assert_eq!(location(&done), filtered);
+        let (saved, _) = watchlist_items::Model::find(&ctx.db, 1).await.unwrap();
+        assert_eq!(saved.action, "");
+        assert_eq!(saved.note, "Build & test");
+        let gone = request.post("/watchlist/1/remove?action=").await;
+        assert_eq!(location(&gone), "/watchlist?action=");
     })
     .await;
 }
@@ -246,16 +246,16 @@ async fn the_watchlist_shows_all_of_it_or_a_categorys_or_a_repos_part() {
         let (all, page) = shown("/watchlist".to_string()).await;
         assert_eq!(all, (true, true, true));
         for tab in [
-            r#"<a href="/watchlist" aria-current="page">all</a>"#,
-            r#"<a href="/watchlist?category=issues">issues</a>"#,
-            r#"<a href="/watchlist?category=pull%2Fmerge%20requests">pull/merge requests</a>"#,
+            r#"<a href="/watchlist" aria-current="page">All</a>"#,
+            r#"<a href="/watchlist?category=issues">Issues</a>"#,
+            r#"<a href="/watchlist?category=pull%2Fmerge+requests">PRs/MRs</a>"#,
         ] {
             assert!(page.contains(tab), "{tab}: {page}");
         }
         let (issues, page) = shown("/watchlist?category=issues".to_string()).await;
         assert_eq!(issues, (false, true, true));
         assert!(
-            page.contains(r#"<a href="/watchlist?category=issues" aria-current="page">issues</a>"#),
+            page.contains(r#"<a href="/watchlist?category=issues" aria-current="page">Issues</a>"#),
             "{page}"
         );
         let requests = "/watchlist?category=pull%2Fmerge%20requests".to_string();

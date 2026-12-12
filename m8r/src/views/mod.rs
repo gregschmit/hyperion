@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     initializers::access::Caller,
-    models::{errors, repos, runs, schedules, watchlist_items},
+    models::{artifacts, errors, repos, runs, schedules, watchlist_items},
     settings::Settings,
 };
 
@@ -241,6 +241,7 @@ pub fn repo(repo: &repos::Model, (items, schedules): (u64, u64)) -> Value {
 /// A watchlist item. Its URL names its repo's project, so the page shows no repo beside it.
 #[must_use]
 pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
+    let category = watchlist_items::Category::parse(&item.category);
     json!({
         "id": item.id,
         "url": item.url,
@@ -249,7 +250,8 @@ pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
         "category": item.category,
         "priority": item.priority,
         "note": item.note,
-        "requested": item.requested,
+        "action": item.action,
+        "actions": watchlist_items::Action::choices(category).collect::<Vec<_>>(),
         "checked_at": time_or_blank(item.checked_at.as_ref()),
     })
 }
@@ -275,4 +277,28 @@ pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
         // A time from before m8r read times in words may be one that it can't read.
         "unreadable": schedule.times().any(|time| schedules::parse(time).is_err()),
     })
+}
+
+/// The cards on a dashboard or a run. Only the sandboxed frame gets the HTML.
+///
+/// # Errors
+/// When the query fails.
+pub async fn artifacts(
+    db: &DatabaseConnection,
+    owner: artifacts::Owner,
+) -> ModelResult<Vec<Value>> {
+    let items = artifacts::Model::list(db, owner).await?;
+    let parent = owner.path();
+    Ok(items
+        .iter()
+        .map(|item| {
+            json!({
+                "name": item.name,
+                "path": format!("{parent}/artifacts/{}", item.id),
+                "url": item.url,
+                "host": url::Url::parse(&item.url).ok().map(|url| url.authority().to_string()),
+                "updated_at": time(&item.updated_at),
+            })
+        })
+        .collect())
 }

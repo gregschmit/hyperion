@@ -6,9 +6,15 @@ use super::Checked;
 
 pub type Tokens = Entity;
 
-/// What a token can cover. Each is a part of the API, `/api/<resource>`, the pages of the
-/// same thing, and a set of the MCP endpoint's tools.
-pub const RESOURCES: [&str; 4] = ["watchlist_items", "repos", "schedules", "runs"];
+/// What a token can cover on the pages, in the API and in the MCP tools.
+pub const RESOURCES: [&str; 6] = [
+    "watchlist_items",
+    "repos",
+    "schedules",
+    "runs",
+    "dashboards",
+    "artifacts",
+];
 
 /// The scope that covers every resource.
 pub const ALL: &str = "all";

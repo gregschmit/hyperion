@@ -2,46 +2,70 @@
 {% block title %}Watchlist · m8r{% endblock title %}
 {% block content %}
 <h1>Watchlist</h1>
-<p class="muted">The issues and PRs/MRs that you follow. An item's URL says which
-  <a href="/repos">repo</a> it's in, and a run gets the items of its own repo. Medium means you
-  care about an item, high means it matters more, and urgent means it can't wait. m8r asks the
-  forge about each one, and one that closes or merges leaves the list by itself.</p>
-<p class="muted">Check "requested" when someone asks you for an item: for a PR/MR, a review.
-  A run gets the requested items first, then the most pressing ones, and the agent that does
-  what's asked unchecks it.</p>
+<p class="muted">An action tells a scheduled agent what to do next. Choose <strong>done</strong>
+  to clear the action and keep following the item. Closed and merged items leave automatically.</p>
 
-{% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
-<form class="row" method="post" action="/watchlist">
-  <input type="url" name="url" value="{{ form.url }}" placeholder="https://git.example.com/group/project/-/merge_requests/123" aria-label="URL" required>
-  <select name="priority" aria-label="Priority">
-    {% for priority in priorities %}
-    <option value="{{ priority }}"{% if priority == form.priority %} selected{% endif %}>{{ priority }}</option>
-    {% endfor %}
-  </select>
-  <label class="check"><input type="checkbox" name="requested" value="true"{% if form.requested %} checked{% endif %}> requested</label>
-  <input type="text" name="note" value="{{ form.note }}" placeholder="Why you follow it" aria-label="Note">
-  <button class="primary">Add</button>
-</form>
-
-<nav class="tabs">
-  {% for tab in tabs %}<a href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.name }}</a>{% endfor %}
-  <form method="get" action="/watchlist">
-    {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
-    <select name="repo_id" aria-label="Repo">
-      <option value="">every repo</option>
-      {% for repo in repos %}
-      <option value="{{ repo.id }}"{% if repo.shown %} selected{% endif %}>{{ repo.path }}</option>
+{% if has_problem %}<div class="problem" role="alert">{{ problem }}</div>{% endif %}
+<details class="watch-add"{% if form.url %} open{% endif %}>
+  <summary>Add item</summary>
+  <p class="muted">Paste a link to an issue or PR/MR in a <a href="/repos">repo</a> that m8r knows.
+    Use triage for issues, review for PRs/MRs and work for changes to either.</p>
+  <form class="row" method="post" action="/watchlist{{ query }}">
+    <input type="url" name="url" value="{{ form.url }}" placeholder="Issue or PR/MR URL" aria-label="URL" required>
+    <select name="priority" aria-label="Priority">
+      {% for priority in priorities %}
+      <option value="{{ priority }}"{% if priority == form.priority %} selected{% endif %}>{{ priority }}</option>
       {% endfor %}
     </select>
-    <button>Show</button>
+    <select name="action" aria-label="Action">
+      {% for choice in all_actions %}
+      <option value="{{ choice }}"{% if choice == form.action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="note" value="{{ form.note }}" placeholder="Why you follow it" aria-label="Note">
+    <button class="primary">Add</button>
   </form>
-</nav>
+</details>
 
-<table>
-  <tr><th>URL</th><th>Priority</th><th>Title</th><th>Requested</th><th class="rest">Note</th><th></th></tr>
+<nav class="tabs" aria-label="Watchlist categories">
+  {% for tab in tabs %}<a href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.name }}</a>{% endfor %}
+  <span class="muted">{{ items | length }} {% if items | length == 1 %}item{% else %}items{% endif %}</span>
+</nav>
+<form class="row watch-filters" method="get" action="/watchlist">
+  {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  <select name="repo_id" aria-label="Filter by repo">
+    <option value="">All repos</option>
+    {% for repo in repos %}
+    <option value="{{ repo.id }}"{% if repo.shown %} selected{% endif %}>{{ repo.path }}</option>
+    {% endfor %}
+  </select>
+  <select name="priority" aria-label="Filter by priority">
+    <option value="">All priorities</option>
+    {% for choice in priorities %}
+    <option value="{{ choice }}"{% if choice == priority %} selected{% endif %}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+  <select name="action" aria-label="Filter by action">
+    <option value="all">All actions</option>
+    {% for choice in actions %}
+    <option value="{{ choice }}"{% if choice == action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+    {% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ q }}" placeholder="Search title, URL or note" aria-label="Search watchlist">
+  <button class="primary">Filter</button>
+  <a href="{{ reset }}">Reset</a>
+</form>
+
+<table class="watch-items">
+  <thead><tr><th>Item</th><th>Priority</th><th>Action</th><th>Note</th><th></th></tr></thead>
+  <tbody>
   {% for item in items %}
   <tr>
-    <td class="nowrap"><a href="{{ item.url }}">{{ item.label }}</a><br><small>{{ item.category }}</small></td>
+    <td class="watch-title">
+      <a href="{{ item.url }}">{{ item.label }}</a>
+      {% if not category %}<small>{% if item.category == "issues" %}Issue{% else %}PR/MR{% endif %}</small>{% endif %}
+      <div>{% if item.title %}{{ item.title }}{% else %}<span class="muted">not checked yet</span>{% endif %}</div>
+    </td>
     <td>
       <select name="priority" form="item-{{ item.id }}" aria-label="Priority">
         {% for priority in priorities %}
@@ -49,16 +73,22 @@
         {% endfor %}
       </select>
     </td>
-    <td class="nowrap">{% if item.title %}<span title="{{ item.title }}">{{ item.title | truncate(length=24) }}</span>{% else %}<span class="muted">not checked yet</span>{% endif %}</td>
-    <td><label class="check"><input type="checkbox" name="requested" value="true" form="item-{{ item.id }}"{% if item.requested %} checked{% endif %}> requested</label></td>
-    <td><textarea name="note" rows="2" form="item-{{ item.id }}" aria-label="Note">{{ item.note }}</textarea></td>
+    <td>
+      <select name="action" form="item-{{ item.id }}" aria-label="Action">
+        {% for choice in item.actions %}
+        <option value="{{ choice }}"{% if choice == item.action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+        {% endfor %}
+      </select>
+    </td>
+    <td class="watch-note"><textarea name="note" rows="2" form="item-{{ item.id }}" aria-label="Note">{{ item.note }}</textarea></td>
     <td class="actions">
-      <form id="item-{{ item.id }}" method="post" action="/watchlist/{{ item.id }}"><button>Save</button></form>
-      <form method="post" action="/watchlist/{{ item.id }}/remove"><button class="danger">Remove</button></form>
+      <form id="item-{{ item.id }}" method="post" action="/watchlist/{{ item.id }}{{ query }}"><button>Save</button></form>
+      <form method="post" action="/watchlist/{{ item.id }}/remove{{ query }}"><button class="danger">Remove</button></form>
     </td>
   </tr>
   {% else %}
-  <tr><td colspan="6" class="muted">Nothing here.</td></tr>
+  <tr><td colspan="5" class="muted">Nothing here.</td></tr>
   {% endfor %}
+  </tbody>
 </table>
 {% endblock content %}
