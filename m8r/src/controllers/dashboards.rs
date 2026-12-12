@@ -27,7 +27,7 @@ async fn page(
         None => boards.first(),
     };
     let artifacts = match current {
-        Some(board) => views::artifacts(&ctx.db, Owner::Dashboard(board.id)).await?,
+        Some(board) => views::artifacts(&ctx.db, Owner::Dashboard(board.id), None).await?,
         None => Vec::new(),
     };
     let tabs: Vec<_> = boards

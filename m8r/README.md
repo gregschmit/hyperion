@@ -8,7 +8,7 @@ logins, clones. m8r runs your commands and prompts there on a schedule, in the r
 name: to triage issues, to review PRs/MRs, to develop, or for anything else. It keeps a
 watchlist of the issues and PRs/MRs that you follow, which you, your agents and Claude Duet
 all keep current, and gives each run the items of its own repo. Each run has a report. Agents
-can also publish private designs on a run or refresh reports on a dashboard.
+can also attach designs to a run or refresh reports on a dashboard.
 
 It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion at
 `m8r.schmit.net`. [AGENTS.md](AGENTS.md) points coding agents at Loco's own skill, in
@@ -51,7 +51,7 @@ Everything runs as one user, `m8r`.
   link says which repo it's in, and whether it's an issue or a PR/MR. m8r asks the forge for
   the rest.
 - **Access.** A person signs in with a link or a passkey. A program uses a token.
-  A share link shows one run to a guest. Its artifacts stay private.
+  A share link shows one run and its attached artifacts to a guest.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
 - **Idle until it has a schedule.** m8r installs up, like any other service. It runs nothing
@@ -114,7 +114,7 @@ The home page opens the first dashboard you created. Pick a tab to see another, 
 its address. **Manage dashboards** lets you create a dashboard or remove the selected one
 and its artifacts. Creating one with an existing name opens it.
 
-A run can leave a private artifact on its own page, such as a design for an issue. For a
+A run can leave an artifact on its own page, such as a design for an issue. For a
 report you want to see every morning, ask the agent to publish to a named dashboard. For
 example, use this schedule prompt with the pull/merge requests category.
 
@@ -151,8 +151,9 @@ still refresh an existing artifact.
   ChatGPT artifact. Select **Preview** to load it in a sandboxed frame. If the provider blocks
   embedding or needs a login, use **Open original**. Access on the provider's site depends
   on its own sharing settings.
-- **A share link to a run** leaves out the artifacts. It still shows the prompt and output,
-  including any private details or URLs the agent put there. Check both before sharing.
+- **Share** copies a read-only link to the run and all its attached artifacts. If you share a
+  run in progress, the page also shows artifacts the agent adds before it finishes. Reports
+  published to a dashboard stay on that dashboard.
 
 ### Repos
 
@@ -300,7 +301,7 @@ A run:
   `M8R_TOKEN`, a token that lasts for the run. It can update watchlist items and publish
   artifacts for this run or a dashboard. `M8R_ARTIFACT` points to the publishing helper.
 - **What a run prints is its report.** Include links to public work such as a PR/MR in the
-  report. Publish private material as an artifact. m8r collects no other files.
+  report. Attach designs or diagrams as artifacts. m8r collects no other files.
 - **A stream is read.** With `--output-format stream-json --verbose` in a schedule's command,
   `claude -p` prints a stream: a line of JSON for each thing that the agent says and does, as
   it does it, and at the end its answer. m8r knows that stream by its first line. The run's
@@ -336,13 +337,14 @@ A run:
   which m8r renders: what it said, and each tool that it used, in one line. Not what a tool
   gave it, and not the steps of the agents that it started. The page adds to what it shows
   and never loads again, so it stays where you scrolled to. A part that folds is open while
-  the agent writes its step. When the run ends, its report takes the steps' place. A share link shows the same. In a terminal, `m8r task runs` lists
+  the agent writes its step. When the run ends, its report takes the steps' place and the
+  page refreshes the attachments. A share link shows the same. In a terminal, `m8r task runs` lists
   the runs that aren't over, and `m8r task output id:12` prints what run 12 has printed, as
   it was printed, and goes on until the run ends. The page and the terminal show only what
   the command prints: `claude -p` prints its answer, when it's done, unless its command
   asks for a stream.
-- **A run can be shared.** "Share" on a run's page shows a link to that page, and copies it.
-  For 72 hours, the link opens the page to anyone who has it (see [Access](#access)).
+- **A run can be shared.** Choose **Share** to copy a link to the run and its artifacts.
+  Anyone with the link can read them for 72 hours (see [Access](#access)).
 
 ### Errors
 
@@ -385,11 +387,10 @@ two steps of passkey sign-in are public.
   resource that the scope names, and that resource's pages too. `/schedules` and
   `/api/schedules` are both `schedules`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token.
-- **A share link** makes a guest of whoever opens it, for one run and for 72 hours: "Share"
-  on the run's page makes one. A guest reads what that page shows: the run's command, the
-  prompt it got and what it printed, also as the API has them. The link starts no session,
-  so only the link itself opens the run. A guest gets no artifacts or other runs and
-  changes nothing.
+- **A share link** gives whoever opens it 72 hours to read one run's command, prompt,
+  output and attached artifacts. The guest can open an HTML attachment in its own tab
+  until the same link expires. The link starts no session, grants no access to dashboards
+  or other runs, and allows no changes. Hosted links keep the provider's access rules.
 - **A change on a session must come from m8r's own pages.** A browser sends a session's
   cookie with every request to m8r, whichever site's page makes the request. So m8r looks at
   where a request comes from, as the browser says it (`Sec-Fetch-Site`, or `Origin`), before
@@ -452,8 +453,8 @@ m8r task revoke name:duet                                   # ends one
   ```
 
   The `dashboards` scope opens the home page and manages dashboards and their contents.
-  Viewing or removing a run's artifacts requires both `runs` and `artifacts`. The run JSON
-  and MCP reports omit artifacts.
+  A bearer token needs both `runs` and `artifacts` to view or remove a run's artifacts or
+  get a share link. The run JSON and MCP reports omit artifacts.
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
   only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
@@ -567,9 +568,9 @@ wrote. Expect a prompt injection someday.
   is a part that folds, and m8r writes its tags itself: `<details>`, `<details open>` and
   `<summary>`, with nothing of the text in them. Duet reads it too, if its
   token covers `runs`.
-- **A share link shows its run to whoever holds it,** for 72 hours. The prompt on the run's
-  page has the watchlist items that the run got, with your notes. The link opens nothing
-  else, and changes nothing.
+- **Check the run before sharing.** Anyone with the link can read the prompt, including
+  watchlist notes, as well as the output, attached HTML and hosted links. A hosted URL
+  can still work after the m8r link expires.
 - **Artifacts come from agents.** Static pages run in a sandbox with a restrictive content
   policy, even when opened directly. Opening a hosted preview contacts the provider from your
   browser. Treat links and preview content as untrusted.

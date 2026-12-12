@@ -11,7 +11,7 @@ use serial_test::serial;
 
 use crate::{
     stream::STREAM,
-    support::{queue, share_path, signed_in, start, token, unchecked},
+    support::{queue, share_from_page, share_path, signed_in, start, token, unchecked},
 };
 
 /// Where the review's comment is, which the run's report has a link to.
@@ -181,9 +181,7 @@ async fn a_runs_page_has_a_share_link_to_hand_on() {
         // "Share" opens the link, and a script copies it.
         assert!(page.contains("<summary>Share</summary>"), "{page}");
         assert!(page.contains("navigator.clipboard"), "{page}");
-        let start = r#"value="http://localhost:5150"#;
-        let link = page.split_once(start).unwrap().1;
-        let link = link.split_once('"').unwrap().0;
+        let link = share_from_page(&ctx, &page);
         // The link is this run's page, with a token that's short enough to read: 27
         // characters that an address takes as they are.
         let token = link.strip_prefix("/runs/1?token=").unwrap();
@@ -333,6 +331,11 @@ async fn a_share_link_stops_working_when_its_time_is_up() {
         assert!(page.contains("That link to a run has expired."), "{page}");
         assert!(!page.contains("m8r task link"), "{page}");
         assert!(!page.contains("Review"), "{page}");
+        let query = link.split_once('?').unwrap().1;
+        let artifact = format!("/runs/{}/artifacts/1?{query}", run.id);
+        let res = request.get(&artifact).await;
+        assert_eq!(res.status_code(), 401);
+        assert!(res.text().contains("That link to a run has expired."));
 
         // A new link for the same run works.
         let link = share_path(&ctx, run.id, 60);

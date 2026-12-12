@@ -12,7 +12,7 @@ use m8r::{
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{location, queue, share_path, signed_in, start, token, Sandbox};
+use crate::support::{location, queue, share_from_page, signed_in, start, token, Sandbox};
 
 #[tokio::test]
 #[serial]
@@ -22,7 +22,7 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
         let run = start(&ctx.db, run, "").await;
         let bearer = access::run_token(&ctx, run.id, 120).unwrap();
         let post = || request.post("/api/artifacts").authorization_bearer(&bearer);
-        let html = json!({"name": "Plan", "html": "<p>Private design</p>"});
+        let html = json!({"name": "Plan", "html": "<p>Design</p>"});
         let res = post().json(&html).await;
         assert_eq!(res.status_code(), 200, "{}", res.text());
         let saved: Value = res.json();
@@ -46,17 +46,6 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
             );
         }
 
-        let share = share_path(&ctx, run.id, 60);
-        let guest = request.get(&share).await.text();
-        assert!(
-            !guest.contains("Plan") && !guest.contains("iframe src"),
-            "{guest}"
-        );
-        let query = share.split_once('?').unwrap().1;
-        assert_eq!(
-            request.get(&format!("{path}?{query}")).await.status_code(),
-            401
-        );
         let reader = token(&ctx, "reader", "runs").await;
         let page = request
             .get("/runs/1")
@@ -64,6 +53,7 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
             .await
             .text();
         assert!(!page.contains("Plan"));
+        assert!(!page.contains("Share link") && !page.contains("?token="));
         assert_eq!(
             request
                 .get(&path)
@@ -79,13 +69,13 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
             .await
             .text();
         assert!(
-            page.contains("Private artifacts") && page.contains(&path),
+            page.contains("<h2>Artifacts</h2>") && page.contains(&path),
             "{page}"
         );
-        assert!(!page.contains("Private design"));
+        assert!(!page.contains("<p>Design</p>"));
         assert_eq!(
             request.get(&path).authorization_bearer(&full).await.text(),
-            "<p>Private design</p>"
+            "<p>Design</p>"
         );
         let finished = run
             .into_active_model()
@@ -100,6 +90,92 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
                 .len(),
             1
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
+    request::<App, _, _>(|request, ctx| async move {
+        let run = queue(&ctx.db, "review", "/repo", "cat").await;
+        let run = start(&ctx.db, run, "Review this").await;
+        let other = queue(&ctx.db, "other", "/elsewhere", "cat").await;
+        let other = start(&ctx.db, other, "").await;
+
+        // Copy the link from Share before the agent has published anything.
+        let full = token(&ctx, "owner", "runs,artifacts").await;
+        let page = request
+            .get("/runs/1")
+            .authorization_bearer(&full)
+            .await
+            .text();
+        assert!(page.contains("all artifacts attached to this run"));
+        let link = share_from_page(&ctx, &page);
+        let query = link.split_once('?').unwrap().1;
+        let live = request.get(link).await.text();
+        assert!(live.contains(r#"<div id="run-artifacts">"#));
+        assert!(live.contains("'run-prompt', 'run-artifacts'"));
+
+        let publish = |id| {
+            let bearer = access::run_token(&ctx, id, 120).unwrap();
+            request.post("/api/artifacts").authorization_bearer(&bearer)
+        };
+        let design = json!({"name": "Design", "html": "<p>Diagram</p>"});
+        let saved = publish(run.id).json(&design).await.json::<Value>();
+        let path = format!("/runs/1/artifacts/{}", saved["id"]);
+        let hosted = json!({"name": "Demo", "url": "https://example.org/demo"});
+        assert_eq!(publish(run.id).json(&hosted).await.status_code(), 200);
+        let daily = json!({"dashboard": "Daily", "name": "Stats", "html": "Dashboard only"});
+        let board = publish(run.id).json(&daily).await.json::<Value>();
+        let unrelated = json!({"name": "Another report", "html": "Another run"});
+        let second = publish(other.id).json(&unrelated).await.json::<Value>();
+        run.into_active_model()
+            .finished(
+                &ctx.db,
+                runs::Status::Done,
+                "Reviewed".into(),
+                String::new(),
+            )
+            .await
+            .unwrap();
+
+        let guest = request.get(link).await.text();
+        assert!(guest.contains("Reviewed") && guest.contains("Review this"));
+        assert!(guest.contains("<h3>Design</h3>") && guest.contains("<h3>Demo</h3>"));
+        assert!(!guest.contains("<form") && !guest.contains("/remove"));
+        assert!(!guest.contains("Stats") && !guest.contains("Another report"));
+        assert!(guest.contains(r#"href="https://example.org/demo""#));
+        assert!(guest.contains(r#"data-url="https://example.org/demo""#));
+        let document = format!("{path}?{query}");
+        assert!(guest.contains(&format!(r#"iframe src="{document}""#)));
+        assert!(guest.contains(&format!(r#"href="{document}""#)));
+        let response = request.get(&document).await;
+        assert_eq!(response.text(), "<p>Diagram</p>");
+        assert_eq!(response.header("cache-control"), "no-store");
+        assert_eq!(response.header("referrer-policy"), "no-referrer");
+        assert!(response
+            .header("content-security-policy")
+            .to_str()
+            .unwrap()
+            .contains("sandbox"));
+
+        // The same link cannot read another owner's content, even under this run's path.
+        for id in [&second["id"], &board["id"]] {
+            let wrong = format!("/runs/1/artifacts/{id}?{query}");
+            assert_eq!(request.get(&wrong).await.status_code(), 404);
+        }
+        for wrong in [
+            path.clone(),
+            format!("/runs/2/artifacts/{}?{query}", second["id"]),
+            format!("/dashboards/1/artifacts/{}?{query}", board["id"]),
+            format!("{path}/remove?{query}"),
+        ] {
+            assert_eq!(request.get(&wrong).await.status_code(), 401);
+        }
+        let remove = format!("{path}/remove?{query}");
+        assert_eq!(request.post(&remove).await.status_code(), 401);
+        assert_eq!(request.get(&document).await.status_code(), 200);
     })
     .await;
 }

@@ -8,10 +8,12 @@
     {% else %}
     <a href="{{ item.path }}" target="_blank" rel="noopener noreferrer">Open full page ↗</a>
     {% endif %}
+    {% if not shared %}
     <form method="post" action="{{ item.path }}/remove"
           onsubmit="return confirm('Remove this artifact?')">
       <button class="danger">Remove</button>
     </form>
+    {% endif %}
   </div>
   {% if item.url %}
   <details class="hosted" data-url="{{ item.url }}"

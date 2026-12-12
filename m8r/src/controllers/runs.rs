@@ -27,10 +27,8 @@ pub async fn index(
     views::page(&v, &ctx, &caller, "runs/index.html", "runs", data).await
 }
 
-/// One run: its command, what it printed, and the prompt it got. Of a run that isn't over,
-/// the page shows what it prints as it comes (see `api::runs::output`). A guest, who holds
-/// the run's share link, gets the same and nothing more of m8r. Anyone else gets a share link
-/// to hand on.
+/// Show the run's command, prompt, output and attachments. The page refreshes the
+/// report and artifacts when a live run finishes, including for guests.
 #[debug_handler]
 pub async fn show(
     ViewEngine(v): ViewEngine<TeraView>,
@@ -44,14 +42,17 @@ pub async fn show(
         "live": !run.is_over(),
         "output_html": views::markdown::render(&run.output),
     });
-    if caller.is_guest() {
+    let owner = Owner::Run(run.id);
+    if let Caller::Guest { token, .. } = &caller {
+        data["artifacts"] = json!(views::artifacts(&ctx.db, owner, Some(token)).await?);
         return views::guest_page(&v, "runs/show.html", data);
     }
+    // A runs-only token must not be able to grant itself access to the attachments.
     if caller.covers("artifacts") {
-        data["artifacts"] = json!(views::artifacts(&ctx.db, Owner::Run(run.id)).await?);
+        data["artifacts"] = json!(views::artifacts(&ctx.db, owner, None).await?);
+        let (url, until) = access::share_link(&ctx, run.id, access::SHARE_LIMIT.as_secs())?;
+        data["share"] = json!({ "url": url, "until": views::time(&until.into()) });
     }
-    let (url, until) = access::share_link(&ctx, run.id, access::SHARE_LIMIT.as_secs())?;
-    data["share"] = json!({ "url": url, "until": views::time(&until.into()) });
     views::page(&v, &ctx, &caller, "runs/show.html", "runs", data).await
 }
 

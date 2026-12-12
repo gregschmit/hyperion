@@ -46,6 +46,13 @@ pub fn share_path(ctx: &AppContext, run_id: i64, seconds: u64) -> String {
     link.strip_prefix(&url).unwrap().to_string()
 }
 
+/// The path and query copied by the Share button on a run page.
+pub fn share_from_page<'a>(ctx: &AppContext, page: &'a str) -> &'a str {
+    let url = Settings::from_context(ctx).unwrap().url;
+    let value = page.split_once(&format!(r#"value="{url}"#)).unwrap().1;
+    value.split_once('"').unwrap().0
+}
+
 /// A token for the API and the MCP endpoint that covers `scope`.
 pub async fn token(ctx: &AppContext, name: &str, scope: &str) -> String {
     let made = tokens::Model::create(&ctx.db, name, scope).await;

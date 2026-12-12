@@ -64,7 +64,7 @@ does not start a run.
 
 ## Artifacts
 
-Use \"$M8R_ARTIFACT\" for a private design, diagram or report that belongs with this run. \
+Use \"$M8R_ARTIFACT\" for a design, diagram or report that belongs with this run. \
 Use --dashboard for a recurring report on the developer's home page. A dashboard is created \
 by name. Reuse the same dashboard and artifact names to refresh the report. When several \
 repos publish to one dashboard, include the repo in the artifact name.
@@ -76,8 +76,9 @@ repos publish to one dashboard, include the repo in the artifact name.
 The source can also be an HTTPS link the developer can open. For a static page use UTF-8 HTML \
 or a directory with index.html, relative img sources and stylesheets under it, up to 8 MiB \
 bundled. Inline CSS assets as data URLs. Use absolute HTTPS links to open issues and PRs in \
-new tabs. Scripts and network assets are blocked. Publish only the intended files. Keep private \
-links and content out of your printed report, which the developer may share.
+new tabs. Scripts and network assets are blocked. Publish only the intended files. Anyone \
+with a share link to this run can see its prompt, output and all its attached artifacts. \
+Keep sensitive content and private links out of both the report and the attachments.
 ";
 
 /// What a new schedule's prompt starts as: m8r's part, and the watchlist. After them, you say

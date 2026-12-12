@@ -39,11 +39,14 @@ struct Address {
 }
 
 impl Address {
-    // The guard grants dashboard readers the whole dashboard. Tokens that read run
-    // reports also need the artifacts scope for a run's private attachments.
+    // The guard admits guests only on GET for their shared run. The owner also
+    // scopes the lookup, so the artifact must belong to that run.
     fn owner(&self, caller: &Caller) -> Result<Owner> {
         match (self.dashboard_id, self.run_id) {
             (Some(id), None) => Ok(Owner::Dashboard(id)),
+            (None, Some(id)) if matches!(caller, Caller::Guest { run_id, .. } if *run_id == id) => {
+                Ok(Owner::Run(id))
+            }
             (None, Some(id)) if caller.covers("artifacts") => Ok(Owner::Run(id)),
             _ => not_found(),
         }
@@ -80,6 +83,9 @@ async fn remove(
     Extension(caller): Extension<Caller>,
     Path(address): Path<Address>,
 ) -> Result<Response> {
+    if caller.is_guest() {
+        return unauthorized("A share link can't remove artifacts.");
+    }
     let owner = address.owner(&caller)?;
     Model::remove(&ctx.db, owner, address.id).await?;
     format::redirect(&owner.path())

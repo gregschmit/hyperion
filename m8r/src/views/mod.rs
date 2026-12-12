@@ -286,15 +286,17 @@ pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
 pub async fn artifacts(
     db: &DatabaseConnection,
     owner: artifacts::Owner,
+    share_token: Option<&str>,
 ) -> ModelResult<Vec<Value>> {
     let items = artifacts::Model::list(db, owner).await?;
     let parent = owner.path();
+    let query = share_token.map_or_else(String::new, |token| format!("?token={token}"));
     Ok(items
         .iter()
         .map(|item| {
             json!({
                 "name": item.name,
-                "path": format!("{parent}/artifacts/{}", item.id),
+                "path": format!("{parent}/artifacts/{}{query}", item.id),
                 "url": item.url,
                 "host": url::Url::parse(&item.url).ok().map(|url| url.authority().to_string()),
                 "updated_at": time(&item.updated_at),

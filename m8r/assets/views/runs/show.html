@@ -5,11 +5,11 @@
 <p id="run-status"><span class="status {{ run.status }}">{{ run.status }}</span>
   <span class="muted">· created at {{ run.created_at }}{% if run.started_at %} · started at {{ run.started_at }}{% endif %}{% if run.finished_at %} · finished at {{ run.finished_at }}{% if run.duration %} ({{ run.duration }}){% endif %}{% endif %}</span></p>
 
-{% if not shared %}
+{% if share %}
 <details class="share">
   <summary>Share</summary>
-  <p class="muted">Whoever has this link can read this page until {{ share.until }}, with no
-    session. Artifacts stay private.</p>
+  <p class="muted">Anyone with this link can read this page until {{ share.until }},
+    including the prompt, output and all artifacts attached to this run.</p>
   <input type="text" class="wide mono" value="{{ share.url }}" readonly aria-label="Share link">
   <p class="muted copied" hidden>Copied to the clipboard.</p>
 </details>
@@ -35,14 +35,12 @@
 {% endif %}
 </div>
 
-{% if not shared %}
 <div id="run-artifacts">
   {% if artifacts %}
-  <h2>Private artifacts</h2>
+  <h2>Artifacts</h2>
   {% include "artifacts/list.html" %}
   {% endif %}
 </div>
-{% endif %}
 
 <h2>Command</h2>
 <pre>{{ run.command }}</pre>
@@ -139,7 +137,7 @@
     on('over', async () => {
       events.close();
       const picked = document.getElementById('output-raw').checked;
-      await refresh(['run-status', 'run-error', 'output', 'run-prompt'{% if not shared %}, 'run-artifacts'{% endif %}]);
+      await refresh(['run-status', 'run-error', 'output', 'run-prompt', 'run-artifacts']);
       const tab = document.getElementById('output-raw');
       if (tab) tab.checked = picked;
     });

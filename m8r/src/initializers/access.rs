@@ -73,7 +73,8 @@ const SESSION: &str = "session";
 const RUN_SCOPE: &str = "watchlist_items";
 
 /// Who makes a request. The guard puts it in the request, for what answers.
-#[derive(Debug, Clone)]
+/// Keep this out of debug logs because a guest carries the share token.
+#[derive(Clone)]
 pub enum Caller {
     /// Someone who covers a scope (see `tokens::covers`): the holder of a session, called
     /// `session`, or of a token, called by the token's name, or `run <id>` for a run's own.
@@ -83,9 +84,8 @@ pub enum Caller {
         /// Only a verified run token carries this, regardless of a token's name.
         run_id: Option<i64>,
     },
-    /// The holder of this run's share link, who reads the run: its page shows no way to the
-    /// rest of m8r.
-    Guest { run_id: i64 },
+    /// A guest can read one run. Its HTML artifacts use the same token and expiry.
+    Guest { run_id: i64, token: String },
 }
 
 impl Caller {
@@ -463,16 +463,16 @@ fn resource(path: &str) -> Option<&str> {
     }
 }
 
-/// The run that a path is of, if a share link opens the path: the run's page, the run in the
-/// API, and what the run prints as it comes.
+/// A share link opens the run, its HTML artifacts and the run's output stream.
 fn shared_run(path: &str) -> Option<i64> {
-    let run = match path.strip_prefix("/api") {
-        Some(api) => {
-            let run = api.strip_prefix("/runs/")?;
-            run.strip_suffix("/output").unwrap_or(run)
-        }
-        None => path.strip_prefix("/runs/")?,
-    };
+    if let Some(run) = path.strip_prefix("/api/runs/") {
+        return run.strip_suffix("/output").unwrap_or(run).parse().ok();
+    }
+    let run = path.strip_prefix("/runs/")?;
+    if let Some((run, artifact)) = run.split_once("/artifacts/") {
+        artifact.parse::<i64>().ok()?;
+        return run.parse().ok();
+    }
     run.parse().ok()
 }
 
@@ -512,7 +512,7 @@ async fn entry(ctx: &AppContext, parts: &Parts, json: bool) -> std::result::Resu
             // A share link's token opens its run, session or none.
             match shared(ctx, parts, &token) {
                 Some((run_id, share)) if share.works() => {
-                    let caller = Caller::Guest { run_id };
+                    let caller = Caller::Guest { run_id, token };
                     return Ok(Entry::Caller {
                         caller,
                         cookie: false,
