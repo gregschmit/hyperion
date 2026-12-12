@@ -591,10 +591,13 @@ Know these too, before you rely on it:
 
 ## Development
 
+Run these commands in `m8r/`. The project builds its own CLI. The `cargo loco`
+alias in [.cargo/config.toml](.cargo/config.toml) runs it with `cargo run --`.
+
 ```sh
-cargo install loco sea-orm-cli   # once: the generators need them
-cargo loco start --scheduler     # the pages and the scheduler, at http://localhost:5150
-cargo loco task link             # an access link for them
+cargo build --locked
+cargo run --locked -- start --scheduler   # http://localhost:5150
+cargo run --locked -- task link           # an access link, in another terminal
 ```
 
 In development a new schedule's command is `cat`, which prints the prompt back, so a run costs
@@ -610,15 +613,17 @@ Before a change is done:
 
 ```sh
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
 The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins and no network.
 Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need
 `curl` 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The passkey
 tests use a software authenticator. New models, controllers and tasks start from
-`cargo loco generate`, which also wires them in.
+`cargo run --locked -- generate`, which also wires them in. Entity generation calls
+`sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to
+the project. Building, running and testing m8r need no separate CLI installation.
 
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
   (Tera), tasks, scheduler, JWTs and cookie sessions. A run happens inside a task, so there are
