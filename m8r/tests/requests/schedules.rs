@@ -22,7 +22,7 @@ async fn schedules_are_added_changed_run_and_removed() {
     signed_in(|request, ctx| async move {
         let here: &'static str = Box::leak(here().into_boxed_str());
         let page = request.get("/schedules").await.text();
-        assert!(page.contains("No schedules."), "{page}");
+        assert!(page.contains(r#"colspan="6" class="muted">No schedules."#), "{page}");
         // What's missing is in the alert, on every page.
         assert!(
             page.contains("<strong>schedules:</strong> There&#39;s no schedule"),
@@ -50,7 +50,7 @@ async fn schedules_are_added_changed_run_and_removed() {
             "{page}"
         );
         for option in [
-            r#"<option data-actions="" value="">no items</option>"#,
+            r#"<option data-actions="" value="">none</option>"#,
             r#"<option data-actions=",triage,review,work" value="all" selected>all</option>"#,
             r#"<option data-actions=",triage,work" value="issues">issues</option>"#,
             r#"<option data-actions=",review,work" value="pull/merge requests">pull/merge requests</option>"#,
@@ -82,7 +82,7 @@ async fn schedules_are_added_changed_run_and_removed() {
             [
                 ("name", "triage"),
                 ("category", ""),
-                ("max_items", ""),
+                ("max_items", "10"),
                 ("repos", repo),
                 ("when", when),
                 ("command", command),
@@ -130,11 +130,15 @@ async fn schedules_are_added_changed_run_and_removed() {
         );
         assert!(!page.contains("<th>Next</th>"), "{page}");
         assert!(page.contains(r#"<small class="next">Next "#), "{page}");
-        assert!(
-            page.contains(r#"<span class="muted">no items</span>"#),
-            "{page}"
-        );
+        assert!(page.contains(r#"<span class="muted">none</span>"#), "{page}");
         assert!(!page.contains("<small>action:"), "{page}");
+        assert!(!page.contains("<small>max items:"), "{page}");
+        assert!(!page.contains("<td>10</td>"), "{page}");
+
+        // A prompt can still use max_items without a watchlist.
+        let page = request.get("/schedules/1").await.text();
+        assert!(page.contains(r#"<option data-actions="" value="" selected>none</option>"#), "{page}");
+        assert!(page.contains(r#"name="max_items" value="10""#), "{page}");
 
         let res = request
             .post("/schedules/1")
@@ -187,15 +191,14 @@ async fn schedules_are_added_changed_run_and_removed() {
         assert!(page.contains(&checked), "{page}");
         let page = request.get("/schedules").await.text();
         assert!(
-            page.contains(
-                "<th>Category</th><th>Max items</th><th>Repos and command</th><th>When</th>"
-            ),
+            page.contains("<th>Category</th><th>Repos and command</th><th>When</th>"),
             "{page}"
         );
         assert!(
             page.contains("pull/merge requests<br><small>action: review</small>"),
             "{page}"
         );
+        assert!(page.contains("<small>max items: 50</small>"), "{page}");
 
         // The list says whether a schedule is enabled, and turns it off and on. Off, it has no
         // next time, and its form says so too.

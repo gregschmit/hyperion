@@ -179,11 +179,11 @@ its runs at once.
 - **The repos** are the ones that the command starts in. Each time the schedule runs, a run
   starts in each of them, side by side.
 - **The category** says which watchlist items a run's prompt gets: `all` the items of the
-  run's repo, its `issues`, its `pull/merge requests`, or none. A run never gets another
+  run's repo, its `issues`, its `pull/merge requests`, or `none` (blank). A run never gets another
   repo's items.
 - **Action** narrows the category to `triage` (issues), `review` (PRs/MRs), `work` (either)
-  or done (blank). The default `all` includes every action. Choose no items for a report
-  that reads the forge directly.
+  or done (blank). The default `all` includes every action. For a report that reads the
+  forge directly, set Category to `none`.
 - **Max items** limits the prompt. Items with an action come first, followed by the rest.
   Each group goes from urgent to high to medium. A limit of 0 includes all items.
 - **When** is the schedule's times, in words: `every weekday at 06:00`, `every 12 hours`,

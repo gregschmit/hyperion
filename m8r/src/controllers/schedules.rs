@@ -102,7 +102,7 @@ async fn form(
         .into_iter()
         .map(|items| {
             let name = match items {
-                Items::None => "no items",
+                Items::None => "none",
                 _ => items.as_str(),
             };
             let actions = Action::ALL
