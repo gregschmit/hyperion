@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use loco_rs::prelude::*;
 use sea_orm::SqlErr;
 use webauthn_rs::prelude::{
-    CreationChallengeResponse, Passkey, PasskeyAuthentication, PasskeyRegistration,
+    COSEAlgorithm, CreationChallengeResponse, Passkey, PasskeyAuthentication, PasskeyRegistration,
     PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse, Url, Webauthn,
     WebauthnBuilder, WebauthnError,
 };
@@ -30,6 +30,10 @@ fn registration_error(error: &WebauthnError) -> Error {
         }
         WebauthnError::UserNotPresent => {
             "Your device didn't confirm your presence. Try again and complete the device prompt."
+        }
+        WebauthnError::COSEKeyRSANEInvalid => {
+            "Your provider returned an RSA key size m8r can't use. Try a provider or device \
+             that supports ES256 passkeys."
         }
         WebauthnError::MismatchedChallenge | WebauthnError::ChallengeNotFound => {
             "The passkey doesn't match the latest prompt. Close other prompts and try again \
@@ -105,9 +109,15 @@ impl Challenge {
             .iter()
             .map(|row| Ok(row.key()?.cred_id().clone()))
             .collect::<Result<_>>()?;
-        let (options, state) = site(ctx)?
+        let (mut options, state) = site(ctx)?
             .start_passkey_registration(ACCOUNT, "m8r", "m8r", Some(exclude))
             .or_err("Couldn't start passkey registration")?;
+        // LastPass can choose an RSA key size webauthn-rs rejects. Prefer ES256
+        // while keeping the library's other algorithms for devices that need them.
+        options
+            .public_key
+            .pub_key_cred_params
+            .sort_by_key(|param| param.cose_alg() != Some(COSEAlgorithm::ES256));
         Ok((options, Self::Registration(state, name.to_string())))
     }
 

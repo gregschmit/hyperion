@@ -2,8 +2,8 @@
 {% block title %}Passkeys · m8r{% endblock title %}
 {% block content %}
 <h1>Passkeys</h1>
-<p>Your device or password manager must verify your identity when you add or use a passkey.
-  If your password manager has a user verification setting for passkeys, turn it on first.
+<p>Follow the prompts on your device or in your password manager to verify your identity.
+  When registration succeeds, the passkey appears below.
   You can always get a new access link with <code>m8r task link</code>.</p>
 
 <form class="row" id="passkey" action="/passkeys/register" method="post">

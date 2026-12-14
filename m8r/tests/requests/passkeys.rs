@@ -23,6 +23,10 @@ async fn register(request: &TestServer) -> SoftPasskey {
     assert_eq!(start.status_code(), 200, "{}", start.text());
     let options = start.json::<Value>();
     assert_eq!(options["publicKey"]["rp"]["id"], "localhost");
+    // Prefer ES256 while retaining RS256 for RSA-only authenticators.
+    let algorithms = options["publicKey"]["pubKeyCredParams"].as_array().unwrap();
+    assert_eq!(algorithms[0]["alg"], -7);
+    assert!(algorithms.iter().any(|param| param["alg"] == -257));
     assert_eq!(
         options["publicKey"]["authenticatorSelection"]["userVerification"],
         "required"
