@@ -192,7 +192,8 @@ its runs at once.
   expression works too, and m8r puts it in words. Times are on the server's clock, unless you
   add a time zone: `in America/New_York`. One expression can name several times, as the third
   one does. For times that don't fit one expression, write several, one to a line: the
-  schedule runs at each one's times.
+  schedule runs at each one's times. The list shows each time as cron when possible.
+  Hover over a cron expression to see it in words. The next run appears below the times.
 - **Enabled** says whether the schedule runs at its times. Turn it off to stop a schedule for
   a while: it then starts nothing by itself, and its runs that wait are dropped. A run in
   progress goes on, and "Run now" still works.

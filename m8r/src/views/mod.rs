@@ -258,6 +258,18 @@ pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
 
 #[must_use]
 pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
+    let mut when = Vec::new();
+    let mut unreadable = false;
+    for text in schedule.times() {
+        let time = schedules::parse(text).ok();
+        // A valid time can have no cron equivalent. Cron also omits the time zone.
+        unreadable |= time.is_none();
+        when.push(json!({
+            "text": text,
+            "cron": time.as_ref().and_then(|t| t.to_cron().ok()),
+            "zone": time.as_ref().and_then(hron::Schedule::timezone),
+        }));
+    }
     // On the server's clock, like every time on the pages.
     let next = schedule
         .next(&jiff::Zoned::now())
@@ -270,13 +282,12 @@ pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
         "action": schedule.action,
         "max_items": schedule.max_items,
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
-        "when": schedule.times().collect::<Vec<_>>(),
+        "when": when,
         "enabled": schedule.enabled,
         "command": schedule.command,
         // The first of its times to come. Blank while it's off.
         "next": next,
-        // A time from before m8r read times in words may be one that it can't read.
-        "unreadable": schedule.times().any(|time| schedules::parse(time).is_err()),
+        "unreadable": unreadable,
     })
 }
 

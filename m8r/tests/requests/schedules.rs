@@ -118,13 +118,18 @@ async fn schedules_are_added_changed_run_and_removed() {
             .form(&triage(here, "0 6 * * 1-5", "cat"))
             .await;
         assert_eq!(location(&res), "/schedules");
-        // The cron expression is in words now.
+        // The list shows cron, with the time in words on hover.
         let page = request.get("/schedules").await.text();
         assert!(
             page.contains(r#"<a href="/schedules/1">triage</a>"#),
             "{page}"
         );
-        assert!(page.contains("<td>every weekday at 06:00</td>"), "{page}");
+        assert!(
+            page.contains(r#"<code title="every weekday at 06:00">0 6 * * 1-5</code>"#),
+            "{page}"
+        );
+        assert!(!page.contains("<th>Next</th>"), "{page}");
+        assert!(page.contains(r#"<small class="next">Next "#), "{page}");
         assert!(
             page.contains(r#"<span class="muted">no items</span>"#),
             "{page}"
@@ -210,7 +215,8 @@ async fn schedules_are_added_changed_run_and_removed() {
             page.contains(r#"<td><span class="status queued">no</span></td>"#),
             "{page}"
         );
-        assert!(page.contains(r#"<td class="nowrap"></td>"#), "{page}");
+        assert!(!page.contains(r#"<small class="next">"#), "{page}");
+        assert!(page.contains(">0 */12 * * *</code>"), "{page}");
         assert!(
             page.contains(
                 r#"action="/schedules/1/enable"><button class="primary">Enable</button>"#
@@ -438,6 +444,34 @@ async fn a_schedules_page_says_what_a_prompt_can_use_and_shows_it_compiled() {
 
 #[tokio::test]
 #[serial]
+async fn cron_keeps_the_time_zone_and_falls_back_to_words_for_other_times() {
+    signed_in(|request, ctx| async move {
+        let path = std::env::current_dir().unwrap();
+        let mut params = support::schedule_params(&path, "");
+        params.when = "every weekday at 09:00, 11:00, 13:00, 15:00, 17:00\n\
+                       every day at 20:00 in America/New_York\n\
+                       every 2 weeks on monday at 09:00"
+            .into();
+        support::schedule(&ctx, &params).await;
+
+        let page = request.get("/schedules").await.text();
+        assert!(page.contains(">0 9-17/2 * * 1-5</code>"), "{page}");
+        assert!(
+            page.contains(">0 20 * * *</code> <small>America/New_York</small>"),
+            "{page}"
+        );
+        assert!(
+            page.contains("<div>every 2 weeks on monday at 09:00</div>"),
+            "{page}"
+        );
+        assert!(!page.contains("m8r can't read this time"), "{page}");
+        assert!(page.contains(r#"<small class="next">Next "#), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_schedule_whose_time_cannot_be_read_says_so() {
     use loco_rs::prelude::*;
 
@@ -450,7 +484,7 @@ async fn a_schedule_whose_time_cannot_be_read_says_so() {
         old.insert(&ctx.db).await.unwrap();
 
         let page = request.get("/schedules").await.text();
-        assert!(page.contains("<td>*/7 * * * *</td>"), "{page}");
+        assert!(page.contains("<div>*/7 * * * *</div>"), "{page}");
         assert!(page.contains("m8r can't read this time"), "{page}");
     })
     .await;
@@ -509,10 +543,11 @@ async fn a_schedule_takes_several_repos_and_several_times() {
             )),
             "{page}"
         );
-        assert!(
-            page.contains("<td>every weekday at 06:00<br>every saturday at 12:00</td>"),
-            "{page}"
-        );
+        let times = page.split_once(r#"<td class="schedule-times">"#).unwrap().1;
+        let cell = times.split_once("</td>").unwrap().0;
+        assert!(cell.contains(">0 6 * * 1-5</code></div>"), "{cell}");
+        assert!(cell.contains(">0 12 * * 6</code></div>"), "{cell}");
+        assert_eq!(cell.matches(r#"<small class="next">"#).count(), 1);
         // And the form shows them again: its two repos are checked, and the third isn't.
         let page = request.get("/schedules/1").await.text();
         for repo in [&src, &tests] {

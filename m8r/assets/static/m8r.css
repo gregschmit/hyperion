@@ -44,6 +44,10 @@ th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 td.actions { white-space: nowrap; text-align: right; }
 td.nowrap { white-space: nowrap; }
 td.actions form { display: inline; }
+.schedules { overflow-x: auto; }
+.schedule-times code, .schedule-times .next { white-space: nowrap; }
+.schedules .actions > div { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.25rem; justify-content: end; }
+.schedules .actions button { width: 100%; }
 /* What a template can use, under its field. */
 table.variables { margin: 0.25rem 0 0.5rem; font-size: 0.9rem; color: var(--muted); }
 table.variables td { padding: 0.15rem 0.6rem 0.15rem 0; border: 0; }
