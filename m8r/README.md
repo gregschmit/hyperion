@@ -376,6 +376,10 @@ two steps of passkey sign-in are public.
   a new 8-hour session. Use a recent browser at the configured HTTPS address, or
   `http://localhost:5150` in development. Prompts expire after five minutes or a web service
   restart. nginx limits how often one address can start a sign-in.
+- **User verification** is required when adding and using a passkey. If m8r says the provider
+  didn't confirm your identity, enable user verification for passkeys in your password manager
+  or use your device's screen lock. Check **Passkeys** in m8r to confirm that registration
+  succeeded. A password manager can save its copy before m8r accepts the registration.
 - **Removing a passkey** prevents future sign-ins with it. **Sign out** ends the session
   in this browser. Only a signed-in browser can manage passkeys. This excludes tokens with
   scope `all`. If you lose a device, get a new link, remove its passkey and rotate the

@@ -3,7 +3,7 @@ use m8r::{app::App, models::passkeys::Model};
 use serde_json::{json, Value};
 use serial_test::serial;
 use webauthn_authenticator_rs::{prelude::WebauthnAuthenticator, softpasskey::SoftPasskey};
-use webauthn_rs::prelude::Url;
+use webauthn_rs::prelude::{CreationChallengeResponse, Url};
 
 use crate::support::{location, signed_in, token};
 
@@ -116,6 +116,63 @@ async fn a_link_enrolls_a_passkey_that_later_starts_its_own_session() {
 
 #[tokio::test]
 #[serial]
+async fn enrollment_explains_missing_user_verification_without_saving_the_passkey() {
+    signed_in(|request, ctx| async move {
+        let start = request.post(REGISTER).json(&json!({"name":"Vault"})).await;
+        let mut options = start.json::<CreationChallengeResponse>();
+        // Simulate a provider that returns a credential without verifying the user.
+        // The server still requires verification for this prompt.
+        options.public_key.authenticator_selection = None;
+        let response = SoftPasskey::new(false)
+            .do_registration(Url::parse(ORIGIN).unwrap(), options)
+            .unwrap();
+        let finish = request.post(ENROLL).json(&response).await;
+        assert_eq!(finish.status_code(), 400);
+        assert!(finish
+            .text()
+            .contains("Enable user verification for passkeys"));
+        assert!(Model::list(&ctx.db).await.unwrap().is_empty());
+        let expired = request.post(ENROLL).json(&response).await;
+        assert_eq!(expired.status_code(), 401);
+        assert_eq!(
+            expired.json::<Value>()["description"],
+            "That prompt expired. Try again."
+        );
+        register(&request).await;
+        assert_eq!(Model::list(&ctx.db).await.unwrap().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn enrollment_distinguishes_a_stale_prompt_from_a_different_site() {
+    signed_in(|request, ctx| async move {
+        let start = || request.post(REGISTER).json(&json!({"name":"Vault"}));
+        let options = start().await;
+        let mut device = SoftPasskey::new(true);
+        let first = device
+            .do_registration(Url::parse(ORIGIN).unwrap(), options.json())
+            .unwrap();
+        start().await;
+        let stale = request.post(ENROLL).json(&first).await;
+        assert_eq!(stale.status_code(), 400);
+        assert!(stale.text().contains("latest prompt"));
+
+        let options = start().await;
+        let other = device
+            .do_registration(Url::parse("http://localhost:5151").unwrap(), options.json())
+            .unwrap();
+        let mismatch = request.post(ENROLL).json(&other).await;
+        assert_eq!(mismatch.status_code(), 400);
+        assert!(mismatch.text().contains("configured address"));
+        assert!(Model::list(&ctx.db).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_full_login_queue_preserves_existing_prompts_and_allows_enrollment() {
     signed_in(|request, _| async move {
         let mut device = register(&request).await;
@@ -168,10 +225,14 @@ async fn the_signature_must_match_this_prompt_and_each_attempt_spends_it() {
         let second = device.do_authentication(url, second.json()).unwrap();
 
         // Both responses are signed by this passkey, but only the second matches the cookie.
-        for response in [first, second] {
+        for (response, why) in [
+            (first, "Couldn't verify the passkey. Try again."),
+            (second, "That prompt expired. Try again."),
+        ] {
             let finish = request.post(VERIFY).json(&response).await;
             assert_eq!(finish.status_code(), 401);
             assert!(finish.maybe_header("set-cookie").is_none());
+            assert_eq!(finish.json::<Value>()["description"], why);
         }
         assert!(Model::list(&ctx.db).await.unwrap()[0]
             .last_used_at

@@ -5,7 +5,7 @@ use sea_orm::SqlErr;
 use webauthn_rs::prelude::{
     CreationChallengeResponse, Passkey, PasskeyAuthentication, PasskeyRegistration,
     PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse, Url, Webauthn,
-    WebauthnBuilder,
+    WebauthnBuilder, WebauthnError,
 };
 
 use crate::settings::Settings;
@@ -16,7 +16,39 @@ impl ActiveModelBehavior for ActiveModel {}
 
 // m8r's single account gets a stable, opaque WebAuthn user handle.
 const ACCOUNT: Uuid = Uuid::from_u128(0xe1a699d7_f0d64ee8_b6f4178d_8219b006);
-const INVALID: &str = "Couldn't verify the passkey. Try again.";
+pub(crate) const INVALID: &str = "Couldn't verify the passkey. Try again.";
+const ALREADY_REGISTERED: &str = "That passkey is already registered.";
+
+// Only a signed-in browser can enroll. Keep public sign-in failures generic.
+fn registration_error(error: &WebauthnError) -> Error {
+    // Display gives the library's reason without the credential or nested parser data.
+    tracing::warn!(reason = %error, "Passkey registration failed");
+    let message = match error {
+        WebauthnError::UserNotVerified => {
+            "Your passkey provider didn't confirm your identity. Enable user verification \
+             for passkeys in your password manager or use your device's screen lock, then try again."
+        }
+        WebauthnError::UserNotPresent => {
+            "Your device didn't confirm your presence. Try again and complete the device prompt."
+        }
+        WebauthnError::MismatchedChallenge | WebauthnError::ChallengeNotFound => {
+            "The passkey doesn't match the latest prompt. Close other prompts and try again \
+             in one tab."
+        }
+        WebauthnError::InvalidRPOrigin
+        | WebauthnError::InvalidRPIDHash
+        | WebauthnError::CredentialCrossOrigin => {
+            "The passkey doesn't match this site. Open m8r directly at its configured address \
+             and try again."
+        }
+        WebauthnError::CredentialAlreadyExists | WebauthnError::CredentialExcludedFromRequest => {
+            ALREADY_REGISTERED
+        }
+        _ => "m8r couldn't verify the registration response. Try another passkey provider \
+              or check the web service log.",
+    };
+    Error::BadRequest(message.to_string())
+}
 
 /// Use the configured public origin even behind nginx. Never infer it from the request.
 fn site(ctx: &AppContext) -> Result<Webauthn> {
@@ -89,14 +121,14 @@ impl Challenge {
         };
         let key = site(ctx)?
             .finish_passkey_registration(&response, &state)
-            .map_err(|_| Error::BadRequest(INVALID.to_string()))?;
+            .map_err(|error| registration_error(&error))?;
         let mut row = ActiveModel::new();
         row.name = Set(name);
         row.credential_id = Set(URL_SAFE_NO_PAD.encode(key.cred_id()));
         row.credential = Set(serde_json::to_string(&key)?);
         if let Err(err) = row.insert(&ctx.db).await {
             if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
-                return bad_request("That passkey is already registered.");
+                return bad_request(ALREADY_REGISTERED);
             }
             return Err(err.into());
         }

@@ -4,7 +4,7 @@ use std::{
 };
 
 use axum::{http::StatusCode, Extension};
-use loco_rs::{hash, prelude::*};
+use loco_rs::{controller::ErrorDetail, hash, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use webauthn_rs::{
@@ -14,12 +14,20 @@ use webauthn_rs::{
 
 use crate::{
     initializers::access::{Caller, USER},
-    models::passkeys::{Challenge, Model},
+    models::passkeys::{Challenge, Model, INVALID},
     views,
 };
 
 const COOKIE: &str = "m8r_passkey";
 const LIMIT: usize = 64;
+
+// Loco replaces Unauthorized descriptions with a generic permission error.
+fn refused(message: &'static str) -> Error {
+    Error::CustomError(
+        StatusCode::UNAUTHORIZED,
+        ErrorDetail::new("unauthorized", message),
+    )
+}
 
 struct Pending {
     id: String,
@@ -78,7 +86,7 @@ impl Prompts {
             .filter(|p| p.started.elapsed() < DEFAULT_AUTHENTICATOR_TIMEOUT);
         match current {
             Some(p) => Ok(p.challenge),
-            None => unauthorized("That prompt expired. Try again."),
+            None => Err(refused("That prompt expired. Try again.")),
         }
     }
 }
@@ -156,7 +164,14 @@ async fn verify(
     session: Session,
     Json(response): Json<PublicKeyCredential>,
 ) -> Result<Response> {
-    pending.login.take(&cookies)?.verify(&ctx, response).await?;
+    let challenge = pending.login.take(&cookies)?;
+    challenge
+        .verify(&ctx, response)
+        .await
+        .map_err(|err| match err {
+            Error::Unauthorized(_) => refused(INVALID),
+            other => other,
+        })?;
     let session = session
         .renew()
         .set_user_id(USER)
