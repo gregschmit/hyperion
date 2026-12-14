@@ -85,6 +85,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert_eq!(review.when, "every weekday at 06:00");
     // A schedule that was there is enabled: it goes on as it did.
     assert!(review.enabled);
+    assert_eq!(review.action, "all");
     let items = watchlist_items::Model::list(&db, Filter::default()).await;
     let items = items.unwrap();
     assert_eq!(items.len(), 1);
@@ -117,7 +118,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert_eq!((queued[0].id, queued[0].status.as_str()), (3, "queued"));
 
     // Go back to just before the rename of the run status.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(runs::Model::find(&db, 1).await.unwrap().status, "ok");
     let back = Migrator::down(&db, Some(1)).await;
     assert!(back
@@ -263,7 +264,7 @@ async fn a_new_database_starts_with_no_repos() {
     assert!(repos::Model::list(&db).await.unwrap().is_empty());
     assert!(schedules::Model::list(&db).await.unwrap().is_empty());
     // A migration that can't be taken back says so.
-    let back = Migrator::down(&db, Some(3)).await;
+    let back = Migrator::down(&db, Some(4)).await;
     assert!(back
         .unwrap_err()
         .to_string()
@@ -435,7 +436,7 @@ async fn actions_keep_requested_work_and_default_to_done() {
     let actions: Vec<_> = items.iter().map(|row| row.action.as_str()).collect();
     assert_eq!(actions, ["triage", "review", "", ""]);
     assert_eq!(items[0].note, "Keep me");
-    Migrator::down(&db, Some(1)).await.unwrap();
+    Migrator::down(&db, Some(2)).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(
         watchlist_items::Model::find(&db, 1).await.unwrap().0.action,

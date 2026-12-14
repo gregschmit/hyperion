@@ -1,4 +1,3 @@
-use loco_rs::prelude::*;
 use m8r::models::watchlist_items::{self, Filter};
 use serial_test::serial;
 
@@ -87,8 +86,7 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
         // The full title wraps and remains plain text.
         let (item, _) = watchlist_items::Model::find(&ctx.db, 1).await.unwrap();
         let title = "Speed up the nightly review of <big> merge requests";
-        item.into_active_model()
-            .checked(&ctx.db, title.to_string(), chrono::Utc::now())
+        item.checked(&ctx.db, title.to_string(), chrono::Utc::now())
             .await
             .unwrap();
         let page = request.get("/watchlist").await.text();
@@ -97,14 +95,16 @@ async fn the_watchlist_is_added_to_changed_and_removed_from() {
             "{page}"
         );
 
-        // A row's form changes the priority and the note. The note has a box of two lines to
-        // read it in, and it stays one line: a prompt has a line for each item.
-        assert!(
-            page.contains(
-                r#"<textarea name="note" rows="2" form="item-1" aria-label="Note">Alice asked</textarea>"#
-            ),
-            "{page}"
-        );
+        assert!(page.contains(r#"<td class="watch-note">Alice asked</td>"#));
+        assert!(!page.contains("<textarea"));
+        let res = request
+            .post("/watchlist/1")
+            .form(&[("priority", "high")])
+            .await;
+        assert_eq!(location(&res), "/watchlist");
+        let (item, _) = watchlist_items::Model::find(&ctx.db, 1).await.unwrap();
+        assert_eq!(item.note, "Alice asked");
+
         let res = request
             .post("/watchlist/1")
             .form(&[("priority", "urgent"), ("note", " Now\r\n  urgent \n")])

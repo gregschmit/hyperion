@@ -19,6 +19,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub prompt: String,
     pub enabled: bool,
+    pub action: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

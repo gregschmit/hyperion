@@ -55,9 +55,9 @@ why the developer follows it. Closed and merged items leave the list automatical
 
 Set action to triage to assess an issue, review to review a PR/MR, or work to implement \
 changes on either. A blank action (\"\", the default) means the automation is done for now. \
-Clear the action when the task is complete and keep the item on the watchlist. Setting \
-an action does not start a run. Scheduled agents get items with an action first, then \
-items with no action, in priority order within each group.
+Clear the action when the task is complete. At local midnight m8r removes done items from \
+the watchlist without changing the forge. Setting an action does not start a run. Each \
+schedule can select a category and an action before applying its item limit.
 
 You can also list those repos, and read the agents' runs with what they reported. You change \
 neither: the developer does, in m8r's pages.";
@@ -112,7 +112,8 @@ const TOOLS: [Spec; 7] = [
         "watchlist_items",
         Effect::Sets,
         "Add an issue or PR/MR by its URL in a known repo. New items default to medium \
-         priority and no action. For an existing URL, change only the supplied fields.",
+         priority and no action, so they leave the list at midnight unless you set an action. \
+         For an existing URL, change only the supplied fields.",
     ),
     spec(
         "update_watchlist_item",
@@ -191,7 +192,7 @@ impl Spec {
             "type": "string",
             "enum": Action::ALL.map(Action::as_str),
             "description": "triage for issues only, review for PRs/MRs only, work for either, \
-                            or an empty string when automation is done.",
+                            or an empty string when done. Done items leave the list at midnight.",
         });
 
         let (properties, required): (Value, &[&str]) = match self.name {

@@ -6,7 +6,11 @@ use jiff::Zoned;
 use loco_rs::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{errors, repos, runs, schedule_repos, watchlist_items::Category, Checked};
+use super::{
+    errors, repos, runs, schedule_repos,
+    watchlist_items::{Action, Category},
+    Checked,
+};
 use crate::prompts;
 
 pub type Schedules = Entity;
@@ -31,6 +35,26 @@ impl Items {
         Self::Of(Category::Issues),
         Self::Of(Category::Requests),
     ];
+
+    pub(crate) fn action(self, name: &str) -> Checked<Option<Action>> {
+        let name = name.trim();
+        if name == "all" {
+            return Ok(None);
+        }
+        let category = match self {
+            Self::None => {
+                return Err("Choose a watchlist category before filtering by action.".to_string())
+            }
+            Self::All => None,
+            Self::Of(category) => Some(category),
+        };
+        Action::parse(name)
+            .ok_or_else(|| {
+                "A schedule's action must be all, triage, review, work or blank.".to_string()
+            })?
+            .for_category(category)
+            .map(Some)
+    }
 
     /// As a schedule keeps it: blank for none, `all`, or a category's name.
     #[must_use]
@@ -99,6 +123,8 @@ pub struct Params {
     /// Which of its repo's watchlist items a run gets: `all`, or a category's name. Blank: no
     /// items.
     pub category: String,
+    /// Match a single action (blank for done) or "all".
+    pub action: String,
     /// How many items a run gets at most: items with an action come first.
     /// 0: all of them.
     pub max_items: u32,
@@ -120,6 +146,7 @@ impl Default for Params {
         Self {
             name: String::new(),
             category: String::new(),
+            action: "all".to_string(),
             max_items: 0,
             repos: Lines::default(),
             when: Lines::default(),
@@ -135,6 +162,7 @@ impl Default for Params {
 pub struct Changes {
     pub name: Option<String>,
     pub category: Option<String>,
+    pub action: Option<String>,
     pub max_items: Option<u32>,
     pub repos: Option<Lines>,
     pub when: Option<Lines>,
@@ -151,6 +179,7 @@ impl Changes {
                 enabled: Some(enabled),
                 name: None,
                 category: None,
+                action: None,
                 max_items: None,
                 repos: None,
                 when: None,
@@ -187,6 +216,7 @@ impl Params {
             category: changes
                 .category
                 .unwrap_or_else(|| schedule.category.clone()),
+            action: changes.action.unwrap_or_else(|| schedule.action.clone()),
             max_items: changes.max_items.unwrap_or_else(|| schedule.max_items()),
             repos: changes
                 .repos
@@ -255,22 +285,20 @@ impl Params {
         }
         // By path, as a list has them.
         repos.sort_by(|one, other| one.path.cmp(&other.path));
-        let context = self.context(db, repos.first()).await?;
-        Ok(context.compile(&self.prompt).map(|_| repos))
+        Ok(self.compile(db, repos.first()).await?.map(|_| repos))
     }
 
-    /// What a prompt of these would get now, in `repo`: that repo's items. The pages show a
-    /// prompt compiled with it.
+    /// Compile the prompt for this repo, or explain why it cannot be saved.
     ///
     /// # Errors
     /// When a query fails.
-    pub async fn context(
+    pub async fn compile(
         &self,
         db: &DatabaseConnection,
         repo: Option<&repos::Model>,
-    ) -> ModelResult<prompts::Context> {
+    ) -> ModelResult<Checked<String>> {
         let items = Items::parse(&self.category).unwrap_or(Items::None);
-        prompts::Context::load(db, repo, items, self.max_items).await
+        prompts::compile(db, repo, items, &self.action, self.max_items, &self.prompt).await
     }
 }
 
@@ -535,6 +563,7 @@ impl ActiveModel {
     fn set(&mut self, params: &Params) {
         self.name = Set(params.name.trim().to_string());
         self.category = Set(params.category.trim().to_string());
+        self.action = Set(params.action.trim().to_string());
         self.max_items = Set(i64::from(params.max_items));
         // As hron writes them, so the pages show how m8r read them.
         let mut seen = HashSet::new();

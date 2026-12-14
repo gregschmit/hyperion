@@ -15,6 +15,7 @@ mod m20261119_064819_rename_hron_to_when_on_schedules;
 mod m20261119_070730_drop_artifacts;
 mod m20261119_072132_rename_ok_status_to_done;
 mod m20261212_202210_actions_dashboards_and_passkeys;
+mod m20261214_190924_add_action_to_schedules;
 pub struct Migrator;
 
 /// The same migrations, with the trait's own `up`. `Migrator::up` runs that one and then does
@@ -35,6 +36,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261119_070730_drop_artifacts::Migration),
             Box::new(m20261119_072132_rename_ok_status_to_done::Migration),
             Box::new(m20261212_202210_actions_dashboards_and_passkeys::Migration),
+            Box::new(m20261214_190924_add_action_to_schedules::Migration),
             // inject-above (do not remove this comment)
         ]
     }

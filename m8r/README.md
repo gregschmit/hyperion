@@ -116,7 +116,7 @@ and its artifacts. Creating one with an existing name opens it.
 
 A run can leave an artifact on its own page, such as a design for an issue. For a
 report you want to see every morning, ask the agent to publish to a named dashboard. For
-example, use this schedule prompt with the pull/merge requests category.
+example, use this schedule prompt with the pull/merge requests category and `review` action.
 
 ```
 {{ m8r_prompt }}
@@ -181,6 +181,9 @@ its runs at once.
 - **The category** says which watchlist items a run's prompt gets: `all` the items of the
   run's repo, its `issues`, its `pull/merge requests`, or none. A run never gets another
   repo's items.
+- **Action** narrows the category to `triage` (issues), `review` (PRs/MRs), `work` (either)
+  or done (blank). The default `all` includes every action. Choose no items for a report
+  that reads the forge directly.
 - **Max items** limits the prompt. Items with an action come first, followed by the rest.
   Each group goes from urgent to high to medium. A limit of 0 includes all items.
 - **When** is the schedule's times, in words: `every weekday at 06:00`, `every 12 hours`,
@@ -210,18 +213,17 @@ when the run starts. It can use these, and the schedule's page lists them:
   removes watchlist items with `curl`. It also explains how to publish artifacts.
 - `{{ watchlist }}`: the watchlist items that the run gets, one to a line, such as
   `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
-  repo, of the schedule's category, in the order above, and no more than its max items. An
+  repo that match both filters, in the order above, up to the item limit. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
-- `{{ action_watchlist }}` contains the items with a pending action from that same list.
-  They also appear at the top of `watchlist`.
+- `{{ action }}` gives the schedule's action filter. A blank value selects done items.
 - `{{ repo }}` and `{{ repo_url }}`: the run's repo, as the path of its clone and as the URL of
   its project. The URL is blank if m8r doesn't know it.
 - `{{ category }}`: the schedule's category: `all`, `issues` or `pull/merge requests`. Blank
   with none.
 - `{{ max_items }}`: the schedule's max items. It's 0 when a run gets all of them, so a prompt
   can say `{% if max_items %}Do no more than {{ max_items }} of them.{% endif %}`.
-- `{% for item in watchlist_items %}` and `{% for item in action_watchlist_items %}`: the
-  same two lists, to write the lines yourself. Each item has `id`, `url`, `category`,
+- `{% for item in watchlist_items %}` loops over the same filtered list so you can
+  format each line yourself. Each item has `id`, `url`, `category`,
   `priority`, `note` and `action`.
 
 A new schedule's prompt starts as this, and then you say what to do:
@@ -253,11 +255,12 @@ rest of the order is by repo, then issues before PRs/MRs, then by number.
   it can't wait. An item is medium until someone says more.
 - **Action** tells an automation what to do next. Use `triage` to assess an issue, `review`
   to review a PR/MR, or `work` to make changes for either. **Done** is the empty string
-  (`""`), the default. It keeps the item on the watchlist with no work pending. Setting an
-  action starts no run. A schedule decides which actions to handle. Clear the action when
-  the task is complete, or leave it for the next run if it isn't.
-- **The note** says why you follow the item. It's one line, as a prompt has a line for each
-  item: m8r makes one line of a note that has more.
+  (`""`), the default. Clear the action when the task is complete. At midnight on the
+  server's clock, m8r removes done items from the watchlist. The issues and PRs/MRs stay
+  on the forge. Setting an action starts no run.
+- **The note** says why you follow the item. The table shows the full text. You can enter
+  a note when adding an item and edit it later through the API or MCP. m8r joins lines
+  so each item takes one line in a prompt.
 - **m8r asks the forge** for each item's title and state every ten minutes: `gh` answers for
   github.com, and `glab` for any other host. An item whose issue or PR/MR closed or merged
   leaves the list by itself.
@@ -267,17 +270,17 @@ rest of the order is by repo, then issues before PRs/MRs, then by number.
 
 ### Runs
 
-The scheduler runs the `tick` task every minute, each time in a process of its own. A tick:
+The scheduler runs the **tick** task every minute in its own process.
 
-1. clears the scheduler's own error, asks whether m8r is set up, and looks at the repos (see
-   [Errors](#errors));
-2. queues the runs of each schedule whose time comes in this minute: one run for each of the
-   schedule's repos. It skips a repo where the schedule's run is already waiting;
-3. asks the forges about the watchlist, and looks whether a run could reach m8r's API;
-4. takes the run lock. If another tick holds it, runs are in progress, and this tick stops;
-5. fails any run still marked `running`: the tick that held it died;
-6. starts the oldest queued run and the other queued runs of its schedule, and waits for them
-   to end.
+1. The tick clears the scheduler's error, removes done watchlist items at local midnight,
+   checks setup and looks at the repos (see [Errors](#errors)).
+2. It queues a run per repo for each schedule due in this minute. It skips repos where
+   a run of that schedule is already waiting.
+3. It asks the forges about the watchlist and checks whether a run can reach m8r's API.
+4. It takes the run lock. If another tick holds it, runs are in progress and this tick stops.
+5. It marks any runs still listed as running as failed because the previous tick died.
+6. It starts the oldest queued run and the other queued runs of its schedule, then waits
+   for them to end.
 
 A run:
 
@@ -437,7 +440,9 @@ m8r task revoke name:duet                                   # ends one
   Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
   Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
   same fields and filters. A repo has a `path` and a `url`. A schedule's `repos` and `when`
-  are arrays. Identify repos by the paths of their clones. A schedule's
+  are arrays. Identify repos by the paths of their clones. Set a schedule's `action` to
+  `"all"` (default), `"triage"`, `"review"`, `"work"` or `""` (done). With a blank `category`
+  the prompt gets no items and `action` must be `"all"`. A schedule's
   `enabled` is true or false, and its `next` is null while it's false.
   `POST /api/schedules/<id>/run` queues the schedule's runs and answers with them, and
   `/api/runs` can be read. `GET /api/runs/<id>/output` sends what a run prints as it comes,
@@ -486,11 +491,14 @@ m8r task revoke name:duet                                   # ends one
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
-start with a blank action. Update API and MCP callers to send `action`. Saved prompts can
-still read `requested_watchlist`, `requested_watchlist_items` and `item.requested` as
-aliases for the pending lists and the presence of an action. Check any prompt text that
-tells agents to write a boolean. Rolling the migration back drops dashboards, artifacts
-and passkeys, and reduces all pending actions to a single boolean.
+start with a blank action. Update API and MCP callers to send `action`. Rolling the
+action migration back drops dashboards, artifacts and passkeys, and reduces all pending
+actions to a single boolean.
+
+Existing schedules start with `action` set to `all`. Before the next run, set each
+schedule's action filter and replace `action_watchlist` or `requested_watchlist` with
+`watchlist` in its prompt. Use `watchlist_items` for loops and `item.action` for each
+item's action. The built-in midnight cleanup also applies to existing done items.
 
 As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` restarts nothing. When it
 says that it rebuilt m8r, and nothing is running, restart it:
@@ -682,7 +690,8 @@ artifacts        name, url or html, unique per owner by name
 
 passkeys         name, credential_id (unique), credential, last_used_at
 
-schedules        name (unique), category (blank|all|issues|pull/merge requests), max_items,
+schedules        name (unique), category (blank|all|issues|pull/merge requests),
+                 action (all|blank|triage|review|work), max_items,
                  when (a list, one to a line), enabled, command, prompt
 
 schedule_repos   schedule → schedules ON DELETE CASCADE,

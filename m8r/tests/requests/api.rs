@@ -429,6 +429,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
                 "id": 1,
                 "name": "review",
                 "category": REQUESTS,
+                "action": "all",
                 "max_items": 50,
                 "repos": [src, tests],
                 "when": ["every weekday at 06:00", "every saturday at 10:00"],
@@ -469,6 +470,37 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
                 .json(&body)
                 .await;
             assert_eq!(answer(&res), bad_request(&why), "{body}");
+        }
+
+        for (body, why) in [
+            (
+                json!({"action":"typo"}),
+                "A schedule's action must be all, triage, review, work or blank.",
+            ),
+            (json!({"action": "triage"}), "Only issues can be triaged."),
+            (
+                json!({"action": "review", "category": "issues"}),
+                "Only PRs/MRs can be reviewed.",
+            ),
+            (
+                json!({"category": "", "action": "work"}),
+                "Choose a watchlist category before filtering by action.",
+            ),
+        ] {
+            let res = request
+                .patch(&format!("{schedules}/1"))
+                .authorization_bearer(&token)
+                .json(&body)
+                .await;
+            assert_eq!(answer(&res), bad_request(why));
+        }
+        for action in ["review", "work", "", "all"] {
+            let res = request
+                .patch(&format!("{schedules}/1"))
+                .authorization_bearer(&token)
+                .json(&json!({"action":action, "enabled":true}))
+                .await;
+            assert_eq!(answer(&res).1["action"], action);
         }
 
         // A change names only what changes. A blank category is no items. A list of one can

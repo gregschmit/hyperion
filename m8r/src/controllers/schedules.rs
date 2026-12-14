@@ -9,6 +9,7 @@ use crate::{
     models::{
         repos, runs,
         schedules::{self, Items, Params},
+        watchlist_items::Action,
     },
     prompts,
     settings::Settings,
@@ -23,6 +24,7 @@ use crate::{
 pub struct Sent {
     name: String,
     category: String,
+    action: Option<String>,
     max_items: String,
     repos: Vec<String>,
     when: String,
@@ -45,6 +47,7 @@ impl Sent {
         let params = Params {
             name: self.name,
             category: self.category,
+            action: self.action.unwrap_or_else(|| "all".to_string()),
             max_items: max_items.unwrap_or_default(),
             repos: self.repos.join("\n").as_str().into(),
             when: self.when.as_str().into(),
@@ -102,7 +105,13 @@ async fn form(
                 Items::None => "no items",
                 _ => items.as_str(),
             };
-            json!({ "value": items.as_str(), "name": name })
+            let actions = Action::ALL
+                .into_iter()
+                .filter(|action| items.action(action.as_str()).is_ok())
+                .map(Action::as_str)
+                .collect::<Vec<_>>()
+                .join(",");
+            json!({ "value": items.as_str(), "name": name, "actions": actions })
         })
         .collect();
     let variables: Vec<Value> = prompts::VARIABLES
@@ -111,13 +120,14 @@ async fn form(
         .collect();
     // With the watchlist as it is now, in the first repo that the form names.
     let shown = chosen.first().copied();
-    let compiled = form.context(&ctx.db, shown).await?.compile(&form.prompt);
+    let compiled = form.compile(&ctx.db, shown).await?;
     let data = json!({
         "is_new": id.is_none(),
         "id": id.unwrap_or_default(),
         "form": form,
         "repos": repos,
         "choices": choices,
+        "actions": Action::ALL.map(Action::as_str),
         "variables": variables,
         "compiled_in": shown.map(|repo| repo.path.as_str()).unwrap_or_default(),
         "compiles": compiled.is_ok(),

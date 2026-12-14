@@ -93,9 +93,6 @@ nav.tabs span { margin-left: auto; }
 form.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.75rem 0; }
 form.row input[type="text"], form.row input[type="url"] { flex: 1 1 14rem; min-width: 0; }
 td input[type="text"], input.wide { width: 100%; }
-/* A text box in a table holds words, not code: it reads as the page does, and it's wide
-   enough to read, whatever its column gets. */
-td textarea { display: block; min-width: 14rem; font: inherit; resize: vertical; }
 /* The column that gets the room that the others leave. */
 th.rest { width: 100%; }
 
@@ -205,6 +202,7 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .watch-filters select { max-width: 100%; }
 .watch-filters input { flex: 1 1 14rem; min-width: 0; }
 .watch-title { width: 38%; overflow-wrap: anywhere; }
+.watch-note { overflow-wrap: anywhere; }
 .watch-title a { font-weight: 600; }
 .watch-title small { margin-left: 0.35rem; }
 .watch-items select:has([value="urgent"]:checked) { color: var(--bad); }
@@ -216,7 +214,6 @@ details.share p { margin: 0.5rem 0 0.25rem; }
   .watch-items tr { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
   .watch-items td { border: 0; padding: 0; }
   .watch-title, .watch-note { flex: 1 0 100%; min-width: 0; }
-  .watch-note textarea { min-width: 0; }
   .watch-items .actions { margin-left: auto; }
 }
 

@@ -230,10 +230,10 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     // The path of the temporary clone sorts differently on different hosts.
     left.sort();
     assert!(!left.iter().any(|item| item.0 == merged.url));
-    let item = |url: &str, note: &str, project: &str| {
+    let item = |url: &str, action: &str, note: &str, project: &str| {
         (
             url.to_string(),
-            String::new(),
+            action.to_string(),
             note.to_string(),
             project.to_string(),
         )
@@ -241,14 +241,16 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     assert_eq!(
         left,
         [
-            item(&other.url, "", "https://git.example.com/g/p"),
+            item(&other.url, "", "", "https://git.example.com/g/p"),
             item(
                 "https://github.com/o/r/pull/2",
+                "",
                 "",
                 "https://github.com/o/r"
             ),
             item(
                 "https://github.com/o/r/pull/9",
+                "review",
                 "Why the developer follows it",
                 "https://github.com/o/r"
             ),
@@ -844,18 +846,18 @@ async fn each_run_gets_the_items_of_its_own_repo() {
         let listed = watchlist_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
     }
-    // One schedule in both repos. It takes every item, and two at most.
+    // Only reviews go to this schedule, even when a repo has no matches.
     let params = schedules::Params {
         name: "review".to_string(),
-        category: "all".to_string(),
+        category: "pull/merge requests".to_string(),
+        action: "review".to_string(),
         max_items: 2,
         repos: format!("{}\n{}", one.display(), two.display())
             .as_str()
             .into(),
         ..schedule_params(
             &one,
-            "{{ repo_url }}\nFirst:\n{{ action_watchlist }}\n\
-             All, {{ max_items }} at most:\n{{ watchlist }}",
+            "{{ repo_url }}\n{{ action }}, {{ max_items }} at most:\n{{ watchlist }}",
         )
     };
     let both = schedule(&ctx, &params).await;
@@ -863,26 +865,16 @@ async fn each_run_gets_the_items_of_its_own_repo() {
 
     tick(&ctx).await;
 
-    // `cat` prints its prompt back. Each run got its own repo's items and no other's: the
-    // pending review, then what's high, and the cutoff left the third one out.
     let in_one = runs::Model::find(&ctx.db, queued[0].id).await.unwrap();
     assert_eq!(
         in_one.output,
-        "https://github.com/o/r\n\
-         First:\n\
-         - item 2 (medium, review): https://github.com/o/r/pull/2\n\
-         All, 2 at most:\n\
-         - item 2 (medium, review): https://github.com/o/r/pull/2\n\
-         - item 3 (high): https://github.com/o/r/issues/3"
+        "https://github.com/o/r\nreview, 2 at most:\n\
+         - item 2 (medium, review): https://github.com/o/r/pull/2"
     );
     let in_two = runs::Model::find(&ctx.db, queued[1].id).await.unwrap();
     assert_eq!(
         in_two.output,
-        "https://git.example.com/g/p\n\
-         First:\n\
-         (nothing)\n\
-         All, 2 at most:\n\
-         - item 4 (medium): https://git.example.com/g/p/-/merge_requests/4"
+        "https://git.example.com/g/p\nreview, 2 at most:\n(nothing)"
     );
 }
 

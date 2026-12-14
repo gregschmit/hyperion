@@ -5,7 +5,7 @@ use m8r::{
     app::App,
     models::{
         errors,
-        watchlist_items::{self, Category, Changes, Filter, Forge, Params, Remote},
+        watchlist_items::{self, Action, Category, Changes, Filter, Forge, Params, Remote},
     },
 };
 use serial_test::serial;
@@ -330,7 +330,7 @@ async fn a_run_gets_its_repos_items_and_the_first_of_them() {
         listed.unwrap().unwrap();
     }
     let got = |repo_id: i64, category: Option<Category>, max_items: u64| async move {
-        let items = watchlist_items::Model::of_repo(db, repo_id, category, max_items).await;
+        let items = watchlist_items::Model::of_repo(db, repo_id, category, None, max_items).await;
         let ids: Vec<i64> = items.unwrap().iter().map(|item| item.id).collect();
         ids
     };
@@ -345,6 +345,57 @@ async fn a_run_gets_its_repos_items_and_the_first_of_them() {
     assert_eq!(got(one.id, None, 3).await, [7, 4, 6]);
     assert_eq!(got(one.id, Some(Category::Requests), 1).await, [4]);
     assert_eq!(got(one.id, None, 9).await, [7, 4, 6, 3, 1, 2]);
+    // A higher priority work item cannot displace a review.
+    let reviews = watchlist_items::Model::of_repo(db, one.id, None, Some(Action::Review), 1)
+        .await
+        .unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].id, 4);
+}
+
+#[tokio::test]
+#[serial]
+async fn only_done_items_leave_at_local_midnight() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    support::repo(db, "/clones/a", "https://github.com/o/r").await;
+    for (path, action) in [
+        ("issues/1", ""),
+        ("pull/2", ""),
+        ("issues/3", "triage"),
+        ("pull/4", "review"),
+        ("issues/5", "work"),
+        ("pull/6", "work"),
+    ] {
+        let mut item = params(&format!("https://github.com/o/r/{path}"), "medium");
+        item.changes.action = Some(action.to_string());
+        watchlist_items::Model::create(db, &item)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let clean = |time: &str| {
+        let at = format!("2026-12-14T{time}[America/Chicago]")
+            .parse()
+            .unwrap();
+        async move { watchlist_items::Model::clean_up(db, &at).await.unwrap() }
+    };
+    assert_eq!(clean("18:00:00").await, 0); // Midnight UTC.
+    assert_eq!(clean("23:59:59").await, 0);
+    let (checking, _) = watchlist_items::Model::find(db, 1).await.unwrap();
+    assert_eq!(clean("00:00:05").await, 2);
+    checking
+        .checked(db, "Old title".into(), chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(clean("00:00:55").await, 0);
+    let kept = watchlist_items::Model::list(db, Filter::default())
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 4);
+    assert!(kept.iter().all(|(item, _)| !item.action.is_empty()));
+    watch(db, "https://github.com/o/r/issues/1").await;
+    assert_eq!(clean("00:01:00").await, 0);
 }
 
 #[tokio::test]

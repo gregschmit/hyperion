@@ -93,7 +93,8 @@ CREATE TABLE "schedules" (
   "when" varchar NOT NULL,
   "command" varchar NOT NULL DEFAULT '',
   "prompt" text NOT NULL DEFAULT '',
-  "enabled" boolean NOT NULL DEFAULT TRUE
+  "enabled" boolean NOT NULL DEFAULT TRUE,
+  "action" varchar NOT NULL DEFAULT 'all'
 );
 
 CREATE TABLE "tokens" (

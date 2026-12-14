@@ -3,13 +3,15 @@
 {% block content %}
 <h1>Watchlist</h1>
 <p class="muted">An action tells a scheduled agent what to do next. Choose <strong>done</strong>
-  to clear the action and keep following the item. Closed and merged items leave automatically.</p>
+  to clear the action. Done items leave the list at midnight. Closed and merged items leave
+  automatically.</p>
 
 {% if has_problem %}<div class="problem" role="alert">{{ problem }}</div>{% endif %}
 <details class="watch-add"{% if form.url %} open{% endif %}>
   <summary>Add item</summary>
   <p class="muted">Paste a link to an issue or PR/MR in a <a href="/repos">repo</a> that m8r knows.
-    Use triage for issues, review for PRs/MRs and work for changes to either.</p>
+    Use triage for issues, review for PRs/MRs and work for changes to either.
+    The default is done, so choose an action to keep the item past midnight.</p>
   <form class="row" method="post" action="/watchlist{{ query }}">
     <input type="url" name="url" value="{{ form.url }}" placeholder="Issue or PR/MR URL" aria-label="URL" required>
     <select name="priority" aria-label="Priority">
@@ -80,7 +82,7 @@
         {% endfor %}
       </select>
     </td>
-    <td class="watch-note"><textarea name="note" rows="2" form="item-{{ item.id }}" aria-label="Note">{{ item.note }}</textarea></td>
+    <td class="watch-note">{{ item.note }}</td>
     <td class="actions">
       <form id="item-{{ item.id }}" method="post" action="/watchlist/{{ item.id }}{{ query }}"><button>Save</button></form>
       <form method="post" action="/watchlist/{{ item.id }}/remove{{ query }}"><button class="danger">Remove</button></form>

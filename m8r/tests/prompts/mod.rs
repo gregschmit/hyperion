@@ -6,7 +6,7 @@ use m8r::{
     models::{
         repos,
         schedules::Items,
-        watchlist_items::{self, Category},
+        watchlist_items::{self, Action, Category},
     },
     prompts::{Context, STARTER, VARIABLES},
 };
@@ -60,7 +60,7 @@ async fn context(
     items: Items,
     max_items: u32,
 ) -> Context {
-    let loaded = Context::load(&ctx.db, repo, items, max_items).await;
+    let loaded = Context::load(&ctx.db, repo, items, None, max_items).await;
     loaded.unwrap()
 }
 
@@ -178,52 +178,40 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
 
 #[tokio::test]
 #[serial]
-async fn items_with_an_action_are_first_and_have_a_list_of_their_own() {
+async fn the_action_filter_scopes_both_watchlist_formats() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let (one, two) = watchlist(ctx).await;
-    let both = "{{ action_watchlist }}\n--\n{{ watchlist }}";
-    let ids = "{% for item in action_watchlist_items %}{{ item.id }}{% endfor %}/\
-               {% for item in watchlist_items %}{{ item.id }}{% endfor %}";
-
-    let all = context(ctx, Some(&one), Items::All, 0).await;
+    let ids = "[{{ action }}] {% for item in watchlist_items %}{{ item.id }}{% endfor %}";
+    let all = context(ctx, Some(&one), Items::All, 2).await;
+    assert_eq!(all.compile(ids).unwrap(), "[all] 32");
+    assert_eq!(all.compile("{{ max_items }}").unwrap(), "2");
+    for old in ["{{ action_watchlist }}", "{{ requested_watchlist }}"] {
+        assert!(all.compile(old).is_err());
+    }
+    let review = Context::load(&ctx.db, Some(&one), REQUESTS, Some(Action::Review), 0)
+        .await
+        .unwrap();
+    assert_eq!(review.compile(ids).unwrap(), "[review] 3");
     assert_eq!(
-        all.compile(both).unwrap(),
-        "- item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3\n\
-         --\n\
-         - item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3\n\
-         - item 2 (high): https://git.example.com/g/p/-/merge_requests/2 Ship by <Friday>\n\
-         - item 4 (high): https://git.example.com/g/p/-/issues/4\n\
-         - item 1 (medium): https://git.example.com/g/p/-/issues/1"
+        review.compile("{{ watchlist }}").unwrap(),
+        "- item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3"
     );
-    assert_eq!(all.compile(ids).unwrap(), "3/3241");
-    // Saved templates that ask whether there is work can still compile.
-    let saved = "{{ requested_watchlist }}{% for item in requested_watchlist_items %} \
-                 {{ item.requested }}{% endfor %}";
-    assert_eq!(
-        all.compile(saved).unwrap(),
-        format!("{} true", all.compile("{{ action_watchlist }}").unwrap())
-    );
-
-    // A schedule's max items keeps the first ones, so the pending review is in. A prompt
-    // can say the number, and can tell when there's none.
-    let limit = "{% if max_items %}{{ max_items }} at most{% else %}all{% endif %}";
-    assert_eq!(all.compile(limit).unwrap(), "all");
-    assert_eq!(all.compile("{{ max_items }}").unwrap(), "0");
-    let two_at_most = context(ctx, Some(&one), Items::All, 2).await;
-    assert_eq!(two_at_most.compile(ids).unwrap(), "3/32");
-    assert_eq!(two_at_most.compile(limit).unwrap(), "2 at most");
-    let one_issue = context(ctx, Some(&one), ISSUES, 1).await;
-    assert_eq!(one_issue.compile(ids).unwrap(), "/4");
-    // The other repo has no actions, and a prompt can tell.
-    let other = context(ctx, Some(&two), Items::All, 0).await;
-    assert_eq!(
-        other.compile("{{ action_watchlist }}").unwrap(),
-        "(nothing)"
-    );
+    assert!(review
+        .m8r_prompt()
+        .contains("&category=pull%2Fmerge+requests&action=review"));
+    let done = Context::load(&ctx.db, Some(&one), REQUESTS, Some(Action::Done), 1)
+        .await
+        .unwrap();
+    assert_eq!(done.compile(ids).unwrap(), "[] 2");
+    assert!(done.m8r_prompt().contains("&action=\""));
+    let other = Context::load(&ctx.db, Some(&two), Items::All, Some(Action::Review), 0)
+        .await
+        .unwrap();
+    assert_eq!(other.compile("{{ watchlist }}").unwrap(), "(nothing)");
     assert_eq!(
         other
-            .compile("{% if action_watchlist_items %}first{% else %}none{% endif %}")
+            .compile("{% if watchlist_items %}first{% else %}none{% endif %}")
             .unwrap(),
         "none"
     );
@@ -254,10 +242,10 @@ async fn m8rs_part_says_how_to_change_the_watchlist_and_holds_no_secret() {
     ] {
         assert!(part.contains(request), "{request}: {part}");
     }
-    // An item's URL says the rest, so that's all that adding one takes.
+    // Give a new item a task so it survives midnight.
     assert!(
         part.contains(
-            r#"--json '{"url": "URL", "priority": "medium", "note": "Why the developer follows it"}'"#
+            r#"--json '{"url": "URL", "action": "review", "priority": "medium", "note": "Why the developer follows it"}'"#
         ),
         "{part}"
     );

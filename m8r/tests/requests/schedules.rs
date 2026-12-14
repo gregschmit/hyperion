@@ -36,6 +36,7 @@ async fn schedules_are_added_changed_run_and_removed() {
         for label in [
             r#"<label for="name">Name "#,
             r#"<label for="category">Category "#,
+            r#"<label for="action">Action "#,
             r#"<label for="max_items">Max items "#,
             r#"<label for="when">When "#,
             r#"<label for="enabled">Enabled "#,
@@ -49,10 +50,10 @@ async fn schedules_are_added_changed_run_and_removed() {
             "{page}"
         );
         for option in [
-            r#"<option value="">no items</option>"#,
-            r#"<option value="all" selected>all</option>"#,
-            r#"<option value="issues">issues</option>"#,
-            r#"<option value="pull/merge requests">pull/merge requests</option>"#,
+            r#"<option data-actions="" value="">no items</option>"#,
+            r#"<option data-actions=",triage,review,work" value="all" selected>all</option>"#,
+            r#"<option data-actions=",triage,work" value="issues">issues</option>"#,
+            r#"<option data-actions=",review,work" value="pull/merge requests">pull/merge requests</option>"#,
         ] {
             assert!(page.contains(option), "{option}: {page}");
         }
@@ -134,6 +135,7 @@ async fn schedules_are_added_changed_run_and_removed() {
             .form(&[
                 ("name", "docs"),
                 ("category", REQUESTS),
+                ("action", "review"),
                 ("max_items", "50"),
                 ("repos", here),
                 ("when", "every 12 hours"),
@@ -165,12 +167,13 @@ async fn schedules_are_added_changed_run_and_removed() {
         assert_eq!(repos[0].path, here);
         let page = request.get("/schedules/1").await.text();
         assert!(page.contains("<h1>docs</h1>"), "{page}");
+        assert!(page.contains(r#"<option value="review" selected>review</option>"#));
         assert!(
             page.contains(r#"value="claude -p &quot;Update the &lt;changelog&gt;.&quot;""#),
             "{page}"
         );
         assert!(
-            page.contains(r#"<option value="pull/merge requests" selected>"#),
+            page.contains(r#"<option data-actions=",review,work" value="pull/merge requests" selected>"#),
             "{page}"
         );
         assert!(page.contains(r#"name="max_items" value="50""#), "{page}");
@@ -179,12 +182,12 @@ async fn schedules_are_added_changed_run_and_removed() {
         let page = request.get("/schedules").await.text();
         assert!(
             page.contains(
-                "<th>Category</th><th>Max items</th><th>Repos and command</th><th>When</th>"
+                "<th>Category</th><th>Action</th><th>Max items</th><th>Repos and command</th><th>When</th>"
             ),
             "{page}"
         );
         assert!(
-            page.contains("<td class=\"nowrap\">pull/merge requests</td>\n    <td>50</td>"),
+            page.contains("<td class=\"nowrap\">pull/merge requests</td>\n    <td>review</td>\n    <td>50</td>"),
             "{page}"
         );
 
@@ -344,13 +347,12 @@ async fn a_schedules_page_says_what_a_prompt_can_use_and_shows_it_compiled() {
         for variable in [
             "{{ m8r_prompt }}",
             "{{ watchlist }}",
-            "{{ action_watchlist }}",
+            "{{ action }}",
             "{{ repo }}",
             "{{ repo_url }}",
             "{{ category }}",
             "{{ max_items }}",
             "{% for item in watchlist_items %}",
-            "{% for item in action_watchlist_items %}",
         ] {
             assert!(
                 page.contains(&format!("<code>{variable}")),

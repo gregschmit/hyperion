@@ -5,7 +5,12 @@
 use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
-use crate::models::{repos, schedules::Items, watchlist_items};
+use crate::models::{
+    repos,
+    schedules::Items,
+    watchlist_items::{self, Action, Category},
+    Checked,
+};
 
 /// m8r's own part of a prompt: where the agent is, that its answer is its report, and how it
 /// changes the watchlist and publishes artifacts. The API address and token are in the
@@ -29,19 +34,21 @@ task for automation. Follow your schedule's instructions about which actions to 
 - review (PRs/MRs only) means review the changes.
 - work (either) means implement the issue or make changes to the PR/MR.
 - A blank action (\"\", the default, omitted from watchlist lines) means automation is done \
-for now. Keep watching the item until it closes or merges.
+for now. m8r removes done items from the watchlist at local midnight. This leaves the forge \
+unchanged.
 
 You can change the watchlist while you work, through m8r's API. Its address is in $M8R_URL, and \
 $M8R_TOKEN lets you in until this run ends. Both are in your environment.
 
-List your repo's items:
+List your repo's items (category and action filters apply when set, without the item limit):
 
     curl -sS \"$M8R_URL/api/watchlist_items{of_repo}\" -H \"Authorization: Bearer $M8R_TOKEN\"
 
-Add an item or change the one with this URL. Omitted fields stay as they are.
+Add a PR/MR for review. An existing URL keeps the fields you omit. A new item without an \
+action leaves the list at midnight.
 
     curl -sS \"$M8R_URL/api/watchlist_items\" -H \"Authorization: Bearer $M8R_TOKEN\" --json \
-      '{\"url\": \"URL\", \"priority\": \"medium\", \"note\": \"Why the developer follows it\"}'
+      '{\"url\": \"URL\", \"action\": \"review\", \"priority\": \"medium\", \"note\": \"Why the developer follows it\"}'
 
 Change an item by id. For example, clear its action after completing the task.
 
@@ -92,7 +99,7 @@ The watchlist now:
 ";
 
 /// What a prompt can use, for the pages to say.
-pub const VARIABLES: [(&str, &str); 9] = [
+pub const VARIABLES: [(&str, &str); 8] = [
     (
         "{{ m8r_prompt }}",
         "m8r's own part: where the agent is, that its answer is its report, and how it adds, \
@@ -100,13 +107,8 @@ pub const VARIABLES: [(&str, &str); 9] = [
     ),
     (
         "{{ watchlist }}",
-        "The watchlist items that the run gets, one to a line: its repo's, of the schedule's \
-         category. Items with an action come first, in priority order. The schedule's \
-         max items limits this list.",
-    ),
-    (
-        "{{ action_watchlist }}",
-        "Only the items in that list with an action, one to a line.",
+        "Items in the run's repo matching the category and action, one per line. Pending items \
+         come first, in priority order. Max items limits this list.",
     ),
     ("{{ repo }}", "The run's repo: the path of its clone."),
     (
@@ -119,6 +121,10 @@ pub const VARIABLES: [(&str, &str); 9] = [
          items.",
     ),
     (
+        "{{ action }}",
+        "The action filter is all, triage, review or work. Blank means done.",
+    ),
+    (
         "{{ max_items }}",
         "The schedule's max items: how many items the run gets at most. 0: all of them.",
     ),
@@ -127,11 +133,27 @@ pub const VARIABLES: [(&str, &str); 9] = [
         "The same items, to write the lines yourself. Each has id, url, category, priority, \
          note and action.",
     ),
-    (
-        "{% for item in action_watchlist_items %}…{% endfor %}",
-        "Only the items with an action, the same way.",
-    ),
 ];
+
+/// Preview and execution use the same watchlist filters and item limit.
+///
+/// # Errors
+/// When the watchlist query fails.
+pub async fn compile(
+    db: &DatabaseConnection,
+    repo: Option<&repos::Model>,
+    items: Items,
+    action: &str,
+    max_items: u32,
+    prompt: &str,
+) -> ModelResult<Checked<String>> {
+    let action = match items.action(action) {
+        Ok(action) => action,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let context = Context::load(db, repo, items, action, max_items).await?;
+    Ok(context.compile(prompt))
+}
 
 /// What a prompt is compiled with.
 #[derive(Debug, Clone, Default)]
@@ -141,6 +163,8 @@ pub struct Context {
     pub watchlist: Vec<watchlist_items::Model>,
     /// The schedule's category: which items its runs get. Blank with none.
     pub category: String,
+    /// None includes every action, including done.
+    pub action: Option<Action>,
     /// The schedule's max items: how many items a run gets at most. 0: all of them.
     pub max_items: u32,
     /// The run's repo. None when no run is at hand, and no repo is chosen yet.
@@ -157,6 +181,7 @@ impl Context {
         db: &DatabaseConnection,
         repo: Option<&repos::Model>,
         items: Items,
+        action: Option<Action>,
         max_items: u32,
     ) -> ModelResult<Self> {
         let category = match items {
@@ -166,13 +191,15 @@ impl Context {
         };
         let watchlist = match (repo, category) {
             (Some(repo), Some(category)) => {
-                watchlist_items::Model::of_repo(db, repo.id, category, max_items.into()).await?
+                watchlist_items::Model::of_repo(db, repo.id, category, action, max_items.into())
+                    .await?
             }
             _ => Vec::new(),
         };
         Ok(Self {
             watchlist,
             category: items.as_str().to_string(),
+            action,
             max_items,
             repo: repo.cloned(),
         })
@@ -185,7 +212,6 @@ impl Context {
     pub fn compile(&self, prompt: &str) -> std::result::Result<String, String> {
         // Not HTML: nothing in a prompt is escaped.
         let autoescape = false;
-        let pending = self.watchlist.iter().filter(|item| !item.action.is_empty());
         let (repo, repo_url) = self
             .repo
             .as_ref()
@@ -194,13 +220,7 @@ impl Context {
         let mut context = tera::Context::new();
         context.insert("watchlist_items", &items(self.watchlist.iter()));
         context.insert("watchlist", &lines(self.watchlist.iter()));
-        let pending_items = items(pending.clone());
-        let pending_lines = lines(pending);
-        context.insert("action_watchlist_items", &pending_items);
-        context.insert("action_watchlist", &pending_lines);
-        // Read-only aliases for saved schedule templates.
-        context.insert("requested_watchlist_items", &pending_items);
-        context.insert("requested_watchlist", &pending_lines);
+        context.insert("action", self.action.map_or("all", Action::as_str));
         context.insert("category", &self.category);
         context.insert("max_items", &self.max_items);
         context.insert("repo", repo);
@@ -213,11 +233,18 @@ impl Context {
     /// m8r's part, with the run's repo for the list of items.
     #[must_use]
     pub fn m8r_prompt(&self) -> String {
-        let of_repo = self
-            .repo
-            .as_ref()
-            .map(|repo| format!("?repo_id={}", repo.id))
-            .unwrap_or_default();
+        let mut of_repo = String::new();
+        if let Some(repo) = &self.repo {
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            query.append_pair("repo_id", &repo.id.to_string());
+            if let Some(category) = Category::parse(&self.category) {
+                query.append_pair("category", category.as_str());
+            }
+            if let Some(action) = self.action {
+                query.append_pair("action", action.as_str());
+            }
+            of_repo = format!("?{}", query.finish());
+        }
         M8R_PROMPT.replace("{of_repo}", &of_repo)
     }
 }
@@ -233,7 +260,6 @@ fn items<'a>(items: impl Iterator<Item = &'a watchlist_items::Model>) -> Vec<Val
                 "priority": item.priority,
                 "note": item.note,
                 "action": item.action,
-                "requested": !item.action.is_empty(),
             })
         })
         .collect()

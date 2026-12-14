@@ -47,11 +47,13 @@ impl Task for Tick {
 
         // The pages raise this error when the ticks stop.
         errors::Model::clear(&ctx.db, errors::SCHEDULER).await?;
+        let now = Zoned::now();
+        watchlist_items::Model::clean_up(&ctx.db, &now).await?;
         errors::Model::check_setup(&ctx.db).await?;
         errors::Model::forget(&ctx.db).await?;
         repos::Model::check(&ctx.db, &settings.shell).await?;
 
-        queue_due(ctx).await?;
+        queue_due(ctx, &now).await?;
 
         // One tick at a time talks to the forges: a slow answer mustn't pile ticks up.
         if let Some(_checking) = lock(&settings.data.join("check.lock"))? {
@@ -95,11 +97,9 @@ fn lock(path: &Path) -> Result<Option<File>> {
 }
 
 /// Queue the runs of each schedule whose time has come: one for each of its repos.
-async fn queue_due(ctx: &AppContext) -> Result<()> {
-    // The server's clock: a schedule's times are on it, unless the schedule names a time zone.
-    let now = Zoned::now();
+async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
     for (schedule, repos) in schedules::Model::list(&ctx.db).await? {
-        if schedule.is_due(&now) {
+        if schedule.is_due(now) {
             runs::Model::queue(&ctx.db, &schedule, &repos).await?;
         }
     }
@@ -220,11 +220,16 @@ async fn prepare(
     if !repo.dir().is_dir() {
         return Ok(Err(format!("{} isn't a directory.", repo.path)));
     }
-    let (items, max_items) = (schedule.items(), schedule.max_items());
-    let context = prompts::Context::load(&ctx.db, Some(&repo), items, max_items).await?;
-    Ok(context
-        .compile(&schedule.prompt)
-        .map(|prompt| (schedule, repo, prompt)))
+    let compiled = prompts::compile(
+        &ctx.db,
+        Some(&repo),
+        schedule.items(),
+        &schedule.action,
+        schedule.max_items(),
+        &schedule.prompt,
+    )
+    .await?;
+    Ok(compiled.map(|prompt| (schedule, repo, prompt)))
 }
 
 /// The start of what the run printed: all of it, unless it's huge.

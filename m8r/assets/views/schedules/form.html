@@ -17,9 +17,33 @@
   <label for="category">Category <small>which watchlist items of its repo a run's prompt gets</small></label>
   <select id="category" name="category">
     {% for choice in choices %}
-    <option value="{{ choice.value }}"{% if form.category == choice.value %} selected{% endif %}>{{ choice.name }}</option>
+    <option data-actions="{{ choice.actions }}" value="{{ choice.value }}"{% if form.category == choice.value %} selected{% endif %}>{{ choice.name }}</option>
     {% endfor %}
   </select>
+
+  <label for="action">Action <small>filter the watchlist before applying the limit</small></label>
+  <select id="action" name="action">
+    <option value="all"{% if form.action == "all" %} selected{% endif %}>All actions</option>
+    {% for action in actions %}
+    <option value="{{ action }}"{% if form.action == action %} selected{% endif %}>{% if action %}{{ action }}{% else %}done{% endif %}</option>
+    {% endfor %}
+  </select>
+  <script>
+    {
+      const category = document.getElementById('category');
+      const action = document.getElementById('action');
+      function filterActions() {
+        const allowed = category.selectedOptions[0].dataset.actions.split(',');
+        for (const option of action.options) {
+          option.hidden = option.disabled = option.value !== 'all' && !allowed.includes(option.value);
+        }
+        if (!category.value || !allowed.includes(action.value)) action.value = 'all';
+        action.disabled = !category.value;
+      }
+      category.addEventListener('change', filterActions);
+      filterActions();
+    }
+  </script>
 
   <label for="max_items">Max items <small>how many of those items a run gets at most: in
     priority order, with items that have an action first. 0 for all of them.</small></label>

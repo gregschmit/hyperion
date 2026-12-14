@@ -93,7 +93,7 @@ impl Category {
     }
 }
 
-/// What automation should do next. Done items stay on the watchlist.
+/// What automation should do next. Done items leave the list at midnight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Done,
@@ -141,14 +141,18 @@ impl Action {
         let Some(action) = Self::parse(name) else {
             return Err("The action must be triage, review, work or blank.".to_string());
         };
-        if category.is_some_and(|kind| !action.allowed(kind)) {
-            return Err(match action {
+        action.for_category(category)
+    }
+
+    pub(crate) fn for_category(self, category: Option<Category>) -> Checked<Self> {
+        if category.is_some_and(|kind| !self.allowed(kind)) {
+            return Err(match self {
                 Self::Triage => "Only issues can be triaged.",
                 _ => "Only PRs/MRs can be reviewed.",
             }
             .to_string());
         }
-        Ok(action)
+        Ok(self)
     }
 }
 
@@ -480,9 +484,8 @@ impl Model {
         Ok(listed)
     }
 
-    /// The items that a run in repo `repo_id` gets: the repo's, of `category` or of both. The
-    /// items with an action come first, then the most pressing ones, and `max_items` cuts the list
-    /// there (0: all of them).
+    /// Match the repo, category and action before applying the limit (0 for all).
+    /// Pending items come first, then done items, in priority order within each group.
     ///
     /// # Errors
     /// When the query fails.
@@ -490,11 +493,15 @@ impl Model {
         db: &DatabaseConnection,
         repo_id: i64,
         category: Option<Category>,
+        action: Option<Action>,
         max_items: u64,
     ) -> ModelResult<Vec<Self>> {
         let mut items = Entity::find().filter(Column::RepoId.eq(repo_id));
         if let Some(category) = category {
             items = items.filter(Column::Category.eq(category.as_str()));
+        }
+        if let Some(action) = action {
+            items = items.filter(Column::Action.eq(action.as_str()));
         }
         let mut items = items.all(db).await?;
         items.sort_by_key(|item| {
@@ -577,6 +584,21 @@ impl Model {
     pub async fn remove(db: &DatabaseConnection, id: i64) -> ModelResult<()> {
         Self::find(db, id).await?.0.delete(db).await?;
         Ok(())
+    }
+
+    /// At local midnight, remove completed items before the day's first runs.
+    ///
+    /// # Errors
+    /// When the delete fails.
+    pub async fn clean_up(db: &DatabaseConnection, now: &jiff::Zoned) -> ModelResult<u64> {
+        if now.hour() != 0 || now.minute() != 0 {
+            return Ok(0);
+        }
+        let deleted = Entity::delete_many()
+            .filter(Column::Action.eq(Action::Done.as_str()))
+            .exec(db)
+            .await?;
+        Ok(deleted.rows_affected)
     }
 
     /// A short name for the item, such as `rgnets/rxg!4521`.
@@ -684,10 +706,7 @@ impl Model {
             }
             match Forge::read(&output.stdout) {
                 Some(Remote::Open { title }) => {
-                    item.clone()
-                        .into_active_model()
-                        .checked(db, title, now)
-                        .await?;
+                    item.checked(db, title, now).await?;
                 }
                 Some(Remote::Closed) => {
                     item.clone().delete(db).await?;
@@ -700,21 +719,24 @@ impl Model {
         }
         Ok(failure)
     }
-}
 
-impl ActiveModel {
-    /// Record what the forge said.
+    /// The item can leave the list while the forge is answering.
     ///
     /// # Errors
     /// When the update fails.
     pub async fn checked(
-        mut self,
+        &self,
         db: &DatabaseConnection,
         title: String,
         at: DateTime<Utc>,
-    ) -> ModelResult<Model> {
-        self.title = Set(title);
-        self.checked_at = Set(Some(at.into()));
-        Ok(self.update(db).await?)
+    ) -> ModelResult<()> {
+        Entity::update_many()
+            .filter(Column::Id.eq(self.id))
+            .col_expr(Column::Title, Expr::value(title))
+            .col_expr(Column::CheckedAt, Expr::value(at))
+            .col_expr(Column::UpdatedAt, Expr::value(Utc::now()))
+            .exec(db)
+            .await?;
+        Ok(())
     }
 }
