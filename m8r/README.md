@@ -208,9 +208,9 @@ its runs at once.
 A schedule's prompt is a [Tera](https://keats.github.io/tera/) template, which m8r compiles
 when the run starts. It can use these, and the schedule's page lists them:
 
-- `{{ m8r_prompt }}`: m8r's own part, which is in the code. It says where the agent is, that
-  what it prints is its report, with the links to what it made, and how it adds, changes and
-  removes watchlist items with `curl`. It also explains how to publish artifacts.
+- Start agent prompts with `{{ m8r_prompt }}`, then describe the task. m8r tells the agent
+  it runs unattended and explains reports and artifacts. If you select a watchlist category,
+  it includes the watchlist commands even when there are no matching items.
 - `{{ watchlist }}`: the watchlist items that the run gets, one to a line, such as
   `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
   repo that match both filters, in the order above, up to the item limit. An

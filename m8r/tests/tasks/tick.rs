@@ -191,7 +191,13 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
         .unwrap()
         .unwrap();
     let other = watch(&ctx, "https://git.example.com/g/p/-/merge_requests/3").await;
-    let run = queue(&ctx, &sandbox, "{{ m8r_prompt }}").await;
+    let params = schedules::Params {
+        command: "keeper".into(),
+        category: schedules::Items::All.as_str().into(),
+        ..schedule_params(&sandbox.repo(), "{{ m8r_prompt }}")
+    };
+    let keeper = schedule(&ctx, &params).await;
+    let run = queue_one(&ctx.db, &keeper).await;
 
     tick(&ctx).await;
 

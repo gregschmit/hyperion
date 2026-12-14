@@ -176,6 +176,27 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
     );
 }
 
+#[test]
+fn only_schedules_with_a_watchlist_category_get_watchlist_instructions() {
+    let context = Context::default();
+    let template = "{{ m8r_prompt }}\n\nRefresh the dashboard.";
+    let prompt = context.compile(template).unwrap();
+    assert!(prompt.starts_with("You are running in m8r"));
+    assert!(prompt.contains("$M8R_ARTIFACT"));
+    assert!(prompt.contains("--dashboard"));
+    assert!(!prompt.contains("watchlist"));
+    assert!(prompt.ends_with("\n\nRefresh the dashboard."));
+
+    // No matching items today still leaves the agent able to add one.
+    let empty = Context {
+        category: Items::All.as_str().to_string(),
+        ..context
+    };
+    let prompt = empty.compile(template).unwrap();
+    assert!(prompt.contains("api/watchlist_items"));
+    assert!(prompt.contains("--dashboard"));
+}
+
 #[tokio::test]
 #[serial]
 async fn the_action_filter_scopes_both_watchlist_formats() {
