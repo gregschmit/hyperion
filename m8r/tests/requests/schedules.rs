@@ -129,6 +129,7 @@ async fn schedules_are_added_changed_run_and_removed() {
             page.contains(r#"<span class="muted">no items</span>"#),
             "{page}"
         );
+        assert!(!page.contains("<small>action:"), "{page}");
 
         let res = request
             .post("/schedules/1")
@@ -182,12 +183,12 @@ async fn schedules_are_added_changed_run_and_removed() {
         let page = request.get("/schedules").await.text();
         assert!(
             page.contains(
-                "<th>Category</th><th>Action</th><th>Max items</th><th>Repos and command</th><th>When</th>"
+                "<th>Category</th><th>Max items</th><th>Repos and command</th><th>When</th>"
             ),
             "{page}"
         );
         assert!(
-            page.contains("<td class=\"nowrap\">pull/merge requests</td>\n    <td>review</td>\n    <td>50</td>"),
+            page.contains("pull/merge requests<br><small>action: review</small>"),
             "{page}"
         );
 

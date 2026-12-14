@@ -236,7 +236,8 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .artifact-bar small { margin-right: auto; }
 .artifact-bar a, .artifact-bar button { font-size: 0.85rem; }
 .hosted summary { color: var(--link); cursor: pointer; padding: 0.75rem 1rem; overflow-wrap: anywhere; }
-.artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 55rem); border: 0; color-scheme: light; }
+.artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 55rem); border: 0; }
+#run-artifacts iframe { color-scheme: light; }
 @media (max-width: 42rem) {
   header { align-items: flex-start; gap: 1rem; }
   header nav { gap: 0.5rem 1rem; }

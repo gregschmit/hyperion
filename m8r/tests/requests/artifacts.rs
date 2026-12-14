@@ -142,6 +142,7 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
 
         let guest = request.get(link).await.text();
         assert!(guest.contains("Reviewed") && guest.contains("Review this"));
+        assert!(guest.contains(r#"<div id="run-artifacts">"#));
         assert!(guest.contains("<h3>Design</h3>") && guest.contains("<h3>Demo</h3>"));
         assert!(!guest.contains("<form") && !guest.contains("/remove"));
         assert!(!guest.contains("Stats") && !guest.contains("Another report"));
