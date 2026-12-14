@@ -1,30 +1,43 @@
 # m8r TODO
 
-Make m8r work well for my own development environment first. Keep it easy to try
-someone else's dotfiles without committing to support every setup.
+Anyone should be able to run m8r with their own development environment.
+Use my setup on Hyperion as the first example.
 
-## Improvements
+## First — dispatch a task from my phone
 
-- [ ] **Start a one-off task from my phone.** On [m8r.schmit.net](https://m8r.schmit.net),
-      pick a repo, describe the task, and start a run without creating a schedule.
-      I should be able to put my phone away and come back to the output, report,
-      and artifacts. Start with the mobile website. Consider an app if the website
-      falls short while traveling.
-- [ ] **Make the dotfiles repo configurable.** Let me choose which repo sets up
-      the environment. Keep it separate from the repos m8r maintains. Make changes
-      on my workstation and have m8r pull them.
-- [ ] **Run development tools in a container under a chosen Unix username.**
-      For my setup, use `gns` so that `$USER`, `$HOME`, the login shell, and file
-      ownership agree. Isolate agent work from the host. Use the same environment
-      for setup, scheduled runs, and one-off tasks.
+Build this with the existing runner before starting the container work.
+
+- [ ] On [m8r.schmit.net](https://m8r.schmit.net), pick a repo, describe a task,
+      and start a one-off run without creating a schedule.
+- [ ] Confirm when m8r accepts the task. I can then close the browser or lose
+      signal and come back to the same run for its output, report, and artifacts.
+
+Try the mobile website while traveling before deciding whether to build an app.
+
+## Next — let each developer declare their environment
+
+- [ ] **Declare the environment for each installation.** Specify the Unix
+      username, dotfiles repo, and default directory for clones. My setup uses
+      `gns` and `~/git`. Keep explicit paths for repos that live elsewhere.
+- [ ] **Run agents and tools in a container.** Use the declared account for
+      setup, scheduled runs, and one-off tasks. Make sure `$USER`, `$HOME`,
+      the login shell, and file ownership agree.
 - [ ] **Set up SSH on first use.** Generate a dedicated key pair if one doesn't
-      exist. Show the public key so I can register it with the forge before
-      cloning a private dotfiles repo. Keep the same identity across upgrades.
-- [ ] **Set up tools in the browser.** Show which tools are installed and which
-      need a login. Open a terminal in the development environment so I can run
-      each tool's own setup and sign-in commands. Let me check the result there.
+      exist. Show the public key so the developer can register it with the forge
+      before cloning private dotfiles. Keep the same identity across upgrades.
+- [ ] **Pull dotfiles from the configured repo.** Keep it separate from the
+      repos m8r maintains. Developers make and push changes from their own
+      workstations. m8r only pulls.
+- [ ] **Provide a browser terminal inside the container.** Open a shell as the
+      same user that runs tasks, with the same home directory and tools. Show
+      which tools need setup or a login so the developer can run each tool's
+      own commands and verify the result in that shell.
+- [ ] **Test a second installation.** Use a different dotfiles repo, the user
+      `dev`, and clones under `~/src`. From the browser terminal, verify the
+      setup, then dispatch a task from a phone. It should work without editing
+      m8r's source.
 
-## Open decisions
+## Open design questions
 
 ### What should persist?
 
@@ -33,26 +46,15 @@ and agents run there? Either way, decide what survives replacement. Test an
 upgrade with an existing home directory, SSH identity, tool logins, clones, and
 unfinished work. Keep m8r's database and run history through the same upgrade.
 
-### Where should settings live?
+### Where should the environment be declared?
 
-Consider bringing back a single configuration record for settings I can edit
-in the UI, such as the dotfiles repo and username. Which values must be known
-before m8r starts? Keep those in deployment configuration. Decide how a username
-change should affect an existing home directory.
+Which settings must be available before m8r starts? Keep those in deployment
+configuration. Consider a single database record for settings the developer
+can edit in the UI. Decide how a username change affects an existing home
+directory.
 
 ### How much should m8r know about each tool?
 
 Would an optional `m8r.yml` in the dotfiles repo help? It could list tools,
 how to check them, and how to sign in. Try that with an agent CLI and a forge
-CLI before building dedicated setup screens. Decide whether the terminal
-should be available only during setup.
-
-### Who else should be able to use this?
-
-My `AGENTS.md` assumes clones live under `~/git`. Today m8r stores an explicit
-path for each repo. Should m8r adopt my conventions, offer them as defaults, or
-leave them entirely to dotfiles?
-
-Try a second dotfiles repo and note what needs to change. Use that experience
-to decide whether to keep m8r tailored to my workflow or support other people
-running their own installations.
+CLI before building dedicated setup screens.
