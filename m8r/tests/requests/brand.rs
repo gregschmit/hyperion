@@ -323,23 +323,26 @@ async fn each_page_names_the_brands_files() {
         );
         assert!(body.contains(r#"<span class="brand"><picture>"#), "{page}");
 
-        // A page with a session has all of it, and the mark is the way home.
+        // A page with a session has all of it, and the mark is the way home. The last one
+        // says why there's no consent page, and its status says that too.
         sign_in(&request, &ctx).await;
-        for path in [
-            "/",
-            "/runs",
-            "/runs/1",
-            "/watchlist",
-            "/tasks",
-            "/tasks/new",
-            "/tasks/1/run",
-            "/repos",
-            "/settings",
-            "/passkeys",
-            "/errors",
+        for (path, status) in [
+            ("/", 200),
+            ("/runs", 200),
+            ("/runs/1", 200),
+            ("/watchlist", 200),
+            ("/tasks", 200),
+            ("/tasks/new", 200),
+            ("/tasks/1/run", 200),
+            ("/repos", 200),
+            ("/settings", 200),
+            ("/passkeys", 200),
+            ("/connections", 200),
+            ("/errors", 200),
+            ("/oauth/authorize", 400),
         ] {
             let res = request.get(path).await;
-            assert_eq!(res.status_code(), 200, "{path}");
+            assert_eq!(res.status_code(), status, "{path}");
             let page = res.text();
             let (head, body) = parts(&page);
             for line in LINKS.into_iter().chain([&*scheme, &*light, &*dark]) {

@@ -1,16 +1,7 @@
-//! One guard decides for every page, API path and static file. These need no session, token
-//! or share link, and nothing else does:
+//! One guard decides for every page, API path and static file. Without a session, a token or
+//! a share link, a request gets only what the end of this comment lists.
 //!
-//! - The two steps of passkey sign-in, which start a session.
-//! - A look (GET or HEAD) at one of the brand's files: the icons, the logo and the web
-//!   manifest in `assets/static/brand`, at `/static/brand/<file>`. A browser asks for a page's
-//!   icons and manifest with no session, a phone needs them to put m8r on its home screen,
-//!   and the sign-in page shows the logo. Whatever is in that folder is public. So nothing
-//!   goes there but the brand's own pictures and manifest, and a test lists what it holds.
-//! - A look at `/favicon.ico`, which a browser asks for by itself when a page names no icon.
-//!   The answer is the address of the brand's icon, in that folder.
-//!
-//! For everything else, who asks is one of three:
+//! Who asks is one of four:
 //!
 //! - The holder of a session, who covers everything. A passkey or an access link starts a
 //!   session. A link carries a short signed token that says when it stops working. Opening it
@@ -19,6 +10,9 @@
 //! - The holder of a token, in an `Authorization: Bearer` header, who covers the token's
 //!   scope. A token is one that `task token` made, or a run's own, which works while the run
 //!   does.
+//! - The holder of a connection's access token, in the same header, who covers the
+//!   connection's scope at the MCP endpoint and gets nothing anywhere else. The owner approved
+//!   the connection for an OAuth client, and can revoke it (see `controllers::oauth`).
 //! - The holder of a run's share link, who reads that run until the link's token says, and
 //!   nothing else.
 //!
@@ -30,14 +24,36 @@
 //! m8r's own pages. A token is in a header, which no other site can make a browser send.
 //!
 //! The MCP endpoint (`/mcp`) takes a token and nothing else: its clients aren't browsers. Its
-//! tools look at the token's scope themselves.
+//! tools look at the token's scope themselves. When it refuses, it says where an OAuth client
+//! learns how to get a token.
+//!
+//! What's public, and why:
+//!
+//! - `POST /passkeys/login/start` and `/finish`: sign-in starts with no session.
+//! - `GET /.well-known/oauth-protected-resource`, the same with `/mcp` after it, and
+//!   `GET /.well-known/oauth-authorization-server`: an OAuth client reads there where and how
+//!   to sign in, before it has a token.
+//! - `POST /oauth/token`: a client exchanges a code or a refresh token for tokens. What it
+//!   sends is its proof.
+//! - `GET /static/brand/<file>`: one of the brand's files, which are the icons, the logo and
+//!   the web manifest in `assets/static/brand`. A browser asks for a page's icons and manifest
+//!   with no session, a phone needs them to put m8r on its home screen, and the sign-in page
+//!   shows the logo. Whatever is in that folder is public. So nothing goes there but the
+//!   brand's own pictures and manifest, and a test lists what it holds.
+//! - `GET /favicon.ico`: a browser asks for it by itself when a page names no icon. The
+//!   answer is the address of the brand's icon, in that folder.
+//!
+//! Each is one path, or one plain file name in the brand's folder, for a read (`GET` or
+//! `HEAD`) or for that one `POST`, and nothing beside it is public. The consent page
+//! (`/oauth/authorize`) takes a session and nothing else, like the passkeys: a token can't
+//! approve a connection.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::{
     extract::{Request, State},
-    http::{header, request::Parts, Method, StatusCode},
+    http::{header, request::Parts, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     Json, Router as AxumRouter,
@@ -55,8 +71,8 @@ use serde_json::{json, Map, Value};
 use sha2::Sha256;
 
 use crate::{
-    controllers::passkeys,
-    models::{runs, tokens, used_links},
+    controllers::{oauth, passkeys},
+    models::{connections, runs, tokens, used_links},
     settings::Settings,
     views,
 };
@@ -377,6 +393,48 @@ impl Refusal {
         }
         (status, body).into_response()
     }
+
+    /// The MCP endpoint's answer. To someone that m8r doesn't know, it also says where an
+    /// OAuth client reads how to sign in (RFC 9728), and which scopes it can ask for.
+    /// `with_token`: the request had a token, which is the thing that's wrong (RFC 6750).
+    fn challenge(self, ctx: &AppContext, with_token: bool) -> Response {
+        let unknown = self.status == StatusCode::UNAUTHORIZED;
+        let mut answer = self.answer(true);
+        let Ok(at) = oauth::Addresses::from_context(ctx) else {
+            return answer;
+        };
+        if !unknown {
+            return answer;
+        }
+        let mut challenge = format!(
+            "Bearer resource_metadata=\"{}\", scope=\"{}\"",
+            at.resource_metadata(),
+            connections::offered(None).join(" ")
+        );
+        if with_token {
+            challenge.push_str(", error=\"invalid_token\"");
+        }
+        if let Ok(challenge) = HeaderValue::from_str(&challenge) {
+            answer
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, challenge);
+        }
+        answer
+    }
+}
+
+/// Whether anyone can make this request, with no session and no token. The head of this file
+/// says why for each.
+fn public(method: &Method, path: &str) -> bool {
+    match path {
+        "/passkeys/login/start" | "/passkeys/login/finish" | "/oauth/token" => {
+            method == Method::POST
+        }
+        "/.well-known/oauth-protected-resource"
+        | "/.well-known/oauth-protected-resource/mcp"
+        | "/.well-known/oauth-authorization-server" => [Method::GET, Method::HEAD].contains(method),
+        _ => false,
+    }
 }
 
 async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> Response {
@@ -393,38 +451,46 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     }
     let mcp = path == "/mcp" || path.starts_with("/mcp/");
     let passkeys = path == "/passkeys" || path.starts_with("/passkeys/");
-    let login = parts.method == Method::POST
-        && matches!(
-            path.as_str(),
-            "/passkeys/login/start" | "/passkeys/login/finish"
-        );
+    let oauth = path.starts_with("/oauth/");
+    let connections = path == "/connections" || path.starts_with("/connections/");
+    let public = public(&parts.method, &path);
+    let login = public && passkeys;
     let json = login
         || path.starts_with("/passkeys/register/")
         || mcp
         || path == "/api"
         || path.starts_with("/api/");
 
-    // Even an all-scope API token can't manage passkeys. Only sign-in itself is public.
+    // Even an all-scope API token can't manage passkeys or approve a connection.
     if passkeys && bearer(&parts).is_some() {
         return Refusal::new(StatusCode::FORBIDDEN, "Use a browser session for passkeys.")
             .answer(json);
     }
-    if login {
-        if !from_m8r(&parts) {
-            return Refusal::new(StatusCode::FORBIDDEN, "Sign in from m8r's own page.")
-                .answer(true);
+    if oauth && !public && bearer(&parts).is_some() {
+        let why = "Use a browser session to approve a connection.";
+        return Refusal::new(StatusCode::FORBIDDEN, why).answer(json);
+    }
+    if login && !from_m8r(&parts) {
+        return Refusal::new(StatusCode::FORBIDDEN, "Sign in from m8r's own page.").answer(true);
+    }
+    if public {
+        let answer = next.run(Request::from_parts(parts, body)).await;
+        // The documents are the same for everyone. The rest is one client's own.
+        if path.starts_with("/.well-known/") {
+            return answer;
         }
-        return no_store(next.run(Request::from_parts(parts, body)).await).into_response();
+        return no_store(answer).into_response();
     }
 
     let entry = if mcp {
-        with_token(&ctx, &parts).await
+        with_token(&ctx, &parts, true).await
     } else {
         entry(&ctx, &parts, json).await
     };
     let (caller, cookie) = match entry {
         Ok(Entry::Caller { caller, cookie }) => (caller, cookie),
         Ok(Entry::SignedIn(redirect)) => return redirect,
+        Err(refusal) if mcp => return refusal.challenge(&ctx, bearer(&parts).is_some()),
         Err(refusal) => return refusal.answer(json),
     };
     if cookie && changes(&parts.method) && !from_m8r(&parts) {
@@ -455,7 +521,8 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     if guest {
         return for_guest(answer);
     }
-    if passkeys {
+    // Who gets in, and how: no other site shows these pages in a frame, and nothing keeps them.
+    if passkeys || oauth || connections {
         let headers = [(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")];
         return no_store((headers, answer)).into_response();
     }
@@ -528,7 +595,7 @@ fn from_m8r(parts: &Parts) -> bool {
 /// How a request gets in to a page, the API or a static file, or why it doesn't.
 async fn entry(ctx: &AppContext, parts: &Parts, json: bool) -> std::result::Result<Entry, Refusal> {
     if bearer(parts).is_some() {
-        return with_token(ctx, parts).await;
+        return with_token(ctx, parts, false).await;
     }
     let session = Session::from_parts(parts, ctx)
         .await
@@ -577,8 +644,13 @@ async fn entry(ctx: &AppContext, parts: &Parts, json: bool) -> std::result::Resu
     })
 }
 
-/// The holder of the token in the request's header, or why the request gets nothing.
-async fn with_token(ctx: &AppContext, parts: &Parts) -> std::result::Result<Entry, Refusal> {
+/// The holder of the token in the request's header, or why the request gets nothing. `mcp`:
+/// the request is for the MCP endpoint.
+async fn with_token(
+    ctx: &AppContext,
+    parts: &Parts,
+    mcp: bool,
+) -> std::result::Result<Entry, Refusal> {
     let Some(token) = bearer(parts) else {
         let why = "Send a token: \"Authorization: Bearer <token>\".";
         return Err(Refusal::unknown(why));
@@ -594,6 +666,23 @@ async fn with_token(ctx: &AppContext, parts: &Parts) -> std::result::Result<Entr
             cookie: false,
         }
     };
+
+    // First, since it starts as a token of `tokens` does too.
+    if connections::is_token(token) {
+        if !mcp {
+            let why = "A connection's token works at the MCP endpoint only.";
+            return Err(Refusal::unknown(why));
+        }
+        let at = oauth::Addresses::from_context(ctx).map_err(Refusal::failed)?;
+        let connection = connections::Model::of_access(&ctx.db, &at.resource(), token)
+            .await
+            .map_err(Refusal::failed)?
+            .ok_or_else(|| {
+                Refusal::unknown("That token isn't m8r's, or it expired, or its connection ended.")
+            })?;
+        let name = format!("connection {}", connection.id);
+        return Ok(holder(name, &connection.scope, None));
+    }
 
     if token.starts_with(tokens::PREFIX) {
         let row = tokens::Model::of(&ctx.db, token)

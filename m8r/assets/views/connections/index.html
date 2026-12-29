@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Connections · m8r{% endblock title %}
+{% block content %}
+{% include "settings/tabs.html" %}
+<p class="muted">The clients that you let use m8r's MCP endpoint, such as Claude. To make a
+  connection, give a client the endpoint's address, <code>{{ resource }}</code>. The client sends
+  your browser to m8r, where you approve a scope. A connection ends when you revoke it, or when
+  its client stays away for {{ days }} days.</p>
+
+<table class="stacks">
+  <thead>
+  <tr><th>Client name</th><th>Scope</th><th>Created at</th><th>Last used at</th><th></th></tr>
+  </thead>
+  {% for connection in connections %}
+  <tr>
+    <td>{{ connection.client_name }}<br>
+      <small class="address">{{ connection.host }} · {{ connection.redirect_uri }}</small></td>
+    <td class="mono" data-label="Scope">{{ connection.scope }}</td>
+    <td class="nowrap" data-label="Created at">{{ connection.created_at }}</td>
+    <td class="nowrap" data-label="Last used at">{% if connection.last_used_at %}{{ connection.last_used_at }}{% else %}<span class="muted">never</span>{% endif %}</td>
+    <td class="actions">
+      <form method="post" action="/connections/{{ connection.id }}/revoke"><button class="danger">Revoke</button></form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No connections.</td></tr>
+  {% endfor %}
+</table>
+{% endblock content %}

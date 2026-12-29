@@ -73,7 +73,8 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         assert_eq!(res.status_code(), 200);
         let page = res.text();
 
-        // Settings is in the navigation before Errors, and the passkeys are a tab of it.
+        // Settings is in the navigation before Errors, and the passkeys and the connections
+        // are tabs of it.
         assert_eq!(
             links(&page, "<nav>"),
             [
@@ -91,6 +92,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             [
                 r#"<a href="/settings" aria-current="page">Settings</a>"#,
                 r#"<a href="/passkeys">Passkeys</a>"#,
+                r#"<a href="/connections">Connections</a>"#,
             ]
         );
 
@@ -226,9 +228,41 @@ async fn the_passkeys_are_a_tab_under_settings() {
             [
                 r#"<a href="/settings">Settings</a>"#,
                 r#"<a href="/passkeys" aria-current="page">Passkeys</a>"#,
+                r#"<a href="/connections">Connections</a>"#,
             ]
         );
         assert!(page.contains(r#"action="/passkeys/register""#), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_connections_are_a_tab_under_settings() {
+    signed_in(|request, _ctx| async move {
+        let res = request.get("/connections").await;
+        assert_eq!(res.status_code(), 200);
+        let page = res.text();
+        assert!(page.contains("<h1>Settings</h1>"), "{page}");
+        // The page is under Settings in the navigation, which has no link of its own to it.
+        let nav = links(&page, "<nav>");
+        assert!(
+            nav.contains(&r#"<a href="/settings" aria-current="page">Settings</a>"#),
+            "{nav:?}"
+        );
+        assert!(
+            !nav.iter().any(|link| link.contains("onnections")),
+            "{nav:?}"
+        );
+        assert_eq!(
+            links(&page, TABS),
+            [
+                r#"<a href="/settings">Settings</a>"#,
+                r#"<a href="/passkeys">Passkeys</a>"#,
+                r#"<a href="/connections" aria-current="page">Connections</a>"#,
+            ]
+        );
+        assert!(page.contains("No connections."), "{page}");
     })
     .await;
 }

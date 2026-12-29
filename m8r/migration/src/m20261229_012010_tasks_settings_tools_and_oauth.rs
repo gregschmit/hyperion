@@ -44,10 +44,12 @@ impl MigrationTrait for Migration {
         settings(m).await?;
         write_paths(m, &from_repos_dir).await?;
         run_prompts(m).await?;
+        oauth(m).await?;
         Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        drop_oauth(m).await?;
         no_run_prompts(m).await?;
         // The record says where the clones are, so it goes after the paths are back.
         let repos_dir = repos_dir(m).await?;
@@ -436,4 +438,66 @@ async fn no_run_prompts(m: &SchemaManager<'_>) -> Result<(), DbErr> {
     m.get_connection().execute_unprepared(asked).await?;
     remove_column(m, "runs", "prompt").await?;
     rename_column(m, "runs", "input", "prompt").await
+}
+
+/// The MCP endpoint's OAuth: the clients that asked for a connection, and each connection
+/// that the owner approved. A connection keeps the digests of its code and its tokens, as
+/// `tokens` keeps a token's. A client that goes takes its connections with it.
+async fn oauth(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    m.create_table(
+        table_auto_tz(Alias::new("oauth_clients"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(string_uniq(Alias::new("client_id")))
+            .col(string(Alias::new("client_name")).default(""))
+            .col(text(Alias::new("redirect_uris")).default(""))
+            .to_owned(),
+    )
+    .await?;
+
+    m.create_table(
+        table_auto_tz(Alias::new("connections"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(big_integer(Alias::new("oauth_client_id")))
+            .col(string(Alias::new("scope")))
+            .col(string(Alias::new("resource")))
+            .col(string(Alias::new("redirect_uri")))
+            .col(string(Alias::new("code_challenge")))
+            .col(string_uniq(Alias::new("code_digest")))
+            .col(timestamp_with_time_zone(Alias::new("code_expires_at")))
+            .col(string(Alias::new("access_digest")).default(""))
+            .col(timestamp_with_time_zone_null(Alias::new(
+                "access_expires_at",
+            )))
+            .col(string(Alias::new("family_digest")).default(""))
+            .col(string(Alias::new("refresh_digest")).default(""))
+            .col(timestamp_with_time_zone_null(Alias::new(
+                "refresh_expires_at",
+            )))
+            .col(timestamp_with_time_zone_null(Alias::new("last_used_at")))
+            .foreign_key(
+                ForeignKey::create()
+                    .from(Alias::new("connections"), Alias::new("oauth_client_id"))
+                    .to(Alias::new("oauth_clients"), Alias::new("id"))
+                    .on_delete(ForeignKeyAction::Cascade),
+            )
+            .to_owned(),
+    )
+    .await?;
+
+    // A connection has no tokens until its code is exchanged, so these are blank at first:
+    // only one that's there must be the only one.
+    m.get_connection()
+        .execute_unprepared(
+            "CREATE UNIQUE INDEX idx_connections_one_access_digest \
+             ON connections (access_digest) WHERE access_digest <> ''; \
+             CREATE UNIQUE INDEX idx_connections_one_family_digest \
+             ON connections (family_digest) WHERE family_digest <> '';",
+        )
+        .await?;
+    Ok(())
+}
+
+async fn drop_oauth(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    drop_table(m, "connections").await?;
+    drop_table(m, "oauth_clients").await
 }

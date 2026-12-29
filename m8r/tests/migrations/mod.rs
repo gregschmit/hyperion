@@ -1300,3 +1300,112 @@ async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
     assert_eq!(texts(&db, with_prompt).await, [""; 0]);
     assert_eq!(run_columns(&db).await, columns);
 }
+
+/// The OAuth clients and their connections, a line to a row.
+async fn as_connections(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT 'client ' || oauth_clients.id || ' ' || oauth_clients.client_id
+             FROM oauth_clients
+           UNION ALL
+           SELECT 'connection ' || connections.id || ' of ' || connections.oauth_client_id
+               || ' ' || connections.code_digest || ' ' || connections.access_digest
+               || ' ' || connections.family_digest
+             FROM connections
+           ORDER BY 1",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_update_adds_the_oauth_clients_and_their_connections() {
+    let db = empty("before-oauth").await;
+    // The release before: a client had the token that the owner made for it, or none.
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
+    let before = as_schedules(&db).await;
+    assert!(ids(&db, "oauth_clients").await.is_err());
+    assert!(ids(&db, "connections").await.is_err());
+
+    Migrator::up(&db, None).await.unwrap();
+    // Nobody is connected until the owner approves it, and the owner's tokens stay.
+    assert_eq!(as_connections(&db).await, [""; 0]);
+    assert_eq!(ids(&db, "tokens").await.unwrap(), 5);
+    assert_eq!(
+        references(&db, "connections").await,
+        ["oauth_clients oauth_client_id CASCADE"]
+    );
+
+    // A connection is a code first, with no token: many are so at once.
+    let code = |client: i64, digest: &str| {
+        format!(
+            "INSERT INTO connections (oauth_client_id, scope, resource, redirect_uri,
+               code_challenge, code_digest, code_expires_at)
+             VALUES ({client}, 'repos', 'https://m8r.example.com/mcp',
+               'https://app.example.com/callback', 'challenge', '{digest}',
+               '2026-12-29T00:00:00+00:00')"
+        )
+    };
+    db.execute_unprepared(
+        "INSERT INTO oauth_clients (client_id, client_name, redirect_uris) VALUES
+           ('https://app.example.com/client.json', 'Example',
+            'https://app.example.com/callback'),
+           ('https://other.example.com/client.json', '', '')",
+    )
+    .await
+    .unwrap();
+    for (client, digest) in [(1, "code a"), (1, "code b"), (2, "code c")] {
+        db.execute_unprepared(&code(client, digest)).await.unwrap();
+    }
+    // Then it has tokens, and no two connections have the same.
+    db.execute_unprepared(
+        "UPDATE connections SET access_digest = 'access a', family_digest = 'family a'
+         WHERE connections.id = 1",
+    )
+    .await
+    .unwrap();
+    for same in [
+        "UPDATE connections SET access_digest = 'access a' WHERE connections.id = 2",
+        "UPDATE connections SET family_digest = 'family a' WHERE connections.id = 2",
+        "UPDATE connections SET code_digest = 'code a' WHERE connections.id = 2",
+        "INSERT INTO oauth_clients (client_id)
+         VALUES ('https://app.example.com/client.json')",
+    ] {
+        assert!(db.execute_unprepared(same).await.is_err(), "{same}");
+    }
+    // No connection is without a client that m8r knows.
+    assert!(db.execute_unprepared(&code(3, "code d")).await.is_err());
+    assert_eq!(
+        as_connections(&db).await,
+        [
+            "client 1 https://app.example.com/client.json",
+            "client 2 https://other.example.com/client.json",
+            "connection 1 of 1 code a access a family a",
+            "connection 2 of 1 code b  ",
+            "connection 3 of 2 code c  ",
+        ]
+    );
+
+    // A client that goes takes its connections with it, and no other client's.
+    db.execute_unprepared("DELETE FROM oauth_clients WHERE oauth_clients.id = 1")
+        .await
+        .unwrap();
+    assert_eq!(
+        as_connections(&db).await,
+        [
+            "client 2 https://other.example.com/client.json",
+            "connection 3 of 2 code c  ",
+        ]
+    );
+
+    // Back: both tables go, and what the release before held is as it was.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(named(&db, "oauth").await, [""; 0]);
+    assert_eq!(named(&db, "connection").await, [""; 0]);
+    assert_eq!(as_schedules(&db).await, before);
+
+    // And forward again: the clients sign in anew.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(as_connections(&db).await, [""; 0]);
+    assert_it_holds_the_tasks(&db).await;
+}

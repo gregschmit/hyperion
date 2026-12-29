@@ -1,5 +1,7 @@
 //! Shared by the tests: a session and tokens for request tests, and stand-ins for the tools.
 
+pub mod site;
+
 use std::{
     fs,
     net::TcpListener,

@@ -19,6 +19,28 @@ CREATE TABLE "artifacts" (
   CHECK ((dashboard_id IS NULL) <> (run_id IS NULL))
 );
 
+CREATE TABLE "connections" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "oauth_client_id" integer NOT NULL,
+  "scope" varchar NOT NULL,
+  "resource" varchar NOT NULL,
+  "redirect_uri" varchar NOT NULL,
+  "code_challenge" varchar NOT NULL,
+  "code_digest" varchar NOT NULL UNIQUE,
+  "code_expires_at" timestamp_with_timezone_text NOT NULL,
+  "access_digest" varchar NOT NULL DEFAULT '',
+  "access_expires_at" timestamp_with_timezone_text NULL,
+  "family_digest" varchar NOT NULL DEFAULT '',
+  "refresh_digest" varchar NOT NULL DEFAULT '',
+  "refresh_expires_at" timestamp_with_timezone_text NULL,
+  "last_used_at" timestamp_with_timezone_text NULL,
+  FOREIGN KEY ("oauth_client_id") REFERENCES "oauth_clients" ("id") ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX idx_connections_one_access_digest ON connections (access_digest) WHERE access_digest <> '';
+CREATE UNIQUE INDEX idx_connections_one_family_digest ON connections (family_digest) WHERE family_digest <> '';
+
 CREATE TABLE "dashboards" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -37,6 +59,15 @@ CREATE TABLE "errors" (
   FOREIGN KEY ("run_id") REFERENCES "runs" ("id") ON DELETE SET NULL ON UPDATE NO ACTION
 );
 CREATE UNIQUE INDEX idx_errors_one_open ON errors (subject) WHERE cleared_at IS NULL;
+
+CREATE TABLE "oauth_clients" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "client_id" varchar NOT NULL UNIQUE,
+  "client_name" varchar NOT NULL DEFAULT '',
+  "redirect_uris" text NOT NULL DEFAULT ''
+);
 
 CREATE TABLE "passkeys" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -310,7 +310,12 @@ async fn the_mcp_endpoint_wants_a_token_and_never_takes_a_session() {
         let want = "Send a token: \"Authorization: Bearer <token>\".";
         let res = request.get("/mcp").await;
         assert_eq!(refusal(&res), (401, want.to_string()));
-        assert_eq!(res.header("www-authenticate"), "Bearer");
+        // Where an OAuth client reads how to get a token, and what it can ask for.
+        assert_eq!(
+            res.header("www-authenticate"),
+            "Bearer resource_metadata=\"http://localhost:5150/.well-known/\
+             oauth-protected-resource/mcp\", scope=\"watchlist_items repos runs\""
+        );
         let res = request.post("/mcp").json(&serde_json::json!({})).await;
         assert_eq!(refusal(&res), (401, want.to_string()));
 

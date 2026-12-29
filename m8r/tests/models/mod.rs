@@ -1,6 +1,8 @@
 mod artifacts;
+mod connections;
 mod dashboards;
 mod errors;
+mod oauth_clients;
 mod passkeys;
 mod repos;
 mod runs;

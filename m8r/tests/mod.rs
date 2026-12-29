@@ -1,4 +1,5 @@
 mod account;
+mod fetch;
 mod follow;
 mod migrations;
 mod models;

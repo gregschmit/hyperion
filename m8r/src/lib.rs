@@ -1,5 +1,6 @@
 pub mod app;
 pub mod controllers;
+pub mod fetch;
 pub mod follow;
 pub mod initializers;
 pub mod models;

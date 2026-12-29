@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Connect a client · m8r{% endblock title %}
+{% block content %}
+<h1>Connect the client at {{ host }}?</h1>
+<p>A client asks for a connection to m8r's MCP endpoint. With a connection, it uses the tools
+  of the scope that you approve. The connection works until you revoke it at
+  <a href="/connections">Connections</a>, or until the client stays away for {{ days }} days.</p>
+
+{% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
+
+<table>
+  <tr>
+    <th scope="row">Client name</th>
+    <td class="address"><strong>{{ client_name }}</strong><br>
+      <small>m8r read the name from the client's document at <strong>{{ host }}</strong>, so it's that host's word.</small>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row">Client ID</th>
+    <td class="mono address">{{ client_id }}</td>
+  </tr>
+  <tr>
+    <th scope="row">Redirect URI</th>
+    <td class="address"><span class="mono">{{ redirect_uri }}</span><br>
+      <small>Your browser goes to <strong>{{ redirect_host }}</strong> when you approve or deny. If you approve, it takes
+        along the code that opens the connection.</small>
+    </td>
+  </tr>
+</table>
+
+<div class="warning">Approve only if you started this yourself, a moment ago: you told the client
+  to connect to m8r, and it sent your browser here. Someone else can start the same request and
+  send you its address, and this page then looks the same.{% if is_local %} This client gets its
+  answer on the computer that your browser runs on, and any program there can ask in the client's
+  name.{% endif %}</div>
+
+<form method="post" action="/oauth/authorize?{{ query }}">
+  <label>Scope <small>what the client can use. Clear what it doesn't need.</small></label>
+  {% for scope in scopes %}
+  <label class="check"><input type="checkbox" name="scope" value="{{ scope.name }}" checked> <span class="mono">{{ scope.name }}</span> <small>{{ scope.description }}</small></label><br>
+  {% endfor %}
+  <p>
+    <button class="primary" name="decision" value="approve">Approve</button>
+    <button name="decision" value="deny">Deny</button>
+  </p>
+</form>
+{% endblock content %}

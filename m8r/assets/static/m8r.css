@@ -63,6 +63,26 @@ th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 td.actions { white-space: nowrap; text-align: right; }
 td.nowrap { white-space: nowrap; }
 td.actions form { display: inline; }
+/* A row's own heading keeps to one line, and leaves the room to what it names. */
+th[scope="row"] { width: 1%; white-space: nowrap; }
+/* An address has no spaces, so it breaks where the line ends. A headline or a message can
+   hold one. */
+.address, h1, .problem, .warning { overflow-wrap: anywhere; }
+/* A list for a narrow screen too: there, a row is a block, and each cell is a line of it
+   that starts with its column's name. */
+@media (max-width: 42rem) {
+  table.stacks, table.stacks tbody, table.stacks tr, table.stacks td { display: block; }
+  table.stacks thead { display: none; }
+  table.stacks tr { padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  table.stacks td { padding: 0.15rem 0; border: 0; text-align: left; white-space: normal; }
+  table.stacks td[data-label]::before {
+    content: attr(data-label);
+    display: inline-block;
+    min-width: 7rem;
+    color: var(--muted);
+    font: 500 0.85rem system-ui, sans-serif;
+  }
+}
 .tasks { overflow-x: auto; }
 .task-times code, .task-times .next { white-space: nowrap; }
 .tasks .actions > div { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.25rem; justify-content: end; }
@@ -99,6 +119,8 @@ button.danger { color: var(--bad); }
 label { display: block; margin: 0.9rem 0 0.25rem; font-weight: 600; }
 label small { font-weight: 400; }
 label.check { display: inline-flex; gap: 0.35rem; align-items: center; margin: 0; font-weight: 400; white-space: nowrap; }
+/* A choice that says what it means: those words wrap beside its box. */
+label.check:has(small) { align-items: baseline; white-space: normal; }
 nav.tabs {
   display: flex;
   flex-wrap: wrap;
@@ -127,7 +149,7 @@ th.rest { width: 100%; }
 .status.running, .status.queued { color: var(--wait); }
 .high { color: var(--bad); font-weight: 600; }
 
-.problem, .alert, .setup, .accepted {
+.problem, .alert, .setup, .accepted, .warning {
   margin: 1rem 0;
   padding: 0.75rem 1rem;
   border: 1px solid var(--line);
@@ -142,6 +164,7 @@ th.rest { width: 100%; }
 .accepted { border-left-color: var(--good); }
 .accepted p { margin: 0; }
 .accepted form { margin-top: 0.75rem; }
+.warning { border-left-color: var(--wait); }
 /* The open errors, one at a time, on every page. */
 .alert { display: flex; gap: 1rem; align-items: baseline; }
 .alert .count { font-weight: 600; white-space: nowrap; color: var(--bad); }

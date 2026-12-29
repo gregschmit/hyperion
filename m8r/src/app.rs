@@ -15,10 +15,10 @@ use migration::Migrator;
 use std::path::Path;
 
 use crate::{
-    controllers, initializers,
+    controllers, fetch, initializers,
     models::{
-        artifacts, dashboards, errors, passkeys, repos, runs, settings as record, task_repos,
-        tokens, used_links, watchlist_items,
+        artifacts, connections, dashboards, errors, oauth_clients, passkeys, repos, runs,
+        settings as record, task_repos, tokens, used_links, watchlist_items,
     },
     restart::Restart,
     tasks,
@@ -55,6 +55,8 @@ impl Hooks for App {
         if ctx.environment == Environment::Development {
             migration::schema::keep();
         }
+        // Where m8r may read an OAuth client's document. A test puts its own here.
+        ctx.shared_store.insert(fetch::Policy::web());
         Ok(ctx)
     }
 
@@ -89,6 +91,8 @@ impl Hooks for App {
             .add_route(controllers::repos::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::errors::routes())
+            .add_route(controllers::connections::routes())
+            .add_route(controllers::oauth::routes())
             .add_route(controllers::api::watchlist_items::routes())
             .add_route(controllers::api::repos::routes())
             .add_route(controllers::api::tasks::routes())
@@ -125,6 +129,9 @@ impl Hooks for App {
         // Last of these: a repo that has items or tasks stays.
         truncate_table(&ctx.db, repos::Entity).await?;
         truncate_table(&ctx.db, tokens::Entity).await?;
+        // A client's connections go before it.
+        truncate_table(&ctx.db, connections::Entity).await?;
+        truncate_table(&ctx.db, oauth_clients::Entity).await?;
         truncate_table(&ctx.db, used_links::Entity).await?;
         truncate_table(&ctx.db, errors::Entity).await?;
         // The settings record is one row, which is always there.

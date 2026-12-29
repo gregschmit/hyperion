@@ -60,7 +60,8 @@ scheduler:
       schedule: run every minute
 
 settings:
-  # Where the app is reached, for the links that `task link` prints.
+  # Where the app is reached, for the links that `task link` prints and for the addresses
+  # that an OAuth client reads. A client connects to this address with `/mcp` after it.
   url: '<%= get_env(name="HOST") %>'
   # The shell that starts the tools, as a login shell, so they get the environment you set up.
   shell: '<%= get_env(name="SHELL", default="/bin/sh") %>'

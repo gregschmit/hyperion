@@ -28,7 +28,11 @@ const TICK_LATE: Duration = Duration::from_secs(150);
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
 
 /// The tabs under Settings, in their order: each one's name, and where its page is.
-const SETTINGS_TABS: [(&str, &str); 2] = [("Settings", "/settings"), ("Passkeys", "/passkeys")];
+const SETTINGS_TABS: [(&str, &str); 3] = [
+    ("Settings", "/settings"),
+    ("Passkeys", "/passkeys"),
+    ("Connections", "/connections"),
+];
 
 /// The stylesheet, for a page that carries its own styles.
 const STYLES: &str = include_str!("../../assets/static/m8r.css");

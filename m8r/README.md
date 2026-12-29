@@ -18,7 +18,7 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
 
 ```
  you, in a browser                      Duet, or any program
-      │ an access link or a passkey          │ a token
+      │ an access link or a passkey          │ a token, or OAuth
       ▼                                      ▼
  nginx          m8r.schmit.net, TLS
       │
@@ -50,7 +50,8 @@ Everything runs as one user, `m8r`.
   what you say about it: your priority, your note, and the next action. The
   link says which repo it's in, and whether it's an issue or a PR/MR. m8r asks the forge for
   the rest.
-- **Access.** A person signs in with a link or a passkey. A program uses a token.
+- **Access.** A person signs in with a link or a passkey. A program uses a token, or signs in
+  with OAuth and gets the connection that you approve.
   A share link shows one run and its attached artifacts to a guest.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
@@ -403,7 +404,8 @@ A run:
 ### Settings
 
 The settings are one record, which says who m8r is on its host. The Settings page shows and
-changes it, and so does the API. **Passkeys** is a tab of the page (see [Access](#access)).
+changes it, and so does the API. **Passkeys** and **Connections** are tabs of the page (see
+[Access](#access)).
 
 - **Username** is the name of the account that m8r runs as: a Unix account name.
 - **Dotfiles repo** is the account's dotfiles, as `git clone` takes them:
@@ -465,8 +467,9 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 
 ### Access
 
-A browser session, a token or a share link opens m8r. Only the sign-in page, the two steps
-of passkey sign-in, and m8r's own icons, logo and web manifest are public.
+A browser session, a token, a connection or a share link opens m8r. Anyone else gets the
+sign-in page, the two steps of passkey sign-in, m8r's own icons, logo and web manifest, and
+what an OAuth client needs before it has a token (see [Security](#security)).
 
 - **Passkeys** let you sign in again after a session ends. Start with a link. In **Settings**,
   under **Passkeys**, name a device or password manager and click **Add passkey**. Next time,
@@ -495,6 +498,11 @@ of passkey sign-in, and m8r's own icons, logo and web manifest are public.
   `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
   scope names them. A run's own token and a share link never open them.
+- **A connection** is what you approve for an OAuth client, such as Claude (see below). Its
+  token covers the connection's scope at the MCP endpoint, and nothing else: the pages and the
+  API refuse it. **Connections**, a tab under **Settings** (`/connections`), lists each
+  connection with its client's name, its scope, and when it was created and last used.
+  **Revoke** ends one at once. Only a session or a token with scope `all` gets that page.
 - **A share link** gives whoever opens it 72 hours to read one run's command, prompt, input,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
   until the same link expires. The link starts no session, grants no access to dashboards
@@ -507,12 +515,15 @@ of passkey sign-in, and m8r's own icons, logo and web manifest are public.
   `-H 'Sec-Fetch-Site: same-origin'`.
 - **Rotating the secret** ends all signed links and sessions. Delete the secret line in
   `m8r/.env`, run `install` and restart the units. Enrolled passkeys and API tokens remain.
+  A connection ends at its next refresh, within the hour for a client in use: the secret
+  seals each refresh token. Connect each client again.
 
 ## The API and Duet
 
 Programs use m8r through its API (`/api`) or its MCP endpoint (`/mcp`), with a token in the
 `Authorization` header. A page's script uses the API too, with the page's session. The MCP
-endpoint takes a token and nothing else.
+endpoint takes a token and nothing else: one that you made, or one that a client got when it
+signed in with OAuth.
 
 ```sh
 m8r task token name:duet scope:watchlist_items,repos,runs   # prints the token, this one time
@@ -598,19 +609,53 @@ m8r task revoke name:duet                                   # ends one
   and the API do that. It speaks streamable HTTP with no sessions. A client sees the tools of
   its token's resources, and no others. Each tool says whether it only reads and whether it
   removes something, which a client's approval step goes by.
-- **Claude Duet** connects to the MCP endpoint. Make it a token for
-  `watchlist_items,repos,runs`: it then keeps the watchlist, and reads the repos and the runs.
-  With `watchlist_items` alone, it sees the watchlist's four tools and nothing else of m8r. A
-  scope counts for the API too, where `repos` also changes the repos: Duet has only the tools.
-  In Claude's settings, add a custom connector with the URL `https://m8r.schmit.net/mcp` and
-  the request header `Authorization: Bearer <token>`. If the form has no place for a request
-  header, Duet can't send the token (see [Not built](#not-built)).
-- **Claude Code** on another computer connects the same way:
+- **A client signs in with OAuth,** as the Model Context Protocol's authorization
+  specification has it (revision 2026-07-28). m8r takes a client that names itself by a
+  Client ID Metadata Document: the client's `client_id` is the HTTPS address of a document
+  that describes it, and m8r reads the document there. Claude does that: claude.ai, its
+  desktop and mobile apps, and Claude Code. m8r has no client registration, so a client that
+  has no such document uses a token (see below). So does a client whose document has a
+  redirect URI that m8r doesn't take: each one is an `https` address, or an `http` address on
+  the client's own computer. Give the client the endpoint's address,
+  `https://m8r.schmit.net/mcp`, and nothing else:
+
+  1. The client reads at m8r where to sign in. It sends your browser to m8r's consent page,
+     with the address of its document.
+  2. Sign in, if m8r asks. After a passkey, the consent page loads by itself. An access link
+     opens m8r's first page: open it in the same browser, then load the client's page again.
+  3. m8r reads the client's document. The page says who asks: the host of the document in
+     its headline, then the client's name as the document gives it, and the redirect URI
+     that your browser goes back to. Check them, and approve only what you started yourself.
+  4. The page lists the scopes that the client asked for, of `watchlist_items`, `repos` and
+     `runs`. Clear the ones that it doesn't need, and select **Approve**. **Deny** sends your
+     browser back with a no.
+
+  The client then has a connection. It works until you revoke it on the **Connections** page,
+  or until the client stays away for 30 days.
+- **A connection** covers the MCP tools of its scope, and nothing else of m8r. With
+  `watchlist_items` a client keeps the watchlist, with `repos` it reads the repos, and with
+  `runs` it reads the runs: each one's own prompt, its input (what its command got) and its
+  output (what its command printed). A connection has no other scope. Its token
+  doesn't open the API, where a token of your own with scope `repos` also changes the repos.
+  A tool outside the scope is no tool to that client, and m8r doesn't tell a client to come
+  back for more scope (it sends no `insufficient_scope`). To change the scope, revoke the
+  connection and connect the client again.
+- **Claude Duet** connects with OAuth. In Claude's settings, add a custom connector with the
+  URL `https://m8r.schmit.net/mcp`, and approve it on m8r's consent page. With all three
+  scopes it keeps the watchlist, and reads the repos and the runs. With `watchlist_items`
+  alone, it sees the watchlist's four tools and nothing else of m8r.
+- **Claude Code** on another computer connects the same way. Add the endpoint, then start
+  the sign-in with `/mcp` in Claude Code:
 
   ```sh
-  claude mcp add --transport http m8r https://m8r.schmit.net/mcp \
-    --header "Authorization: Bearer $TOKEN"
+  claude mcp add --transport http m8r https://m8r.schmit.net/mcp
   ```
+
+  Claude Code gets its answer on the computer that it runs on, and the consent page says so.
+- **A token of your own works too,** and it's the way in for a client that has no document
+  of its own. The client sends a fixed header: `Authorization: Bearer <token>`, or
+  `--header "Authorization: Bearer $TOKEN"` for Claude Code. Make it a token for
+  `watchlist_items,repos,runs`, or for less.
 
 - **A run needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`.
 
@@ -679,6 +724,15 @@ record with its SSH key: the key's files stay in the home. It drops each run's o
 too, and `runs.input` is `runs.prompt` again, with each run's text. A run that waits with a
 prompt of its own goes with it: the release before would start that run without what it was
 asked.
+
+The MCP endpoint takes OAuth now, so a client that can't send a fixed header can connect. The
+update adds two tables with no rows, `oauth_clients` and `connections`: nobody is connected
+until you approve it, and your tokens work as they did. To move a client such as Duet to
+OAuth, add its connector again with no request header, approve it on the consent page, and
+revoke its token: `m8r task revoke name:duet`. For a consent page, m8r now reads the client's
+document at the client's host, over HTTPS, on port 443 unless the document's address names
+another: the firewall allows that as it is. Rolling the migration back drops both tables, and
+each client then signs in anew.
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
@@ -770,14 +824,58 @@ wrote. Expect a prompt injection someday.
 - **Another site can't use your session.** Its cookie is `SameSite=Lax`, and m8r also refuses
   a change on a session unless the request comes from one of m8r's own pages. The second
   rule covers the other hosts of `schmit.net`, which a browser counts as the same site.
+- **OAuth opens four requests to anyone.** A client has no token when it starts. So anyone
+  can read the three documents that say where and how to sign in
+  (`/.well-known/oauth-protected-resource`, the same with `/mcp` after it, and
+  `/.well-known/oauth-authorization-server`), and ask for tokens (`POST /oauth/token`). None
+  of them gives access. The token endpoint gives tokens for a code or a refresh token of
+  m8r's own, and for nothing else. No client has a secret, so m8r can check none: a request
+  for tokens that brings one gets nothing. m8r has no client registration: it reads a
+  client's document, and keeps what the document says, for a signed-in browser only.
+- **Only you approve a connection,** on the consent page, in a session. A token can't,
+  whatever it covers. Another site's page can't: the rule for a change on a session covers
+  the form, and no site shows the page in a frame. The code that your browser takes back
+  works once, for a minute, and only with the client, the PKCE challenge (S256), the scope
+  and the endpoint that it was made for. A redirect URI must be one of the
+  client's own, letter for letter. Only the port can differ, and only on the client's own
+  computer (`localhost`, `127.0.0.1`, `[::1]`). m8r reads the client's document anew for each
+  consent page, and your answer goes by what that page showed, for a day at most.
+- **A client's name is its document's word.** Anyone can serve a document that describes a
+  client, under any name. So the consent page shows the host that served the document in
+  its headline: the host is what m8r knows, and the name is that host's word. The redirect
+  URI's host is who gets the code.
+  Someone else can start a request with the same client, Claude's too, and send you its
+  address: the page then looks as it does for a request of your own. So approve only what
+  you started yourself, a moment ago, as the page says each time. Any program on your
+  computer can ask in the name of a client that gets its answer there, and the page says
+  that too. When a request is wrong, m8r doesn't send your browser to the client's address
+  by itself: the page says what's wrong, and gives you the link.
+- **A connection's tokens are short-lived, and m8r keeps only their SHA-256 digests.** An
+  access token works for an hour, at the MCP endpoint only. A refresh token gets the next
+  pair, one time. A used one that comes back ends the connection, and so does a code that's
+  used twice: two parties then hold it, and m8r can't tell which is the client. Each refresh
+  token ends with a seal under m8r's secret, so one that was cut short or changed on its way
+  ends nothing. A connection ends by itself after 30 days with no refresh, at its next
+  refresh when m8r's secret changed, and at once when you revoke it.
+- **A stranger chooses the address of a client's document.** m8r reads it only for a
+  signed-in browser, over HTTPS with a certificate from a public authority, at an address of
+  the public internet that it looked up itself, with no redirect. It gives up after 5 KiB or
+  5 seconds. That check goes by the address alone: a LAN whose devices have public IPv6
+  addresses is the public internet to it, and so is the router's own public address, where
+  its other sites are. There the firewall decides: it lets m8r out by the WAN and nowhere
+  else. Without that rule, such a request makes m8r start a TLS connection to one of those,
+  and send its one `GET` if it gets a public authority's certificate for the name. Only the
+  signed-in browser sees why a read failed. A client with no connection is forgotten a day
+  after m8r last read its document.
 - **The watchlist is text from outside.** An agent or Duet can write an item's note, and the
-  note goes into the next prompts. A token for `watchlist_items` can do that and no more.
+  note goes into the next prompts. A token or a connection for `watchlist_items` can do that
+  and no more.
 - **So is what a run printed.** An agent wrote it, maybe after it read a hostile issue. Its
   page shows it as markdown, with the HTML in it as text and each picture as a link, so
   nothing in it runs, and the page loads nothing from another site. The one HTML that counts
   is a part that folds, and m8r writes its tags itself: `<details>`, `<details open>` and
   `<summary>`, with nothing of the text in them. Duet reads it too, if its
-  token covers `runs`.
+  connection covers `runs`.
 - **Check the run before sharing.** Anyone with the link can read the run's prompt and its
   input, including watchlist notes, as well as the output, attached HTML and hosted links. A
   hosted URL can still work after the m8r link expires.
@@ -790,7 +888,7 @@ wrote. Expect a prompt injection someday.
   screen, and the sign-in page shows the logo. They say nothing of what m8r holds. Put
   nothing else in that folder: a test lists what it holds. Every other static file needs a
   session or a token, and `/favicon.ico` only sends a browser to the icon.
-- **The site is public.** Keep Loco, WebAuthn, rmcp and their dependencies current.
+- **The site is public.** Keep Loco, WebAuthn, rmcp, rustls and their dependencies current.
 
 Know these too, before you rely on it:
 
@@ -804,6 +902,9 @@ Know these too, before you rely on it:
   `ANTHROPIC_API_KEY` in the `m8r` user's environment works in its place.
 - **`develop` needs more than the firewall allows:** a server on localhost for tests, or a lab
   rXg. Each needs a rule of its own.
+- **A client that misses the answer to a refresh must sign in again.** Its refresh token is
+  used up by then, and when the client sends it once more, the connection ends. Approve the
+  client again on the consent page.
 
 ## Development
 
@@ -840,7 +941,9 @@ The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins a
 Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need `curl`
 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The tests of the
 settings record need `ssh-keygen` and `id`, and write keys only under `target/`. The passkey
-tests use a software authenticator. New models, controllers and command-line tasks start from
+tests use a software authenticator. The OAuth tests sign in with rmcp's own client, and serve
+a client's document over TLS on this host, with a certificate that they make. New models,
+controllers and command-line tasks start from
 `cargo run --locked -- generate`, which also wires them in. Entity generation calls
 `sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to the
 project. Building, running and testing m8r need no separate CLI installation.
@@ -861,6 +964,13 @@ project. Building, running and testing m8r need no separate CLI installation.
   wrong. english-to-cron, which Loco's own scheduler uses, guesses.
 - **rmcp**, the Rust SDK of the Model Context Protocol, serves the MCP endpoint. It and hron
   are young: `Cargo.lock` pins the versions that the tests ran with.
+- **OAuth** is m8r's own, with no OAuth crate: `controllers/oauth.rs`, and the models
+  `oauth_clients` and `connections`. A row of `oauth_clients` is what m8r last read of a
+  client's document. The tests are what holds it to the standards, and rmcp's OAuth client
+  is one of them.
+- **hyper and rustls** read an OAuth client's document (`src/fetch.rs`). axum and sqlx build
+  on both, and tokio-rustls joins rustls to tokio. m8r uses them itself, and no HTTP client
+  on top of them, so that it connects to the very address that it checked.
 - **pulldown-cmark** reads the markdown that a run printed, for its page. Before that's made
   into HTML, m8r makes text of the HTML in it and of the links that aren't web or mail
   addresses, and links of its pictures (see `views::markdown`). Of the HTML, only the tags
@@ -934,6 +1044,14 @@ tokens           name (unique), digest (unique), scope
 
 settings         one row: username, dotfiles_repo, repos_dir, ssh_public_key,
                  ssh_private_key
+
+oauth_clients    client_id (unique: the address of the client's document), client_name,
+                 redirect_uris (a list, one to a line)
+
+connections      oauth_client → oauth_clients ON DELETE CASCADE, scope, resource,
+                 redirect_uri, code_challenge, code_digest (unique), code_expires_at,
+                 access_digest and family_digest (blank, or one connection's),
+                 access_expires_at, refresh_digest, refresh_expires_at, last_used_at
 
 used_links       token_id (unique), expires_at
 ```

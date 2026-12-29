@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Connect a client · m8r{% endblock title %}
+{% block content %}
+<h1>Connect a client</h1>
+<p>A client sent your browser here to ask for a connection to m8r's MCP endpoint. m8r made
+  none:</p>
+<div class="problem">{{ why }}</div>
+{% if location %}
+<p>The client doesn't know that yet. m8r has no reason to trust the address that the client
+  wants your browser sent to, so the choice is yours:
+  <a href="{{ location }}">tell the client at <strong>{{ host }}</strong></a>, or close this page.</p>
+{% else %}
+<p class="muted">m8r sends your browser nowhere. You can close this page.</p>
+{% endif %}
+{% endblock content %}

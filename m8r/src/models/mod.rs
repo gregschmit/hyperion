@@ -1,7 +1,9 @@
 pub mod _entities;
 pub mod artifacts;
+pub mod connections;
 pub mod dashboards;
 pub mod errors;
+pub mod oauth_clients;
 pub mod passkeys;
 pub mod repos;
 pub mod runs;

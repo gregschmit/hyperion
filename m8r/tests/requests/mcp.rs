@@ -123,7 +123,10 @@ async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
             .json(&hello)
             .await;
         assert_eq!(res.status_code(), 401);
-        assert_eq!(res.header("www-authenticate"), "Bearer");
+        // The refusal says where a client that signs in with OAuth learns how.
+        let challenge = res.header("www-authenticate");
+        let challenge = challenge.to_str().unwrap();
+        assert!(challenge.starts_with("Bearer resource_metadata=\"http://localhost:5150/"));
     })
     .await;
 }

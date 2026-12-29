@@ -6,7 +6,7 @@ use serde::Deserialize;
 /// m8r's own settings: the `settings:` block of `config/<env>.yaml`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Settings {
-    /// Where the app is reached, for the access links.
+    /// Where the app is reached, for the access links and for what an OAuth client reads.
     pub url: String,
     /// The shell that starts the tools, as a login shell.
     pub shell: String,
