@@ -9,10 +9,10 @@
   <tr><th>Created at</th><th>Subject</th><th>Message</th><th>Cleared at</th></tr>
   {% for error in errors %}
   <tr>
-    <td class="nowrap">{{ error.created_at }}</td>
+    <td class="nowrap" data-label="Created at">{{ error.created_at }}</td>
     <td class="nowrap">{% if error.href %}<a href="{{ error.href }}">{{ error.subject }}</a>{% else %}{{ error.subject }}{% endif %}</td>
     <td class="message">{{ error.message }}</td>
-    <td class="nowrap">{% if error.open %}<span class="status failed">not yet</span>{% else %}{{ error.cleared_at }}{% endif %}</td>
+    <td class="nowrap" data-label="Cleared at">{% if error.open %}<span class="status failed">not yet</span>{% else %}{{ error.cleared_at }}{% endif %}</td>
   </tr>
   {% else %}
   <tr><td colspan="4" class="muted">No errors.</td></tr>

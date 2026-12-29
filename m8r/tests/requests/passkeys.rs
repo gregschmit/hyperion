@@ -68,6 +68,8 @@ async fn a_link_enrolls_a_passkey_that_later_starts_its_own_session() {
         let page = request.get("/passkeys").await.text();
         assert!(page.contains("My &lt;key&gt;"));
         assert!(!page.contains(&row.credential_id));
+        // On a narrow screen a row has no head over it, so the time says its column's name.
+        assert!(page.contains(r#"<td data-label="Last used">Never</td>"#));
         let again = request.post(REGISTER).json(&json!({"name":"Second"})).await;
         assert_eq!(
             again.json::<Value>()["publicKey"]["excludeCredentials"][0]["id"],

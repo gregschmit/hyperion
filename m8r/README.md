@@ -1087,6 +1087,13 @@ project. Building, running and testing m8r need no separate CLI installation.
   stylesheet: `views::alone` gives it the palette. The file server can't call that, so
   `404.html` holds what it makes. A test fails when the file is behind, and names the file
   to copy over it.
+- **A list** is a table. On a screen that's 52rem wide or narrower, each of its rows is a
+  card, and one rule of the stylesheet does that for every table: a template adds no class
+  for it. A card has no head over it. So give a cell its column's name in `data-label` when
+  its value doesn't say what it is (a time, a count, a state): the card shows the name
+  before the value. A table that's no list, such as the consent page's, gives each row a
+  heading (`th scope="row"`) and stays a table. So does a table in what a run printed.
+  `tests/views/lists.rs` names each table and what its cards name.
 - **A terminal** is a pseudo-terminal with the login shell under it (`src/terminals.rs`). The
   pty-process crate opens it and makes it the shell's controlling terminal: std and tokio
   open none, and the second step takes `unsafe` code. A task of the pages' process pumps each

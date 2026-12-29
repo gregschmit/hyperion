@@ -36,6 +36,11 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         let open = r#"<span class="status failed">not yet</span>"#;
         assert_eq!(page.matches(open).count(), 2, "{page}");
         assert!(!page.contains("<button"), "{page}");
+        // On a narrow screen a row has no head over it, so each time says its column's name.
+        for label in ["Created at", "Cleared at"] {
+            let cell = format!(r#"<td class="nowrap" data-label="{label}">"#);
+            assert_eq!(page.matches(&cell).count(), 2, "{page}");
+        }
 
         // It goes when what it's about is put right, at the next look. The list keeps it. One
         // error needs no script to take turns.

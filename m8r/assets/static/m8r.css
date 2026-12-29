@@ -68,21 +68,6 @@ th[scope="row"] { width: 1%; white-space: nowrap; }
 /* An address has no spaces, so it breaks where the line ends. A headline or a message can
    hold one. */
 .address, h1, .problem, .warning { overflow-wrap: anywhere; }
-/* A list for a narrow screen too: there, a row is a block, and each cell is a line of it
-   that starts with its column's name. */
-@media (max-width: 42rem) {
-  table.stacks, table.stacks tbody, table.stacks tr, table.stacks td { display: block; }
-  table.stacks thead { display: none; }
-  table.stacks tr { padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
-  table.stacks td { padding: 0.15rem 0; border: 0; text-align: left; white-space: normal; }
-  table.stacks td[data-label]::before {
-    content: attr(data-label);
-    display: inline-block;
-    min-width: 7rem;
-    color: var(--muted);
-    font: 500 0.85rem system-ui, sans-serif;
-  }
-}
 .tasks, .terminals { overflow-x: auto; }
 .task-times code, .task-times .next { white-space: nowrap; }
 .tasks .actions > div { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.25rem; justify-content: end; }
@@ -270,8 +255,6 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .markdown summary > * { display: inline; }
 .markdown details[open] > summary { margin-bottom: 0.5rem; }
 
-/* The list of terminals. On a narrow screen it scrolls sideways, and a name keeps its room. */
-.terminals th.rest { min-width: 9rem; }
 /* A terminal's page. The terminal takes the height that the page has left: all that shows,
    which the page's script gives when a phone's keyboard takes part of it. */
 body:has(.terminal-screen) { display: flex; flex-direction: column; height: var(--shown, 100dvh); padding-bottom: 0.75rem; }
@@ -317,45 +300,42 @@ body:has(.terminal-screen) main { display: flex; flex: 1; flex-direction: column
 .watch-items select:has([value="urgent"]:checked) { color: var(--bad); }
 .watch-items select[name="action"]:has([value=""]:checked) { color: var(--muted); }
 .watch-items option { color: var(--text); }
-@media (max-width: 52rem) {
-  .watch-items, .watch-items tbody { display: block; }
-  .watch-items thead { display: none; }
-  .watch-items tr { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
-  .watch-items td { border: 0; padding: 0; }
-  .watch-title, .watch-note { flex: 1 0 100%; min-width: 0; }
-  .watch-items .actions { margin-left: auto; }
-}
 
-/* On a narrow screen a task is a card: its name, what it is, and its buttons in a row. */
+/* On a narrow screen a list is cards: each row is a card, and each cell is a line of it. A
+   cell that has its column's name (`data-label`) is a fact: it starts with that name, and
+   the facts share lines. The buttons come last, at the right. Every table is a list, but
+   one whose rows have headings of their own and one in what a run printed. `:where` keeps
+   this rule light, so a list's own rule wins with one class. */
 @media (max-width: 52rem) {
-  .tasks table, .tasks tbody { display: block; }
-  .tasks thead { display: none; }
-  .tasks tr { display: flex; flex-wrap: wrap; gap: 0.35rem 1.25rem; align-items: baseline; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
-  .tasks td { border: 0; padding: 0; min-width: 0; }
-  .tasks td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
-  .tasks .task-name { flex: 1 0 100%; font-size: 1.05rem; font-weight: 600; }
-  .tasks .task-repos, .tasks .actions { flex: 1 0 100%; overflow-wrap: anywhere; }
+  table:where(:not(.markdown *, :has(th[scope="row"]))) {
+    display: block;
+    & tbody { display: block; }
+    & thead, & tr:has(th) { display: none; }
+    & tr { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: baseline; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+    & td { flex: 1 1 100%; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+    & td[data-label] { flex: 0 1 auto; }
+    & td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font: 15px/1.5 system-ui, sans-serif; }
+    /* A value that folds stays on its name's line. */
+    & td[data-label] > details { display: inline-block; max-width: 100%; vertical-align: top; }
+    & td.actions { flex: 0 1 auto; margin-left: auto; }
+    & td.nowrap { white-space: normal; }
+  }
+  /* A list's own. A task's name stands out, and its buttons are a row of four. */
+  .tasks .task-name { font-size: 1.05rem; font-weight: 600; }
+  .tasks .actions { flex-basis: 100%; }
   .tasks .actions > div { grid-template-columns: repeat(4, 1fr); justify-content: stretch; margin-top: 0.25rem; }
   .tasks .actions button { padding: 0.5rem 0.25rem; }
-}
-/* A run is a card there too: its number, its name and its status, then where and when. The
-   number is the link, so it gets room for a finger. */
-@media (max-width: 52rem) {
-  .runs table, .runs tbody { display: block; }
-  .runs thead { display: none; }
-  .runs tr { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: baseline; padding: 0.8rem 0; border-bottom: 1px solid var(--line); }
-  .runs td { border: 0; padding: 0; min-width: 0; }
+  /* A run starts with its number, its name and its status, then where and when. The number
+     is the link, so it gets room for a finger. */
+  .runs .run-id, .runs td:has(> .status) { flex: none; }
   .runs .run-id a { display: inline-block; min-width: 2.5rem; padding: 0.3rem 0; font-weight: 600; }
   .runs .run-name { flex: 1 1 0; font-weight: 600; }
   .runs .run-name small { font-weight: 400; }
-  .runs .run-repo, .runs .run-times { order: 1; flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
-}
-/* And what a variable means goes under its name, so a task's page is no wider than the
-   screen. */
-@media (max-width: 52rem) {
-  table.variables, table.variables tbody, table.variables tr, table.variables td { display: block; }
-  table.variables td.nowrap { white-space: normal; overflow-wrap: anywhere; }
-  table.variables tr { margin-bottom: 0.35rem; }
+  .runs .run-repo, .runs .run-times { order: 1; }
+  /* An item's two choices share a line. */
+  .watch-items td:has(> select) { flex: none; }
+  /* The variables stay close together, with no line between them. */
+  table.variables tr { gap: 0; padding: 0 0 0.35rem; border: 0; }
 }
 
 /* The dashboard picker and the reports on the selected dashboard. */

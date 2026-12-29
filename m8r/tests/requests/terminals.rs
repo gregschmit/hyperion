@@ -904,6 +904,11 @@ async fn the_pages_open_show_and_close_a_terminal() {
             page.contains(r#"<span class="status running">running</span>"#),
             "{page}"
         );
+        // On a narrow screen a row has no head over it, so these say their columns' names.
+        for label in ["Status", "Created at"] {
+            let cell = format!(r#"<td class="nowrap" data-label="{label}">"#);
+            assert!(page.contains(&cell), "{page}");
+        }
 
         // "Close" ends it, and m8r forgets it. To close it again is no error.
         for _ in 0..2 {

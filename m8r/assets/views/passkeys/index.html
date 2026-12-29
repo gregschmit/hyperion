@@ -20,7 +20,7 @@
   {% for key in passkeys %}
   <tr>
     <td class="message">{{ key.name }}<br><small>Added {{ key.added }}</small></td>
-    <td>{{ key.last_used }}</td>
+    <td data-label="Last used">{{ key.last_used }}</td>
     <td class="actions">
       <form method="post" action="/passkeys/{{ key.id }}/remove" onsubmit="return confirm('Remove this passkey from m8r?')">
         <button class="danger">Remove</button>

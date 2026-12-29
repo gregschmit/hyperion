@@ -58,6 +58,11 @@ async fn repos_are_added_changed_and_removed() {
             page.contains("<th>Path</th><th>URL</th><th>Watchlist items</th><th>Tasks</th>"),
             "{page}"
         );
+        // On a narrow screen a row has no head over it, so each count says its column's name.
+        for label in ["Watchlist items", "Tasks"] {
+            let cell = format!(r#"<td class="nowrap" data-label="{label}">"#);
+            assert_eq!(page.matches(&cell).count(), 2, "{page}");
+        }
         let row = format!(
             r#"name="path" class="mono" value="{src}" form="repo-1" aria-label="Path" required>"#
         );

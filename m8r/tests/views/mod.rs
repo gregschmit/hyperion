@@ -1,5 +1,7 @@
 //! What the pages show.
 
+mod lists;
+
 use chrono::{DateTime, FixedOffset};
 use m8r::views::{duration, markdown::render, run_times, RunTimes};
 

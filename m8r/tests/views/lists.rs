@@ -1,0 +1,130 @@
+//! The lists. A list is a table, and on a narrow screen each of its rows is a card (see the
+//! rule in `assets/static/m8r.css`). A card has no head over it, so a cell whose value
+//! doesn't say what it is has its column's name, in `data-label`.
+
+use std::{fs, path::Path};
+
+const VIEWS: &str = "assets/views";
+
+/// Each template that has a table, with the columns that its cards name. `None`: the table
+/// is no list, because its rows have headings of their own.
+const TABLES: [(&str, Option<&[&str]>); 10] = [
+    (
+        "connections/index.html",
+        Some(&["Scope", "Created at", "Last used at"]),
+    ),
+    ("errors/index.html", Some(&["Created at", "Cleared at"])),
+    ("oauth/authorize.html", None),
+    ("passkeys/index.html", Some(&["Last used"])),
+    ("repos/index.html", Some(&["Watchlist items", "Tasks"])),
+    ("runs/index.html", Some(&[])),
+    ("tasks/form.html", Some(&[])),
+    ("tasks/index.html", Some(&["Enabled", "Category", "When"])),
+    ("terminals/index.html", Some(&["Status", "Created at"])),
+    ("watchlist/index.html", Some(&[])),
+];
+
+/// The templates under `folder`, as `TABLES` names them.
+fn templates(folder: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            templates(&path, found);
+        } else {
+            let name = path.strip_prefix(VIEWS).unwrap();
+            found.push(name.to_str().unwrap().to_string());
+        }
+    }
+}
+
+/// The template's table: all of it, from its opening tag to its closing tag.
+fn table(name: &str) -> String {
+    let page = fs::read_to_string(Path::new(VIEWS).join(name)).unwrap();
+    assert_eq!(page.matches("<table").count(), 1, "{name}");
+    let (_, rest) = page.split_once("<table").unwrap();
+    rest.split_once("</table>").unwrap().0.to_string()
+}
+
+/// The opening tags of `tag` in `html`: what each has between its name and its `>`.
+fn tags<'a>(html: &'a str, tag: &str) -> Vec<&'a str> {
+    html.split(&format!("<{tag}"))
+        .skip(1)
+        .filter(|rest| rest.starts_with([' ', '>']))
+        .map(|rest| rest.split_once('>').unwrap().0)
+        .collect()
+}
+
+/// The value of an attribute of an opening tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let (_, rest) = tag.split_once(&format!(" {name}=\""))?;
+    Some(rest.split_once('"').unwrap().0)
+}
+
+#[test]
+fn every_table_of_the_pages_is_a_list_or_has_row_headings() {
+    let mut found = Vec::new();
+    templates(Path::new(VIEWS), &mut found);
+    found.retain(|name| {
+        let page = fs::read_to_string(Path::new(VIEWS).join(name)).unwrap();
+        page.contains("<table")
+    });
+    found.sort();
+    // A new table gets a line in `TABLES`, which says what its cards name.
+    assert_eq!(found, TABLES.map(|(name, _)| name));
+
+    let styles = fs::read_to_string("assets/static/m8r.css").unwrap();
+    for (name, labels) in TABLES {
+        let table = table(name);
+        let row_headings = tags(&table, "th")
+            .iter()
+            .filter(|th| attribute(th, "scope") == Some("row"))
+            .count();
+        if labels.is_some() {
+            assert_eq!(row_headings, 0, "{name}");
+        } else {
+            // A table of names and values stays a table on every screen: each row starts
+            // with its heading, and no cell needs another name.
+            assert_eq!(row_headings, tags(&table, "tr").len(), "{name}");
+            assert!(!table.contains("data-label"), "{name}");
+        }
+        // A table has no class that the stylesheet doesn't know.
+        let opening = table.split_once('>').unwrap().0;
+        for class in attribute(opening, "class")
+            .iter()
+            .flat_map(|all| all.split(' '))
+        {
+            assert!(styles.contains(&format!(".{class} ")), "{name}: {class}");
+        }
+    }
+}
+
+#[test]
+fn a_card_names_the_columns_whose_values_need_it() {
+    for (name, labels) in TABLES {
+        let Some(labels) = labels else { continue };
+        let table = table(name);
+        // The head row, and the row that the template writes for each item.
+        let mut rows = table.split("<tr").skip(1);
+        let heads: Vec<&str> = if table.contains("<th") {
+            let head = rows.next().unwrap();
+            let names = head.split("</th>").filter_map(|th| th.split_once("<th"));
+            names.map(|(_, th)| th.split_once('>').unwrap().1).collect()
+        } else {
+            Vec::new()
+        };
+        let row = rows.find(|row| !row.contains("colspan")).unwrap();
+        let cells = tags(row, "td");
+        if !heads.is_empty() {
+            assert_eq!(cells.len(), heads.len(), "{name}");
+        }
+        // A name is the column's: what the card says is what the head says.
+        let mut named = Vec::new();
+        for (at, cell) in cells.iter().enumerate() {
+            if let Some(label) = attribute(cell, "data-label") {
+                assert_eq!(label, heads[at], "{name}");
+                named.push(label);
+            }
+        }
+        assert_eq!(named, labels, "{name}");
+    }
+}

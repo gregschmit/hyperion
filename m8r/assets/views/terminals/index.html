@@ -26,8 +26,8 @@
   <tr>
     <td><a href="/terminals/{{ terminal.id }}">{{ terminal.id }}</a></td>
     <td><a href="/terminals/{{ terminal.id }}">{{ terminal.name }}</a>{% if terminal.command %}<br><small class="mono">{{ terminal.command }}</small>{% endif %}</td>
-    <td class="nowrap"><span class="status {{ terminal.status }}">{{ terminal.status }}</span>{% if terminal.end %}<br><small>{{ terminal.end }}</small>{% endif %}</td>
-    <td class="nowrap">{{ terminal.created_at }}</td>
+    <td class="nowrap" data-label="Status"><span class="status {{ terminal.status }}">{{ terminal.status }}</span>{% if terminal.end %}<br><small>{{ terminal.end }}</small>{% endif %}</td>
+    <td class="nowrap" data-label="Created at">{{ terminal.created_at }}</td>
     <td class="actions">
       <form method="post" action="/terminals/{{ terminal.id }}/close"><button class="danger">Close</button></form>
     </td>
