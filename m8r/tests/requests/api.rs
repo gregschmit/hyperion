@@ -375,7 +375,7 @@ async fn repos_are_listed_added_changed_and_removed() {
         assert_eq!(
             answer(&res),
             bad_request(&format!(
-                "\"{tests}\" is in use: by 1 watchlist items and 0 schedules. Take them off it \
+                "\"{tests}\" is in use: by 1 watchlist items and 0 tasks. Take them off it \
                  first."
             ))
         );
@@ -399,9 +399,9 @@ async fn repos_are_listed_added_changed_and_removed() {
 
 #[tokio::test]
 #[serial]
-async fn schedules_are_listed_added_changed_run_and_removed() {
+async fn tasks_are_listed_added_changed_run_and_removed() {
     with_token(|request, ctx, token| async move {
-        let schedules = "/api/schedules";
+        let tasks = "/api/tasks";
         let here = std::env::current_dir().unwrap();
         let here = here.to_string_lossy();
         // Its repos are ones that m8r has, by their clones' paths. They and its times are
@@ -410,7 +410,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         let in_src = support::repo(&ctx.db, &src, "").await;
         let in_tests = support::repo(&ctx.db, &tests, "").await;
         let res = request
-            .post(schedules)
+            .post(tasks)
             .authorization_bearer(&token)
             .json(
                 &json!({ "name": "review", "category": REQUESTS, "max_items": 50,
@@ -420,7 +420,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             .await;
         let (status, added) = answer(&res);
         assert_eq!(status, 200, "{added}");
-        // The times are in words, and the next one is a moment. A new schedule is enabled.
+        // The times are in words, and the next one is a moment. A new task is enabled.
         let next = added["next"].as_str().unwrap().to_string();
         assert!(next.ends_with('Z') && next.len() == 20, "{next}");
         assert_eq!(
@@ -439,10 +439,10 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
                 "next": next,
             })
         );
-        let res = request.get(schedules).authorization_bearer(&token).await;
+        let res = request.get(tasks).authorization_bearer(&token).await;
         assert_eq!(answer(&res), (200, json!([added.clone()])));
         let res = request
-            .get(&format!("{schedules}/1"))
+            .get(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), (200, added));
@@ -456,7 +456,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             (
                 json!({ "name": "review", "repos": [src], "when": ["every day at 6:00"],
                 "command": "claude -p" }),
-                "There's already a schedule \"review\".".to_string(),
+                "There's already a task \"review\".".to_string(),
             ),
             (
                 json!({ "name": "triage", "repos": [here], "when": ["every day at 6:00"],
@@ -465,7 +465,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             ),
         ] {
             let res = request
-                .post(schedules)
+                .post(tasks)
                 .authorization_bearer(&token)
                 .json(&body)
                 .await;
@@ -475,7 +475,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         for (body, why) in [
             (
                 json!({"action":"typo"}),
-                "A schedule's action must be all, triage, review, work or blank.",
+                "A task's action must be all, triage, review, work or blank.",
             ),
             (json!({"action": "triage"}), "Only issues can be triaged."),
             (
@@ -488,7 +488,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             ),
         ] {
             let res = request
-                .patch(&format!("{schedules}/1"))
+                .patch(&format!("{tasks}/1"))
                 .authorization_bearer(&token)
                 .json(&body)
                 .await;
@@ -496,7 +496,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         }
         for action in ["review", "work", "", "all"] {
             let res = request
-                .patch(&format!("{schedules}/1"))
+                .patch(&format!("{tasks}/1"))
                 .authorization_bearer(&token)
                 .json(&json!({"action":action, "enabled":true}))
                 .await;
@@ -506,7 +506,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         // A change names only what changes. A blank category is no items. A list of one can
         // be text, and so can a longer one, with a line for each.
         let res = request
-            .patch(&format!("{schedules}/1"))
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .json(&json!({ "when": "every 12 hours", "category": "" }))
             .await;
@@ -529,7 +529,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             )
         );
         let res = request
-            .patch(&format!("{schedules}/1"))
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .json(&json!({ "repos": tests, "max_items": 0, "name": "evenings" }))
             .await;
@@ -539,7 +539,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             (&json!([tests]), &json!(0), &json!("evenings"))
         );
         let res = request
-            .patch(&format!("{schedules}/1"))
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .json(&json!({ "repos": format!("{tests}\n{src}") }))
             .await;
@@ -549,7 +549,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             let (request, token) = (&request, token.clone());
             async move {
                 let res = request
-                    .patch(&format!("{schedules}/1"))
+                    .patch(&format!("{tasks}/1"))
                     .authorization_bearer(&token)
                     .json(&json!({ "enabled": enabled }))
                     .await;
@@ -565,16 +565,16 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         assert_eq!(on["enabled"], json!(true));
         assert!(on["next"].is_string(), "{on}");
         let res = request
-            .patch(&format!("{schedules}/1"))
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .json(&json!({ "repos": [] }))
             .await;
         assert_eq!(
             answer(&res),
-            bad_request("Say which repos the schedule runs in.")
+            bad_request("Say which repos the task runs in.")
         );
         let res = request
-            .patch(&format!("{schedules}/1"))
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .json(&json!({ "prompt": "{{ nope }}" }))
             .await;
@@ -586,7 +586,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         // "Run now": the answer is the runs that wait, one for each repo, and again the same
         // ones.
         let res = request
-            .post(&format!("{schedules}/1/run"))
+            .post(&format!("{tasks}/1/run"))
             .authorization_bearer(&token)
             .await;
         let (status, runs) = answer(&res);
@@ -598,7 +598,7 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             .map(|run| {
                 (
                     &run["id"],
-                    &run["schedule_id"],
+                    &run["task_id"],
                     &run["name"],
                     &run["repo_id"],
                     &run["repo"],
@@ -633,12 +633,12 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
             ]
         );
         let res = request
-            .post(&format!("{schedules}/1/run"))
+            .post(&format!("{tasks}/1/run"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), (200, runs));
 
-        // A repo that a schedule runs in stays.
+        // A repo that a task runs in stays.
         let res = request
             .delete(&format!("/api/repos/{}", in_src.id))
             .authorization_bearer(&token)
@@ -646,27 +646,86 @@ async fn schedules_are_listed_added_changed_run_and_removed() {
         assert_eq!(
             answer(&res),
             bad_request(&format!(
-                "\"{src}\" is in use: by 0 watchlist items and 1 schedules. Take them off it \
+                "\"{src}\" is in use: by 0 watchlist items and 1 tasks. Take them off it \
                  first."
             ))
         );
 
+        // One of its runs starts, and the other waits.
+        let first = m8r::models::runs::Model::find(&ctx.db, 1).await.unwrap();
+        start(&ctx.db, first, "The prompt.").await;
         let res = request
-            .delete(&format!("{schedules}/1"))
+            .delete(&format!("{tasks}/1"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), (200, json!({})));
         let res = request
-            .post(&format!("{schedules}/1/run"))
+            .post(&format!("{tasks}/1/run"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), not_found());
-        // The run stays in the history, with no schedule.
+        // The run that had started stays in the history, with no task. The one that waited
+        // went with its task.
         let res = request
             .get("/api/runs/1")
             .authorization_bearer(&token)
             .await;
-        assert_eq!(res.json::<Value>()["schedule_id"], json!(null));
+        let (status, kept) = answer(&res);
+        assert_eq!(
+            (status, &kept["status"], &kept["task_id"]),
+            (200, &json!("running"), &json!(null))
+        );
+        let res = request
+            .get("/api/runs/2")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(answer(&res), not_found());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_task_with_no_times_runs_when_the_api_asks() {
+    with_token(|request, ctx, token| async move {
+        let here = std::env::current_dir().unwrap();
+        let repo = support::repo(&ctx.db, &here.to_string_lossy(), "").await;
+        // A task needs no `when`. Without one it's on, and it has no next time.
+        let res = request
+            .post("/api/tasks")
+            .authorization_bearer(&token)
+            .json(&json!({ "name": "deploy", "repos": [repo.path], "command": "cat" }))
+            .await;
+        let (status, added) = answer(&res);
+        assert_eq!(status, 200, "{added}");
+        assert_eq!(
+            (&added["when"], &added["next"], &added["enabled"]),
+            (&json!([]), &json!(null), &json!(true))
+        );
+
+        // It runs when it's asked to.
+        let res = request
+            .post("/api/tasks/1/run")
+            .authorization_bearer(&token)
+            .await;
+        let (status, runs) = answer(&res);
+        assert_eq!(status, 200, "{runs}");
+        assert_eq!(
+            (&runs[0]["task_id"], &runs[0]["name"], &runs[0]["status"]),
+            (&json!(1), &json!("deploy"), &json!("queued"))
+        );
+
+        // It can get times, and lose them again.
+        for (when, has_next) in [(json!(["every day at 9:00"]), true), (json!([]), false)] {
+            let res = request
+                .patch("/api/tasks/1")
+                .authorization_bearer(&token)
+                .json(&json!({ "when": when }))
+                .await;
+            let (status, changed) = answer(&res);
+            assert_eq!(status, 200, "{changed}");
+            assert_eq!(changed["next"].is_string(), has_next, "{changed}");
+        }
     })
     .await;
 }

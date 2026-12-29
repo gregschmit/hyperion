@@ -7,7 +7,7 @@ use m8r::{
     models::{
         errors,
         runs::{self, Status},
-        schedules::{self, parse, Changes, Items, Params},
+        tasks::{self, parse, Changes, Items, Params},
         watchlist_items::Category,
     },
     prompts,
@@ -52,7 +52,7 @@ fn chicago(day: i8, hour: i8, minute: i8, second: i8) -> Zoned {
 }
 
 #[test]
-fn a_schedule_says_when_in_words() {
+fn a_task_says_when_in_words() {
     assert_eq!(read("every weekday at 6:00"), "every weekday at 06:00");
     assert_eq!(
         read("  Every Monday, Thursday at 9:00, 15:00 "),
@@ -113,7 +113,7 @@ fn a_time_that_m8r_cannot_read_says_where_it_went_wrong() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_names_a_repo_by_its_clones_path_however_it_is_written() {
+async fn a_task_names_a_repo_by_its_clones_path_however_it_is_written() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     // A clone that's there, written from the home directory.
@@ -128,16 +128,16 @@ async fn a_schedule_names_a_repo_by_its_clones_path_however_it_is_written() {
     };
     let repo = support::repo(db, &format!("~/{}", inside.display()), "").await;
 
-    // The schedule names it by its full path, and it's that repo.
-    let made = schedules::Model::create(db, &params("triage", &here(), "every day at 9:00")).await;
-    let (schedule, repos) = made.unwrap().unwrap();
+    // The task names it by its full path, and it's that repo.
+    let made = tasks::Model::create(db, &params("triage", &here(), "every day at 9:00")).await;
+    let (task, repos) = made.unwrap().unwrap();
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].id, repo.id);
-    assert_eq!(schedule.repos(db).await.unwrap()[0].path, repo.path);
+    assert_eq!(task.repos(db).await.unwrap()[0].path, repo.path);
 }
 
 #[test]
-fn a_new_schedule_starts_with_the_agents_command_and_m8rs_parts_in_its_prompt() {
+fn a_new_task_starts_with_the_agents_command_and_m8rs_parts_in_its_prompt() {
     let starter = Params::starter("claude -p --model opus");
     assert_eq!(starter.name, "");
     assert_eq!(starter.command, "claude -p --model opus");
@@ -147,7 +147,7 @@ fn a_new_schedule_starts_with_the_agents_command_and_m8rs_parts_in_its_prompt() 
 }
 
 #[test]
-fn a_schedule_takes_all_items_a_categorys_or_none() {
+fn a_task_takes_all_items_a_categorys_or_none() {
     assert_eq!(
         Items::CHOICES.map(Items::as_str),
         ["", "all", "issues", "pull/merge requests"]
@@ -163,13 +163,13 @@ fn a_schedule_takes_all_items_a_categorys_or_none() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
+async fn a_task_needs_a_name_a_repo_and_a_command() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let here = repo_here(db).await;
     let saved = |params: Params| async move {
-        let made = schedules::Model::create(db, &params).await;
-        made.unwrap().map(|(schedule, _)| schedule)
+        let made = tasks::Model::create(db, &params).await;
+        made.unwrap().map(|(task, _)| task)
     };
 
     assert!(saved(params("triage", &here, "0 6 * * 1-5")).await.is_ok());
@@ -180,13 +180,13 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
     // A name is what you call it, and it's the only one of that name.
     assert_eq!(
         saved(params(" ", &here, "0 6 * * 1-5")).await.unwrap_err(),
-        "Give the schedule a name."
+        "Give the task a name."
     );
     assert_eq!(
         saved(params(" triage ", &here, "0 6 * * 1-5"))
             .await
             .unwrap_err(),
-        "There's already a schedule \"triage\"."
+        "There's already a task \"triage\"."
     );
 
     // A repo is one that m8r has.
@@ -194,7 +194,7 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
         saved(params("deploy", " ", "0 6 * * 1-5"))
             .await
             .unwrap_err(),
-        "Say which repos the schedule runs in."
+        "Say which repos the task runs in."
     );
     assert_eq!(
         saved(params("deploy", "/no/such/clone", "0 6 * * 1-5"))
@@ -209,18 +209,15 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
         .unwrap_err()
         .ends_with("isn't one of m8r's repos. Add it to the repos first."));
 
+    // A time is one that m8r can read. It needs none: see the task with no times, below.
     assert!(saved(params("deploy", &here, "at six")).await.is_err());
-    assert_eq!(
-        saved(params("deploy", &here, " \n")).await.unwrap_err(),
-        "Say when the schedule runs, such as every weekday at 06:00."
-    );
     let no_command = Params {
         command: "  ".to_string(),
         ..params("deploy", &here, "0 6 * * 1-5")
     };
     assert_eq!(
         saved(no_command).await.unwrap_err(),
-        "Say which command the schedule runs."
+        "Say which command the task runs."
     );
 
     // It takes every item of its repo, a category's, or none: then its runs get no items.
@@ -230,20 +227,17 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
         max_items,
         ..params(name, &here, "every day at 9:00")
     };
-    let schedule = saved(review("review", REQUESTS, 50)).await.unwrap();
-    assert_eq!(schedule.items(), Items::Of(Category::Requests));
-    assert_eq!(
-        (schedule.category.as_str(), schedule.max_items()),
-        (REQUESTS, 50)
-    );
-    let schedule = saved(review("everything", " all ", 0)).await.unwrap();
-    assert_eq!((schedule.items(), schedule.max_items()), (Items::All, 0));
-    let schedule = saved(review("nothing", " ", 0)).await.unwrap();
-    assert_eq!(schedule.items(), Items::None);
+    let task = saved(review("review", REQUESTS, 50)).await.unwrap();
+    assert_eq!(task.items(), Items::Of(Category::Requests));
+    assert_eq!((task.category.as_str(), task.max_items()), (REQUESTS, 50));
+    let task = saved(review("everything", " all ", 0)).await.unwrap();
+    assert_eq!((task.items(), task.max_items()), (Items::All, 0));
+    let task = saved(review("nothing", " ", 0)).await.unwrap();
+    assert_eq!(task.items(), Items::None);
     assert!(saved(review("epics", "Epic", 0))
         .await
         .unwrap_err()
-        .starts_with("A schedule's category is all, issues or pull/merge requests"));
+        .starts_with("A task's category is all, issues or pull/merge requests"));
 
     // Its prompt compiles with what a run would get.
     let prompted = |name: &str, prompt: &str| Params {
@@ -257,11 +251,11 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
         broken.starts_with("The prompt doesn't compile."),
         "{broken}"
     );
-    let names: Vec<String> = schedules::Model::list(db)
+    let names: Vec<String> = tasks::Model::list(db)
         .await
         .unwrap()
         .into_iter()
-        .map(|(schedule, _)| schedule.name)
+        .map(|(task, _)| task.name)
         .collect();
     // By name.
     assert_eq!(
@@ -280,7 +274,7 @@ async fn a_schedule_needs_a_name_a_repo_a_time_and_a_command() {
 
 #[tokio::test]
 #[serial]
-async fn a_change_to_a_schedule_keeps_what_it_does_not_name() {
+async fn a_change_to_a_task_keeps_what_it_does_not_name() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let here = repo_here(&ctx.db).await;
@@ -290,7 +284,7 @@ async fn a_change_to_a_schedule_keeps_what_it_does_not_name() {
         max_items: 5,
         ..params("triage", &here, "every day at 9:00")
     };
-    let (schedule, _) = schedules::Model::create(&ctx.db, &asked)
+    let (task, _) = tasks::Model::create(&ctx.db, &asked)
         .await
         .unwrap()
         .unwrap();
@@ -301,7 +295,7 @@ async fn a_change_to_a_schedule_keeps_what_it_does_not_name() {
         when: Some("0 7 * * *".into()),
         ..Changes::default()
     };
-    let (changed, repos) = schedules::Model::change(&ctx.db, schedule.id, moved)
+    let (changed, repos) = tasks::Model::change(&ctx.db, task.id, moved)
         .await
         .unwrap()
         .unwrap();
@@ -330,7 +324,7 @@ async fn a_change_to_a_schedule_keeps_what_it_does_not_name() {
         max_items: Some(0),
         ..Changes::default()
     };
-    let (changed, _) = schedules::Model::change(&ctx.db, schedule.id, every)
+    let (changed, _) = tasks::Model::change(&ctx.db, task.id, every)
         .await
         .unwrap()
         .unwrap();
@@ -342,36 +336,36 @@ async fn a_change_to_a_schedule_keeps_what_it_does_not_name() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_is_due_for_the_whole_minute_of_its_time_on_the_servers_clock() {
+async fn a_task_is_due_for_the_whole_minute_of_its_time_on_the_servers_clock() {
     let boot = boot_test::<App>().await.unwrap();
     let here = repo_here(&boot.app_context.db).await;
     let mut asked = params("review", &here, "30  6 * * 1-5");
     asked.command = " claude -p --model opus ".to_string();
-    let (schedule, _) = schedules::Model::create(&boot.app_context.db, &asked)
+    let (task, _) = tasks::Model::create(&boot.app_context.db, &asked)
         .await
         .unwrap()
         .unwrap();
     // Kept as hron writes it, so the page shows how m8r read it.
-    assert_eq!(schedule.when, "every weekday at 06:30");
-    assert_eq!(schedule.command, "claude -p --model opus");
+    assert_eq!(task.when, "every weekday at 06:30");
+    assert_eq!(task.command, "claude -p --model opus");
 
     // A tick starts some seconds into its minute.
-    assert!(schedule.is_due(&chicago(16, 6, 30, 0)));
-    assert!(schedule.is_due(&chicago(16, 6, 30, 42)));
-    assert!(!schedule.is_due(&chicago(16, 6, 31, 0)));
-    assert!(!schedule.is_due(&chicago(16, 18, 30, 0)));
+    assert!(task.is_due(&chicago(16, 6, 30, 0)));
+    assert!(task.is_due(&chicago(16, 6, 30, 42)));
+    assert!(!task.is_due(&chicago(16, 6, 31, 0)));
+    assert!(!task.is_due(&chicago(16, 18, 30, 0)));
     let saturday = chicago(14, 6, 30, 0);
-    assert!(!schedule.is_due(&saturday));
+    assert!(!task.is_due(&saturday));
     // The clock is the server's: on a server in UTC, the same moment is 12:30.
     let utc = chicago(16, 6, 30, 0).in_tz("UTC").unwrap();
-    assert!(!schedule.is_due(&utc));
+    assert!(!task.is_due(&utc));
 
-    assert_eq!(schedule.next(&saturday), Some(chicago(16, 6, 30, 0)));
+    assert_eq!(task.next(&saturday), Some(chicago(16, 6, 30, 0)));
 }
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
+async fn a_task_that_is_not_enabled_starts_nothing_at_its_times() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let (src, tests) = (format!("{}/src", here()), format!("{}/tests", here()));
@@ -379,40 +373,38 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
         support::repo(db, path, "").await;
     }
     let asked = params("triage", &format!("{src}\n{tests}"), "30 6 * * 1-5");
-    let (schedule, _) = schedules::Model::create(db, &asked).await.unwrap().unwrap();
+    let (task, _) = tasks::Model::create(db, &asked).await.unwrap().unwrap();
     let monday = chicago(16, 6, 30, 0);
     let status = |run: &runs::Model| {
         let id = run.id;
         async move { runs::Model::find(db, id).await.ok().map(|run| run.status) }
     };
-    // A new schedule is enabled.
-    assert!(schedule.enabled && schedule.is_due(&monday));
-    assert!(schedule.next(&monday).is_some());
+    // A new task is enabled.
+    assert!(task.enabled && task.is_due(&monday));
+    assert!(task.next(&monday).is_some());
 
     // In one clone its run is in progress, and in the other one waits.
-    let mut queued = queue_all(db, &schedule).await;
+    let mut queued = queue_all(db, &task).await;
     let in_progress = start(db, queued.remove(0), "p").await;
     let waiting = queued.remove(0);
 
     // Off: its time comes and goes. The run that waited is dropped, and the one in progress
     // goes on.
-    let (off, repos) = schedules::Model::switch(db, schedule.id, false)
-        .await
-        .unwrap();
+    let (off, repos) = tasks::Model::switch(db, task.id, false).await.unwrap();
     assert!(!off.enabled && !off.is_due(&monday));
     assert_eq!(off.next(&monday), None);
     assert_eq!(repos.len(), 2);
     assert_eq!(status(&waiting).await, None);
     assert_eq!(status(&in_progress).await.as_deref(), Some("running"));
 
-    // "Run now" is still yours to press. Its runs wait, also when the schedule is saved again
+    // "Run now" is still yours to press. Its runs wait, also when the task is saved again
     // as it is, which is off.
     let asked_for = queue_all(db, &off).await;
     let renamed = Changes {
         name: Some("mornings".to_string()),
         ..Changes::default()
     };
-    let (still_off, _) = schedules::Model::change(db, off.id, renamed)
+    let (still_off, _) = tasks::Model::change(db, off.id, renamed)
         .await
         .unwrap()
         .unwrap();
@@ -427,17 +419,14 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
         enabled: Some(true),
         ..Changes::default()
     };
-    let (on, _) = schedules::Model::change(db, off.id, on)
-        .await
-        .unwrap()
-        .unwrap();
+    let (on, _) = tasks::Model::change(db, off.id, on).await.unwrap().unwrap();
     assert!(on.is_due(&monday));
     let off_with_cat = Changes {
         enabled: Some(false),
         command: Some("cat".to_string()),
         ..Changes::default()
     };
-    let (off, _) = schedules::Model::change(db, on.id, off_with_cat)
+    let (off, _) = tasks::Model::change(db, on.id, off_with_cat)
         .await
         .unwrap()
         .unwrap();
@@ -446,7 +435,7 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
         assert_eq!(status(run).await, None);
     }
 
-    // A schedule that can't be saved as it is can still be turned off, and on: here, its
+    // A task that can't be saved as it is can still be turned off, and on: here, its
     // prompt doesn't compile.
     let mut broken = off.into_active_model();
     broken.prompt = Set("{{ gone }}".to_string());
@@ -455,7 +444,7 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
         name: Some("evenings".to_string()),
         ..Changes::default()
     };
-    let refused = schedules::Model::change(db, broken.id, renamed).await;
+    let refused = tasks::Model::change(db, broken.id, renamed).await;
     assert!(refused
         .unwrap()
         .unwrap_err()
@@ -465,7 +454,7 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
             enabled: Some(enabled),
             ..Changes::default()
         };
-        let (switched, _) = schedules::Model::change(db, broken.id, switch)
+        let (switched, _) = tasks::Model::change(db, broken.id, switch)
             .await
             .unwrap()
             .unwrap();
@@ -475,28 +464,113 @@ async fn a_schedule_that_is_not_enabled_starts_nothing_at_its_times() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_can_name_a_time_zone_of_its_own() {
+async fn a_task_with_no_times_runs_only_when_asked() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let here = repo_here(db).await;
+    // Blank lines say no time.
+    let made = tasks::Model::create(db, &params("deploy", &here, " \r\n\n")).await;
+    let (task, repos) = made.unwrap().unwrap();
+    assert_eq!(task.when, "");
+    assert_eq!(task.times().count(), 0);
+    // It's on, and its time never comes.
+    let monday = chicago(16, 6, 30, 0);
+    assert!(task.enabled && !task.is_due(&monday));
+    assert_eq!(task.next(&monday), None);
+    // Someone asks, and its run waits like any other.
+    let asked_for = runs::Model::queue(db, &task, &repos).await.unwrap();
+    assert_eq!(asked_for[0].status, "queued");
+
+    // It can get times, and lose them again. The run that was asked for waits all along.
+    let timed = Changes {
+        when: Some("30 6 * * 1-5".into()),
+        ..Changes::default()
+    };
+    let (timed, _) = tasks::Model::change(db, task.id, timed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(timed.is_due(&monday));
+    let untimed = Changes {
+        when: Some("".into()),
+        ..Changes::default()
+    };
+    let (untimed, _) = tasks::Model::change(db, task.id, untimed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(untimed.when, "");
+    assert!(!untimed.is_due(&monday));
+    let waits = runs::Model::find(db, asked_for[0].id).await.unwrap();
+    assert_eq!(waits.status, "queued");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_task_that_is_removed_takes_its_queued_runs_and_leaves_its_history() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let (src, tests) = (format!("{}/src", here()), format!("{}/tests", here()));
+    for path in [&src, &tests] {
+        support::repo(db, path, "").await;
+    }
+    let asked = params("triage", &format!("{src}\n{tests}"), "every day at 9:00");
+    let (task, _) = tasks::Model::create(db, &asked).await.unwrap().unwrap();
+    // A run of it is over, one is in progress, and one waits in each clone.
+    let mut queued = queue_all(db, &task).await;
+    let over = start(db, queued.remove(0), "p").await.into_active_model();
+    let over = over.finished(db, Status::Done, "fine".to_string(), String::new());
+    let over = over.await.unwrap();
+    let in_progress = start(db, queued.remove(0), "p").await;
+    let waiting = queue_all(db, &task).await;
+    assert_eq!(waiting.len(), 2);
+    // Another task's run waits too.
+    let other = support::queue(db, "review", &src, "cat").await;
+
+    tasks::Model::remove(db, task.id).await.unwrap();
+
+    // Its runs that waited are gone with it, so no tick starts one of them. The other
+    // task's is as it was.
+    for run in &waiting {
+        assert!(runs::Model::find(db, run.id).await.is_err());
+    }
+    let next: Vec<i64> = runs::Model::next_batch(db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|run| run.id)
+        .collect();
+    assert_eq!(next, [other.id]);
+    // The history keeps the ones that had started, without their task.
+    for (run, status) in [(&over, "done"), (&in_progress, "running")] {
+        let kept = runs::Model::find(db, run.id).await.unwrap();
+        assert_eq!((kept.status.as_str(), kept.task_id), (status, None));
+        assert_eq!(kept.name, "triage");
+    }
+    assert_eq!(runs::Model::find(db, over.id).await.unwrap().output, "fine");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_task_can_name_a_time_zone_of_its_own() {
     let boot = boot_test::<App>().await.unwrap();
     let here = repo_here(&boot.app_context.db).await;
     let asked = params("triage", &here, "every day at 09:00 in America/New_York");
-    let (schedule, _) = schedules::Model::create(&boot.app_context.db, &asked)
+    let (task, _) = tasks::Model::create(&boot.app_context.db, &asked)
         .await
         .unwrap()
         .unwrap();
 
     // 09:00 in New York is 08:00 in Chicago.
-    assert!(schedule.is_due(&chicago(16, 8, 0, 5)));
-    assert!(!schedule.is_due(&chicago(16, 9, 0, 0)));
+    assert!(task.is_due(&chicago(16, 8, 0, 5)));
+    assert!(!task.is_due(&chicago(16, 9, 0, 0)));
     // The next time reads on the server's clock.
-    assert_eq!(
-        schedule.next(&chicago(16, 8, 1, 0)),
-        Some(chicago(17, 8, 0, 0))
-    );
+    assert_eq!(task.next(&chicago(16, 8, 1, 0)), Some(chicago(17, 8, 0, 0)));
 }
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_runs_at_each_of_its_times() {
+async fn a_task_runs_at_each_of_its_times() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let here = repo_here(db).await;
@@ -507,39 +581,39 @@ async fn a_schedule_runs_at_each_of_its_times() {
         &here,
         "every weekday at 6:00, 15:30\r\n\r\n 0 12 * * 6 \r\nEvery weekday at 06:00, 15:30",
     );
-    let (schedule, _) = schedules::Model::create(db, &asked).await.unwrap().unwrap();
+    let (task, _) = tasks::Model::create(db, &asked).await.unwrap().unwrap();
     assert_eq!(
-        schedule.times().collect::<Vec<_>>(),
+        task.times().collect::<Vec<_>>(),
         ["every weekday at 06:00, 15:30", "every saturday at 12:00"]
     );
     assert_eq!(
-        schedule.when,
+        task.when,
         "every weekday at 06:00, 15:30\nevery saturday at 12:00"
     );
 
     // 2026-11-16 is a Monday, and the 14th is the Saturday before it.
-    assert!(schedule.is_due(&chicago(16, 6, 0, 30)));
-    assert!(schedule.is_due(&chicago(16, 15, 30, 0)));
-    assert!(!schedule.is_due(&chicago(16, 12, 0, 0)));
-    assert!(schedule.is_due(&chicago(14, 12, 0, 0)));
-    assert!(!schedule.is_due(&chicago(14, 6, 0, 0)));
+    assert!(task.is_due(&chicago(16, 6, 0, 30)));
+    assert!(task.is_due(&chicago(16, 15, 30, 0)));
+    assert!(!task.is_due(&chicago(16, 12, 0, 0)));
+    assert!(task.is_due(&chicago(14, 12, 0, 0)));
+    assert!(!task.is_due(&chicago(14, 6, 0, 0)));
     // The next time is the first that any of them has.
     assert_eq!(
-        schedule.next(&chicago(14, 6, 0, 0)),
+        task.next(&chicago(14, 6, 0, 0)),
         Some(chicago(14, 12, 0, 0))
     );
     assert_eq!(
-        schedule.next(&chicago(14, 12, 0, 0)),
+        task.next(&chicago(14, 12, 0, 0)),
         Some(chicago(16, 6, 0, 0))
     );
     assert_eq!(
-        schedule.next(&chicago(16, 6, 0, 0)),
+        task.next(&chicago(16, 6, 0, 0)),
         Some(chicago(16, 15, 30, 0))
     );
 
-    // One line that m8r can't read keeps the schedule from being saved, and hron says which.
+    // One line that m8r can't read keeps the task from being saved, and hron says which.
     let bad = params("evenings", &here, "every day at 9:00\nevery day at 6am");
-    let problem = schedules::Model::create(db, &bad).await.unwrap();
+    let problem = tasks::Model::create(db, &bad).await.unwrap();
     assert_eq!(
         problem.unwrap_err(),
         "error: unknown keyword 'am'\n  every day at 6am\n                ^^"
@@ -548,7 +622,7 @@ async fn a_schedule_runs_at_each_of_its_times() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_keeps_each_of_its_repos_once() {
+async fn a_task_keeps_each_of_its_repos_once() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let here = here();
@@ -562,17 +636,17 @@ async fn a_schedule_keeps_each_of_its_repos_once() {
         &format!(" {src} \r\n\r\n{tests}\r\n{src}/"),
         "every day at 9:00",
     );
-    let (schedule, repos) = schedules::Model::create(db, &asked).await.unwrap().unwrap();
+    let (task, repos) = tasks::Model::create(db, &asked).await.unwrap().unwrap();
     let paths = |repos: Vec<m8r::models::repos::Model>| -> Vec<String> {
         repos.into_iter().map(|repo| repo.path).collect()
     };
     assert_eq!(paths(repos), [src.as_str(), tests.as_str()]);
     assert_eq!(
-        paths(schedule.repos(db).await.unwrap()),
+        paths(task.repos(db).await.unwrap()),
         [src.as_str(), tests.as_str()]
     );
     // The list has them too.
-    let listed = schedules::Model::list(db).await.unwrap();
+    let listed = tasks::Model::list(db).await.unwrap();
     assert_eq!(paths(listed[0].1.clone()), [src.as_str(), tests.as_str()]);
 
     // Each one must be a repo of m8r's.
@@ -581,7 +655,7 @@ async fn a_schedule_keeps_each_of_its_repos_once() {
         &format!("{src}\n{here}/migration"),
         "every day at 9:00",
     );
-    let problem = schedules::Model::create(db, &asked).await.unwrap();
+    let problem = tasks::Model::create(db, &asked).await.unwrap();
     assert_eq!(
         problem.unwrap_err(),
         format!("\"{here}/migration\" isn't one of m8r's repos. Add it to the repos first.")
@@ -590,7 +664,7 @@ async fn a_schedule_keeps_each_of_its_repos_once() {
 
 #[tokio::test]
 #[serial]
-async fn a_repo_that_leaves_a_schedule_leaves_nothing_behind() {
+async fn a_repo_that_leaves_a_task_leaves_nothing_behind() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let (src, tests) = (format!("{}/src", here()), format!("{}/tests", here()));
@@ -598,7 +672,7 @@ async fn a_repo_that_leaves_a_schedule_leaves_nothing_behind() {
         support::repo(db, path, "").await;
     }
     let asked = params("triage", &format!("{src}\n{tests}"), "every day at 9:00");
-    let (schedule, _) = schedules::Model::create(db, &asked).await.unwrap().unwrap();
+    let (task, _) = tasks::Model::create(db, &asked).await.unwrap().unwrap();
     let open = || async move {
         let open = errors::Model::open(db).await.unwrap();
         open.into_iter()
@@ -612,29 +686,29 @@ async fn a_repo_that_leaves_a_schedule_leaves_nothing_behind() {
             .unwrap()
     };
     let (in_src, in_tests) = (
-        format!("schedule {} in {src}", schedule.id),
-        format!("schedule {} in {tests}", schedule.id),
+        format!("task {} in {src}", task.id),
+        format!("task {} in {tests}", task.id),
     );
 
     // A run failed in each clone: each has an error of its own.
-    for run in queue_all(db, &schedule).await {
+    for run in queue_all(db, &task).await {
         fail(start(db, run, "p").await).await;
     }
     assert_eq!(open().await, [in_src.as_str(), in_tests.as_str()]);
     // In the second clone, one run is in progress and the next one waits. In the first, one
     // waits.
-    let mut queued = queue_all(db, &schedule).await;
+    let mut queued = queue_all(db, &task).await;
     let in_progress = start(db, queued.remove(1), "p").await;
-    let queued = queue_all(db, &schedule).await;
+    let queued = queue_all(db, &task).await;
     let (waits_in_src, waits_in_tests) = (&queued[0], &queued[1]);
     assert_ne!(waits_in_tests.id, in_progress.id);
 
-    // The schedule drops the second clone.
+    // The task drops the second clone.
     let only_src = Changes {
         repos: Some(src.as_str().into()),
         ..Changes::default()
     };
-    let (schedule, _) = schedules::Model::change(db, schedule.id, only_src)
+    let (task, _) = tasks::Model::change(db, task.id, only_src)
         .await
         .unwrap()
         .unwrap();
@@ -657,12 +731,12 @@ async fn a_repo_that_leaves_a_schedule_leaves_nothing_behind() {
         .unwrap();
     assert!(open().await.is_empty());
 
-    // A schedule that's removed takes its errors with it.
-    for run in queue_all(db, &schedule).await {
+    // A task that's removed takes its errors with it.
+    for run in queue_all(db, &task).await {
         fail(start(db, run, "p").await).await;
     }
     assert_eq!(open().await, [in_src.as_str()]);
-    schedules::Model::remove(db, schedule.id).await.unwrap();
+    tasks::Model::remove(db, task.id).await.unwrap();
     assert!(open().await.is_empty());
     // The list keeps them all.
     assert_eq!(errors::Model::list(db, 10).await.unwrap().len(), 3);

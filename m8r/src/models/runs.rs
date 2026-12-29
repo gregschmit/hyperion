@@ -1,7 +1,7 @@
 pub use super::_entities::runs::{ActiveModel, Column, Entity, Model};
 use loco_rs::prelude::*;
 
-use super::{errors, repos, schedule_repos, schedules};
+use super::{errors, repos, task_repos, tasks};
 
 pub type Runs = Entity;
 
@@ -93,14 +93,14 @@ impl Model {
         Ok(run.is_some_and(|run| run.status == Status::Running.as_str()))
     }
 
-    /// Queue a run of `schedule` in each of `repos`, which are its own, and give them back.
+    /// Queue a run of `task` in each of `repos`, which are its own, and give them back.
     /// Where one already waits, that's the one.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn queue(
         db: &DatabaseConnection,
-        schedule: &schedules::Model,
+        task: &tasks::Model,
         repos: &[repos::Model],
     ) -> ModelResult<Vec<Self>> {
         let txn = db.begin().await?;
@@ -108,7 +108,7 @@ impl Model {
         for repo in repos {
             let waiting = Entity::find()
                 .filter(Column::Status.eq(Status::Queued.as_str()))
-                .filter(Column::ScheduleId.eq(schedule.id))
+                .filter(Column::TaskId.eq(task.id))
                 .filter(Column::RepoId.eq(repo.id))
                 .one(&txn)
                 .await?;
@@ -117,8 +117,8 @@ impl Model {
                 continue;
             }
             let mut run = ActiveModel::new();
-            run.schedule_id = Set(Some(schedule.id));
-            run.copy(schedule, repo);
+            run.task_id = Set(Some(task.id));
+            run.copy(task, repo);
             run.status = Set(Status::Queued.as_str().to_string());
             runs.push(run.insert(&txn).await?);
         }
@@ -126,20 +126,20 @@ impl Model {
         Ok(runs)
     }
 
-    /// Drop the queued runs of schedule `schedule_id` in repos that aren't among `kept`: the
-    /// schedule doesn't run there any more.
+    /// Drop the queued runs of task `task_id` in repos that aren't among `kept`: the task
+    /// doesn't run there any more. With none kept, it has no queued run left.
     ///
     /// # Errors
     /// When the query fails.
     pub async fn unqueue(
-        db: &DatabaseConnection,
-        schedule_id: i64,
+        db: &impl ConnectionTrait,
+        task_id: i64,
         kept: &[repos::Model],
     ) -> ModelResult<()> {
         let kept = kept.iter().map(|repo| repo.id);
         Entity::delete_many()
             .filter(Column::Status.eq(Status::Queued.as_str()))
-            .filter(Column::ScheduleId.eq(schedule_id))
+            .filter(Column::TaskId.eq(task_id))
             .filter(
                 Condition::any()
                     .add(Column::RepoId.is_null())
@@ -163,7 +163,7 @@ impl Model {
     }
 
     /// The runs that start next, together: the one that has waited the longest, and the other
-    /// queued runs of its schedule, which has one for each of its repos.
+    /// queued runs of its task, which has one for each of its repos.
     ///
     /// # Errors
     /// When a query fails.
@@ -171,13 +171,13 @@ impl Model {
         let Some(first) = Self::next(db).await? else {
             return Ok(Vec::new());
         };
-        // Its schedule is gone, so it has no others.
-        let Some(schedule_id) = first.schedule_id else {
+        // It has no task, so it has no others.
+        let Some(task_id) = first.task_id else {
             return Ok(vec![first]);
         };
         Ok(Entity::find()
             .filter(Column::Status.eq(Status::Queued.as_str()))
-            .filter(Column::ScheduleId.eq(schedule_id))
+            .filter(Column::TaskId.eq(task_id))
             .order_by_asc(Column::Id)
             .all(db)
             .await?)
@@ -204,27 +204,27 @@ impl Model {
 }
 
 impl ActiveModel {
-    /// What the history keeps of the run's schedule and of its repo, which can change or go:
-    /// the schedule's name and command, and the path of the repo's clone.
-    fn copy(&mut self, schedule: &schedules::Model, repo: &repos::Model) {
-        self.name = Set(schedule.name.clone());
-        self.command = Set(schedule.command.clone());
+    /// What the history keeps of the run's task and of its repo, which can change or go:
+    /// the task's name and command, and the path of the repo's clone.
+    fn copy(&mut self, task: &tasks::Model, repo: &repos::Model) {
+        self.name = Set(task.name.clone());
+        self.command = Set(task.command.clone());
         self.repo_id = Set(Some(repo.id));
         self.repo = Set(repo.path.clone());
     }
 
-    /// The run starts, with this prompt. It takes its schedule and its repo as they are now.
+    /// The run starts, with this prompt. It takes its task and its repo as they are now.
     ///
     /// # Errors
     /// When the update fails.
     pub async fn started(
         mut self,
         db: &DatabaseConnection,
-        schedule: &schedules::Model,
+        task: &tasks::Model,
         repo: &repos::Model,
         prompt: String,
     ) -> ModelResult<Model> {
-        self.copy(schedule, repo);
+        self.copy(task, repo);
         self.status = Set(Status::Running.as_str().to_string());
         self.prompt = Set(prompt);
         self.started_at = Set(Some(chrono::Utc::now().into()));
@@ -232,7 +232,7 @@ impl ActiveModel {
     }
 
     /// The run is over: `output` is what its command printed, and `error` is why m8r calls it
-    /// failed, if it does. A run that failed raises the error of its schedule in its repo, and
+    /// failed, if it does. A run that failed raises the error of its task in its repo, and
     /// one that went well clears it.
     ///
     /// # Errors
@@ -249,19 +249,19 @@ impl ActiveModel {
         self.error = Set(error);
         self.finished_at = Set(Some(chrono::Utc::now().into()));
         let run = self.update(db).await?;
-        // An error needs a later run that can clear it. A run whose schedule or repo is gone
-        // has none, and neither has one whose schedule left its repo while it ran.
-        let (Some(schedule_id), Some(repo_id)) = (run.schedule_id, run.repo_id) else {
+        // An error needs a later run that can clear it. A run whose task or repo is gone
+        // has none, and neither has one whose task left its repo while it ran.
+        let (Some(task_id), Some(repo_id)) = (run.task_id, run.repo_id) else {
             return Ok(run);
         };
-        let still = schedule_repos::Entity::find_by_id((schedule_id, repo_id))
+        let still = task_repos::Entity::find_by_id((task_id, repo_id))
             .one(db)
             .await?;
         if still.is_none() {
             return Ok(run);
         }
         let repo = repos::Model::find(db, repo_id).await?;
-        let subject = errors::schedule(schedule_id, &repo.path);
+        let subject = errors::task(task_id, &repo.path);
         if status == Status::Failed {
             let message = format!("Run {} ({}) failed: {}", run.id, run.name, run.error);
             errors::Model::raise(db, &subject, &message, Some(run.id)).await?;

@@ -4,7 +4,7 @@ use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
-#[sea_orm(table_name = "schedules")]
+#[sea_orm(table_name = "tasks")]
 pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
@@ -14,20 +14,20 @@ pub struct Model {
     pub name: String,
     pub category: String,
     pub max_items: i64,
-    pub when: String,
     pub command: String,
     #[sea_orm(column_type = "Text")]
     pub prompt: String,
     pub enabled: bool,
     pub action: String,
+    pub when: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(has_many = "super::runs::Entity")]
     Runs,
-    #[sea_orm(has_many = "super::schedule_repos::Entity")]
-    ScheduleRepos,
+    #[sea_orm(has_many = "super::task_repos::Entity")]
+    TaskRepos,
 }
 
 impl Related<super::runs::Entity> for Entity {
@@ -36,17 +36,17 @@ impl Related<super::runs::Entity> for Entity {
     }
 }
 
-impl Related<super::schedule_repos::Entity> for Entity {
+impl Related<super::task_repos::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::ScheduleRepos.def()
+        Relation::TaskRepos.def()
     }
 }
 
 impl Related<super::repos::Entity> for Entity {
     fn to() -> RelationDef {
-        super::schedule_repos::Relation::Repos.def()
+        super::task_repos::Relation::Repos.def()
     }
     fn via() -> Option<RelationDef> {
-        Some(super::schedule_repos::Relation::Schedules.def().rev())
+        Some(super::task_repos::Relation::Tasks.def().rev())
     }
 }

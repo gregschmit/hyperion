@@ -1,41 +1,44 @@
 use std::fs::{self, File};
 
-use loco_rs::{boot::run_task, prelude::*, task};
+use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
-    models::{errors, runs, schedules, watchlist_items},
+    models::{errors, runs, tasks, watchlist_items},
     settings::Settings,
 };
 use serial_test::serial;
 
 use crate::{
     stream::{STEPS, STREAM},
-    support::{
-        self, queue_all, queue_one, schedule, schedule_params, start, watch, Sandbox, GH, REQUESTS,
-    },
+    support::{self, queue_all, queue_one, start, task, task_params, watch, Sandbox, GH, REQUESTS},
 };
 
 async fn tick(ctx: &AppContext) {
-    run_task::<App>(ctx, Some(&"tick".to_string()), &task::Vars::default())
-        .await
-        .unwrap();
+    // Loco's command-line task, by its path: `task` alone is one of m8r's here.
+    run_task::<App>(
+        ctx,
+        Some(&"tick".to_string()),
+        &loco_rs::task::Vars::default(),
+    )
+    .await
+    .unwrap();
 }
 
-/// Queue a run of a new schedule in the sandbox's repo: the agent's command, with `prompt`.
+/// Queue a run of a new task in the sandbox's repo: the agent's command, with `prompt`.
 /// The first one is called `triage`, and each later one has a name of its own.
 async fn queue(ctx: &AppContext, sandbox: &Sandbox, prompt: &str) -> runs::Model {
-    let made = schedules::Entity::find().count(&ctx.db).await.unwrap();
+    let made = tasks::Entity::find().count(&ctx.db).await.unwrap();
     let name = match made {
         0 => "triage".to_string(),
         made => format!("triage {}", made + 1),
     };
-    let params = schedules::Params {
+    let params = tasks::Params {
         name,
         command: Settings::from_context(ctx).unwrap().agent,
-        ..schedule_params(&sandbox.repo(), prompt)
+        ..task_params(&sandbox.repo(), prompt)
     };
-    let schedule = schedule(ctx, &params).await;
-    queue_one(&ctx.db, &schedule).await
+    let task = task(ctx, &params).await;
+    queue_one(&ctx.db, &task).await
 }
 
 /// The clone at `dir` as one of m8r's repos, with the project at `url`.
@@ -80,17 +83,17 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     watch(&ctx, "https://github.com/o/r/issues/1").await;
     watch(&ctx, "https://github.com/o/r/pull/2").await;
     watch(&ctx, "https://git.example.com/g/p/-/merge_requests/3").await;
-    // A review of the PRs/MRs: the schedule's category says which of its repo's items its
+    // A review of the PRs/MRs: the task's category says which of its repo's items its
     // prompt gets.
-    let params = schedules::Params {
+    let params = tasks::Params {
         name: "review".to_string(),
         category: REQUESTS.to_string(),
-        ..schedule_params(
+        ..task_params(
             &sandbox.repo(),
             "{{ m8r_prompt }}\n\nReview these:\n{{ watchlist }}",
         )
     };
-    let reviews = schedule(&ctx, &params).await;
+    let reviews = task(&ctx, &params).await;
     let run = queue_one(&ctx.db, &reviews).await;
     let elsewhere = sandbox.another_repo("elsewhere");
     let later = support::queue(&ctx.db, "triage", &elsewhere.to_string_lossy(), "cat").await;
@@ -118,7 +121,7 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     // The file that held what the run printed while it was in progress is gone.
     let printed = Settings::from_context(&ctx).unwrap().output_file(run.id);
     assert!(!printed.exists());
-    // One schedule for each tick: the next one's run waits for the next tick.
+    // One task for each tick: the next one's run waits for the next tick.
     assert_eq!(
         runs::Model::find(&ctx.db, later.id).await.unwrap().status,
         "queued"
@@ -163,7 +166,7 @@ added() { printf '%s\n' "$add" | sed -e "s|\"URL\"|\"$1\"|"; }
 eval "$(added https://github.com/o/r/pull/9)" > /dev/null
 echo "elsewhere: $(eval "$(added https://github.com/o/unknown/pull/1)")"
 
-echo "schedules: $(curl -sS -o /dev/null -w '%{http_code}' "$M8R_URL/api/schedules" -H "Authorization: Bearer $M8R_TOKEN")"
+echo "tasks: $(curl -sS -o /dev/null -w '%{http_code}' "$M8R_URL/api/tasks" -H "Authorization: Bearer $M8R_TOKEN")"
 printf '%s %s' "$M8R_URL" "$M8R_TOKEN" > left-by-the-run
 "#;
 
@@ -191,12 +194,12 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
         .unwrap()
         .unwrap();
     let other = watch(&ctx, "https://git.example.com/g/p/-/merge_requests/3").await;
-    let params = schedules::Params {
+    let params = tasks::Params {
         command: "keeper".into(),
-        category: schedules::Items::All.as_str().into(),
-        ..schedule_params(&sandbox.repo(), "{{ m8r_prompt }}")
+        category: tasks::Items::All.as_str().into(),
+        ..task_params(&sandbox.repo(), "{{ m8r_prompt }}")
     };
-    let keeper = schedule(&ctx, &params).await;
+    let keeper = task(&ctx, &params).await;
     let run = queue_one(&ctx.db, &keeper).await;
 
     tick(&ctx).await;
@@ -220,8 +223,8 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
         "{}",
         run.output
     );
-    // Its token cannot change schedules.
-    assert!(run.output.ends_with("schedules: 403\n"), "{}", run.output);
+    // Its token cannot change tasks.
+    assert!(run.output.ends_with("tasks: 403\n"), "{}", run.output);
     // The prompt, which the run's page shows, holds neither the address nor the token.
     assert!(!run.prompt.contains("http://127.0.0.1"), "{}", run.prompt);
     assert!(!run.prompt.contains("eyJ"), "{}", run.prompt);
@@ -329,14 +332,15 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
         run.error
     };
 
-    // The schedule went while its run waited.
+    // The run waits with no task: "Remove" takes a task's queued runs with it, so the task's
+    // row went another way.
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    schedules::Model::remove(&ctx.db, run.schedule_id.unwrap())
-        .await
-        .unwrap();
+    let mut alone = run.clone().into_active_model();
+    alone.task_id = Set(None);
+    alone.update(&ctx.db).await.unwrap();
     assert_eq!(
         failed(ctx.clone(), run).await,
-        "The run's schedule was removed before the run started."
+        "The run's task was removed before the run started."
     );
 
     // The clone is gone.
@@ -359,7 +363,7 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
     // The prompt doesn't compile. m8r checks one when it saves it, so this one came another
     // way.
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    let found = schedules::Model::find(&ctx.db, run.schedule_id.unwrap()).await;
+    let found = tasks::Model::find(&ctx.db, run.task_id.unwrap()).await;
     let mut broken = found.unwrap().0.into_active_model();
     broken.prompt = Set("{{ gone }}".to_string());
     broken.update(&ctx.db).await.unwrap();
@@ -369,21 +373,23 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
 
 #[tokio::test]
 #[serial]
-async fn a_tick_queues_the_schedules_that_are_due() {
+async fn a_tick_queues_the_tasks_that_are_due() {
     let boot = boot_test::<App>().await.unwrap();
-    let sandbox = Sandbox::new("tick-schedules");
+    let sandbox = Sandbox::new("tick-tasks");
     let ctx = sandbox.context(&boot.app_context, "cat");
-    // One that's due every minute, and one whose only time is long gone.
+    // One that's due every minute, one whose only time is long gone, and one with no times,
+    // which runs only when asked.
     for (name, when) in [
         ("triage", "every minute"),
         ("review", "on 2001-01-01 at 00:00"),
+        ("deploy", ""),
     ] {
-        let params = schedules::Params {
+        let params = tasks::Params {
             name: name.to_string(),
             when: when.into(),
-            ..schedule_params(&sandbox.repo(), "Go.")
+            ..task_params(&sandbox.repo(), "Go.")
         };
-        schedule(&ctx, &params).await;
+        task(&ctx, &params).await;
     }
 
     tick(&ctx).await;
@@ -398,18 +404,18 @@ async fn a_tick_queues_the_schedules_that_are_due() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedule_that_is_not_enabled_runs_only_when_asked() {
+async fn a_task_that_is_not_enabled_runs_only_when_asked() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-not-enabled");
     let ctx = sandbox.context(&boot.app_context, "cat");
-    let params = schedules::Params {
+    let params = tasks::Params {
         when: "every minute".into(),
         enabled: false,
-        ..schedule_params(&sandbox.repo(), "Go.")
+        ..task_params(&sandbox.repo(), "Go.")
     };
-    let off = schedule(&ctx, &params).await;
+    let off = task(&ctx, &params).await;
 
-    // Its time comes every minute, and nothing starts. m8r has a schedule, so nothing is
+    // Its time comes every minute, and nothing starts. m8r has a task, so nothing is
     // wrong either.
     tick(&ctx).await;
     assert!(runs::Model::recent(&ctx.db, 10).await.unwrap().is_empty());
@@ -428,13 +434,13 @@ async fn a_schedule_that_is_not_enabled_runs_only_when_asked() {
 
 #[tokio::test]
 #[serial]
-async fn a_schedules_error_lasts_until_its_next_run_goes_well() {
+async fn a_tasks_error_lasts_until_its_next_run_goes_well() {
     let boot = boot_test::<App>().await.unwrap();
-    let sandbox = Sandbox::new("tick-schedule-error");
+    let sandbox = Sandbox::new("tick-task-error");
     // The command isn't there yet: the developer still has to install it.
     let ctx = sandbox.context(&boot.app_context, "claude -p");
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    let (schedule, _) = schedules::Model::find(&ctx.db, run.schedule_id.unwrap())
+    let (task, _) = tasks::Model::find(&ctx.db, run.task_id.unwrap())
         .await
         .unwrap();
     let repo = sandbox.repo();
@@ -444,12 +450,12 @@ async fn a_schedules_error_lasts_until_its_next_run_goes_well() {
     let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "failed");
     assert_eq!(run.error, "the command wasn't found (exit status 127)");
-    // The run that failed raised the error of its schedule in its repo, which leads to the run.
+    // The run that failed raised the error of its task in its repo, which leads to the run.
     let raised = open(ctx.clone()).await;
     assert_eq!(raised.len(), 1);
     assert_eq!(
         raised[0].subject,
-        format!("schedule {} in {}", schedule.id, repo.display())
+        format!("task {} in {}", task.id, repo.display())
     );
     assert_eq!(
         raised[0].message,
@@ -461,7 +467,7 @@ async fn a_schedules_error_lasts_until_its_next_run_goes_well() {
     assert_eq!(raised[0].run_id, Some(run.id));
 
     // It fails again: still one error, which says what the latest run did.
-    let again = queue_one(&ctx.db, &schedule).await;
+    let again = queue_one(&ctx.db, &task).await;
     tick(&ctx).await;
     let still = open(ctx.clone()).await;
     assert_eq!(still.len(), 1);
@@ -471,7 +477,7 @@ async fn a_schedules_error_lasts_until_its_next_run_goes_well() {
 
     // The developer installs the command. The next run goes well, and that clears the error.
     sandbox.tool("claude", "cat");
-    queue_all(&ctx.db, &schedule).await;
+    queue_all(&ctx.db, &task).await;
     tick(&ctx).await;
     assert!(open(ctx.clone()).await.is_empty());
     // The list keeps it.
@@ -487,19 +493,19 @@ async fn a_tick_says_what_m8r_needs_before_anything_runs() {
     let sandbox = Sandbox::new("tick-setup");
     let ctx = sandbox.context(&boot.app_context, "cat");
 
-    // A new m8r has no schedule.
+    // A new m8r has no task.
     tick(&ctx).await;
-    assert_eq!(errors(&ctx).await, ["schedules"]);
+    assert_eq!(errors(&ctx).await, ["tasks"]);
 
     // The error goes when there's one.
-    let only = schedule(&ctx, &schedule_params(&sandbox.repo(), "Go.")).await;
+    let only = task(&ctx, &task_params(&sandbox.repo(), "Go.")).await;
     tick(&ctx).await;
     assert!(errors(&ctx).await.is_empty());
 
     // And it's back when that goes.
-    schedules::Model::remove(&ctx.db, only.id).await.unwrap();
+    tasks::Model::remove(&ctx.db, only.id).await.unwrap();
     tick(&ctx).await;
-    assert_eq!(errors(&ctx).await, ["schedules"]);
+    assert_eq!(errors(&ctx).await, ["tasks"]);
 }
 
 /// A command that isn't an agent's: it says what it was started with and what it got.
@@ -511,21 +517,21 @@ echo "api: ${M8R_URL:+there} ${M8R_TOKEN:+there}"
 
 #[tokio::test]
 #[serial]
-async fn a_run_is_its_schedules_command_with_its_prompt_on_stdin() {
+async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-other");
     sandbox.tool("other-tool", OTHER);
-    // The agent's command is another one: a run uses its schedule's.
+    // The agent's command is another one: a run uses its task's.
     let ctx = sandbox.context(&boot.app_context, "false");
     let command = r#"other-tool "Update the changelog.""#;
-    let params = |prompt: &str| schedules::Params {
+    let params = |prompt: &str| tasks::Params {
         name: "other".to_string(),
         when: "every minute".into(),
         command: command.to_string(),
-        ..schedule_params(&sandbox.repo(), prompt)
+        ..task_params(&sandbox.repo(), prompt)
     };
     // A command that says what to do itself needs no prompt.
-    let blank = schedule(&ctx, &params("")).await;
+    let blank = task(&ctx, &params("")).await;
 
     tick(&ctx).await;
 
@@ -539,11 +545,11 @@ async fn a_run_is_its_schedules_command_with_its_prompt_on_stdin() {
         "arguments: Update the changelog.\nstdin: \napi: there there\n"
     );
 
-    // And one with a prompt gets it. Its schedule has no category, so it gets no items,
+    // And one with a prompt gets it. Its task has no category, so it gets no items,
     // whatever is on the watchlist.
     blank.delete(&ctx.db).await.unwrap();
     watch(&ctx, "https://github.com/o/r/issues/1").await;
-    schedule(&ctx, &params("For [{{ category }}]: {{ watchlist }}")).await;
+    task(&ctx, &params("For [{{ category }}]: {{ watchlist }}")).await;
     tick(&ctx).await;
     let ran = runs::Model::recent(&ctx.db, 1).await.unwrap();
     assert_eq!(
@@ -718,7 +724,7 @@ echo "met in $(basename "$(pwd)")"
 
 #[tokio::test]
 #[serial]
-async fn a_schedules_runs_start_together_one_in_each_of_its_repos() {
+async fn a_tasks_runs_start_together_one_in_each_of_its_repos() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-together");
     sandbox.tool("meet", MEET);
@@ -729,12 +735,12 @@ async fn a_schedules_runs_start_together_one_in_each_of_its_repos() {
         sandbox.another_repo("third"),
     ];
     let repos: Vec<_> = clones.iter().map(|clone| clone.to_string_lossy()).collect();
-    let params = schedules::Params {
+    let params = tasks::Params {
         repos: repos.join("\n").as_str().into(),
         command: "meet 3".to_string(),
-        ..schedule_params(&clones[0], "")
+        ..task_params(&clones[0], "")
     };
-    let everywhere = schedule(&ctx, &params).await;
+    let everywhere = task(&ctx, &params).await;
     let queued = queue_all(&ctx.db, &everywhere).await;
     assert_eq!(queued.len(), 3);
     let elsewhere = sandbox.another_repo("elsewhere");
@@ -750,7 +756,7 @@ async fn a_schedules_runs_start_together_one_in_each_of_its_repos() {
         let clone = std::path::Path::new(&run.repo).file_name().unwrap();
         assert_eq!(run.output, format!("met in {}\n", clone.to_string_lossy()));
     }
-    // The schedules take turns: another one's run waits for the next tick.
+    // The tasks take turns: another one's run waits for the next tick.
     assert_eq!(
         runs::Model::find(&ctx.db, later.id).await.unwrap().status,
         "queued"
@@ -766,21 +772,21 @@ echo "fine here"
 
 #[tokio::test]
 #[serial]
-async fn each_of_a_schedules_repos_has_an_error_of_its_own() {
+async fn each_of_a_tasks_repos_has_an_error_of_its_own() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-repo-errors");
     sandbox.tool("picky", PICKY);
     let ctx = sandbox.context(&boot.app_context, "cat");
     let (good, bad) = (sandbox.repo(), sandbox.another_repo("second"));
     fs::write(bad.join("broken"), "").unwrap();
-    let params = schedules::Params {
+    let params = tasks::Params {
         repos: format!("{}\n{}", good.display(), bad.display())
             .as_str()
             .into(),
         command: "picky".to_string(),
-        ..schedule_params(&good, "")
+        ..task_params(&good, "")
     };
-    let both = schedule(&ctx, &params).await;
+    let both = task(&ctx, &params).await;
     let statuses = |ctx: AppContext, runs: Vec<runs::Model>| async move {
         let mut statuses = Vec::new();
         for run in runs {
@@ -802,7 +808,7 @@ async fn each_of_a_schedules_repos_has_an_error_of_its_own() {
     assert_eq!(open.len(), 1);
     assert_eq!(
         open[0].subject,
-        format!("schedule {} in {}", both.id, bad.display())
+        format!("task {} in {}", both.id, bad.display())
     );
     assert_eq!(open[0].run_id, Some(queued[1].id));
     assert_eq!(
@@ -852,8 +858,8 @@ async fn each_run_gets_the_items_of_its_own_repo() {
         let listed = watchlist_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
     }
-    // Only reviews go to this schedule, even when a repo has no matches.
-    let params = schedules::Params {
+    // Only reviews go to this task, even when a repo has no matches.
+    let params = tasks::Params {
         name: "review".to_string(),
         category: "pull/merge requests".to_string(),
         action: "review".to_string(),
@@ -861,12 +867,12 @@ async fn each_run_gets_the_items_of_its_own_repo() {
         repos: format!("{}\n{}", one.display(), two.display())
             .as_str()
             .into(),
-        ..schedule_params(
+        ..task_params(
             &one,
             "{{ repo_url }}\n{{ action }}, {{ max_items }} at most:\n{{ watchlist }}",
         )
     };
-    let both = schedule(&ctx, &params).await;
+    let both = task(&ctx, &params).await;
     let queued = queue_all(&ctx.db, &both).await;
 
     tick(&ctx).await;

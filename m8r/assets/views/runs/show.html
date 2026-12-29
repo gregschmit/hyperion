@@ -63,10 +63,12 @@
 <p class="muted nothing">Nothing yet. What the command prints shows here as it comes, and in a
   terminal with <code>m8r task output id:{{ run.id }}</code>. <code>claude -p</code> prints its
   answer when it's done. With <code>--output-format stream-json --verbose
-  --include-partial-messages</code> in the schedule's command, what the agent says and does
+  --include-partial-messages</code> in the task's command, what the agent says and does
   shows here as it writes it.</p>
 {% endif %}
 <p class="muted lost" hidden>This page no longer gets what the run prints. Load it again.</p>
+<p class="muted gone" hidden>This run is gone. It waited, and its task was removed, was disabled
+  or no longer runs in the run's repo.</p>
 {% elif run.output %}
 <div class="tabbed">
   <input type="radio" name="output" id="output-markdown" checked>
@@ -127,9 +129,11 @@
     }));
 
     // The page has more to say of a run that started, and of one that's over. So get the
-    // page again, and take the parts of it that changed.
+    // page again, and take the parts of it that changed. When m8r refuses the page, the
+    // parts stay as they are, and this gives the status of the refusal.
     const refresh = async (parts) => {
       const answer = await fetch(location.href, { cache: 'no-store' });
+      if (!answer.ok) return answer.status;
       const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
       for (const id of parts) document.getElementById(id).replaceWith(page.getElementById(id));
     };
@@ -137,7 +141,11 @@
     on('over', async () => {
       events.close();
       const picked = document.getElementById('output-raw').checked;
-      await refresh(['run-status', 'run-error', 'output', 'run-prompt', 'run-artifacts']);
+      const parts = ['run-status', 'run-error', 'output', 'run-prompt', 'run-artifacts'];
+      const refused = await refresh(parts);
+      // Not found: m8r dropped the run while it waited. Any other refusal says why when the
+      // page loads again.
+      if (refused) output.querySelector(refused === 404 ? '.gone' : '.lost').hidden = false;
       const tab = document.getElementById('output-raw');
       if (tab) tab.checked = picked;
     });

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
     initializers::access::{self, Caller},
-    models::{artifacts::Owner, runs, schedules},
+    models::{artifacts::Owner, runs, tasks},
     views,
 };
 
@@ -22,7 +22,7 @@ pub async fn index(
     let recent = runs::Model::recent(&ctx.db, RUNS).await?;
     let rows: Vec<_> = recent.iter().map(views::run).collect();
     // A new m8r has nothing to list, so the page says how to set it up.
-    let setup = rows.is_empty() && schedules::Model::list(&ctx.db).await?.is_empty();
+    let setup = rows.is_empty() && tasks::Model::list(&ctx.db).await?.is_empty();
     let data = json!({ "runs": rows, "setup": setup });
     views::page(&v, &ctx, &caller, "runs/index.html", "runs", data).await
 }

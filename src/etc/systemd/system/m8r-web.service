@@ -19,7 +19,7 @@ Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
-# The pages only look at the clones: a schedule's repo must be a directory.
+# The pages only look at the clones: a task's repo must be a directory.
 ProtectHome=read-only
 
 [Install]

@@ -3,7 +3,7 @@
 use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
-use crate::models::{repos, runs, schedules, watchlist_items};
+use crate::models::{repos, runs, tasks, watchlist_items};
 
 fn time(at: Option<&DateTimeWithTimeZone>) -> Option<String> {
     at.map(DateTimeWithTimeZone::to_rfc3339)
@@ -33,23 +33,23 @@ pub fn watchlist_item((item, repo): &watchlist_items::Listed) -> Value {
 }
 
 #[must_use]
-pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
-    let next = schedule
+pub fn task((task, repos): &tasks::Listed) -> Value {
+    let next = task
         .next(&jiff::Zoned::now())
         .map(|at| at.timestamp().to_string());
     json!({
-        "id": schedule.id,
-        "name": schedule.name,
-        "category": schedule.category,
-        "action": schedule.action,
-        "max_items": schedule.max_items,
+        "id": task.id,
+        "name": task.name,
+        "category": task.category,
+        "action": task.action,
+        "max_items": task.max_items,
         // The paths of the repos' clones.
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
-        "when": schedule.times().collect::<Vec<_>>(),
-        "enabled": schedule.enabled,
-        "command": schedule.command,
-        "prompt": schedule.prompt,
-        // The first of its times to come. None while it's off.
+        "when": task.times().collect::<Vec<_>>(),
+        "enabled": task.enabled,
+        "command": task.command,
+        "prompt": task.prompt,
+        // The first of its times to come. None while it's off, and with no times.
         "next": next,
     })
 }
@@ -59,7 +59,7 @@ pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
 pub fn run(run: &runs::Model) -> Value {
     json!({
         "id": run.id,
-        "schedule_id": run.schedule_id,
+        "task_id": run.task_id,
         "name": run.name,
         "repo_id": run.repo_id,
         "repo": run.repo,

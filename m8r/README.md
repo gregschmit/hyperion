@@ -41,7 +41,7 @@ Everything runs as one user, `m8r`.
 - **Your environment.** A run is a command of yours, as a rule your agent CLI. It starts as the
   `m8r` user, with the tools, logins and skills that you set up in that user's home. m8r
   installs none of them, and looks for none.
-- **Your prompts.** A schedule's prompt is yours. m8r's own part and the watchlist go where
+- **Your prompts.** A task's prompt is yours. m8r's own part and the watchlist go where
   the prompt says, and the pages show exactly what an agent gets.
 - **m8r knows where, and the prompt says what.** m8r knows the repos, which items are in
   which, and which run gets which, so an agent starts in one repo with that repo's items.
@@ -54,8 +54,8 @@ Everything runs as one user, `m8r`.
   A share link shows one run and its attached artifacts to a guest.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
-- **Idle until it has a schedule.** m8r installs up, like any other service. It runs nothing
-  until you add a schedule.
+- **Idle until it has a task.** m8r installs up, like any other service. It runs nothing
+  until you add a task.
 
 ## Deploying
 
@@ -67,7 +67,7 @@ On hyperion, [install](../install) does m8r's part. It:
 - migrates the database in `/var/lib/m8r`;
 - enables and starts `m8r-web` (the pages) and `m8r-scheduler` (the runs).
 
-m8r is then up, with nothing to do: it runs nothing until it has a schedule. Your part, in
+m8r is then up, with nothing to do: it runs nothing until it has a task. Your part, in
 this order:
 
 1. Add `m8r.schmit.net` to public DNS.
@@ -98,13 +98,12 @@ this order:
    - Log each of them in.
    - Clone the repos to maintain.
 
-5. In the pages: add the repos, add a schedule, and press "Run now". Until there's a schedule,
-   every page says that it's missing.
+5. In the pages: add the repos, add a task, and press "Run now". Until there's a task, every
+   page says that it's missing.
 
 The agent's command starts as `claude -p --dangerously-skip-permissions`: nobody is there to
-approve a tool call. Each schedule has a command of its own. To start every new schedule with
-another one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and restart the
-units.
+approve a tool call. Each task has a command of its own. To start every new task with another
+one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and restart the units.
 
 ## Using it
 
@@ -116,14 +115,14 @@ and its artifacts. Creating one with an existing name opens it.
 
 A run can leave an artifact on its own page, such as a design for an issue. For a
 report you want to see every morning, ask the agent to publish to a named dashboard. For
-example, use this schedule prompt with the pull/merge requests category and `review` action.
+example, use this prompt in a task with the pull/merge requests category and `review` action.
 
 ```
 {{ m8r_prompt }}
 
 Summarize these PRs and MRs in a static HTML table grouped by priority.
 Publish it as "Open reviews" on the "Daily" dashboard. Include the repo in the
-artifact name if the schedule runs in more than one repo.
+artifact name if the task runs in more than one repo.
 
 {{ watchlist }}
 ```
@@ -158,25 +157,25 @@ still refresh an existing artifact.
 ### Repos
 
 A repo is a clone in the home of m8r's user, and the project on its forge. m8r works in the
-repos that it has: a schedule runs in some of them, and a watchlist item is in one.
+repos that it has: a task runs in some of them, and a watchlist item is in one.
 
 - **The path** is where the clone is, from that home: `~/git/group/project`. A full path works
   too. Clone the repo as `m8r` first: m8r adds a repo only for a directory that's there.
 - **The URL** is the project's, on GitHub or GitLab: `https://git.example.com/group/project`.
   Leave it blank, and m8r reads it from the clone's `origin`. Write it yourself when the
   clone's origin isn't the project that you follow, as with a fork.
-- **A repo with no URL** takes no watchlist items. A schedule can still run in it.
-- **A repo that's in use stays:** take its items off the watchlist and its schedules off it
+- **A repo with no URL** takes no watchlist items. A task can still run in it.
+- **A repo that's in use stays:** take its items off the watchlist and its tasks off it
   before you remove it. Its runs stay in the history.
 
-### Schedules
+### Tasks
 
-A schedule says when a command runs, in which repos, and with which prompt. "Run now" queues
-its runs at once.
+A task is a unit of work: a command, the repos that it runs in, and its prompt. It runs at
+its times, or when asked: "Run now" queues its runs at once.
 
-- **The name** says what the schedule is for, in your words: `nightly review`. It names the
-  schedule's runs.
-- **The repos** are the ones that the command starts in. Each time the schedule runs, a run
+- **The name** says what the task is for, in your words: `nightly review`. It names the
+  task's runs.
+- **The repos** are the ones that the command starts in. Each time the task runs, a run
   starts in each of them, side by side.
 - **The category** says which watchlist items a run's prompt gets: `all` the items of the
   run's repo, its `issues`, its `pull/merge requests`, or `none` (blank). A run never gets another
@@ -186,15 +185,16 @@ its runs at once.
   forge directly, set Category to `none`.
 - **Max items** limits the prompt. Items with an action come first, followed by the rest.
   Each group goes from urgent to high to medium. A limit of 0 includes all items.
-- **When** is the schedule's times, in words: `every weekday at 06:00`, `every 12 hours`,
+- **When** is the task's times, in words: `every weekday at 06:00`, `every 12 hours`,
   `every monday, thursday at 9:00, 15:00`
   ([hron](https://github.com/simpllyf/hron#expression-syntax) has more). A five-field cron
   expression works too, and m8r puts it in words. Times are on the server's clock, unless you
   add a time zone: `in America/New_York`. One expression can name several times, as the third
   one does. For times that don't fit one expression, write several, one to a line: the
-  schedule runs at each one's times. The list shows each time as cron when possible.
+  task runs at each one's times. The list shows each time as cron when possible.
   Hover over a cron expression to see it in words. The next run appears below the times.
-- **Enabled** says whether the schedule runs at its times. Turn it off to stop a schedule for
+  Leave it blank for a task that runs only when asked: the list then says "only when asked".
+- **Enabled** says whether the task runs at its times. Turn it off to stop a task for
   a while: it then starts nothing by itself, and its runs that wait are dropped. A run in
   progress goes on, and "Run now" still works.
 - **The command** is the exact line that a run starts, through the login shell of m8r's user:
@@ -203,11 +203,13 @@ its runs at once.
   so does one that needs no prompt, such as `make release-notes`.
 - **The prompt** is what the command gets on stdin (see below). It can be blank, for a command
   that says what to do itself.
+- **A task that's removed** takes its runs that wait with it. Its other runs stay in the
+  history.
 
 ### Prompts
 
-A schedule's prompt is a [Tera](https://keats.github.io/tera/) template, which m8r compiles
-when the run starts. It can use these, and the schedule's page lists them:
+A task's prompt is a [Tera](https://keats.github.io/tera/) template, which m8r compiles
+when the run starts. It can use these, and the task's page lists them:
 
 - Start agent prompts with `{{ m8r_prompt }}`, then describe the task. m8r tells the agent
   it runs unattended and explains reports and artifacts. If you select a watchlist category,
@@ -216,18 +218,18 @@ when the run starts. It can use these, and the schedule's page lists them:
   `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
   repo that match both filters, in the order above, up to the item limit. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
-- `{{ action }}` gives the schedule's action filter. A blank value selects done items.
+- `{{ action }}` gives the task's action filter. A blank value selects done items.
 - `{{ repo }}` and `{{ repo_url }}`: the run's repo, as the path of its clone and as the URL of
   its project. The URL is blank if m8r doesn't know it.
-- `{{ category }}`: the schedule's category: `all`, `issues` or `pull/merge requests`. Blank
+- `{{ category }}`: the task's category: `all`, `issues` or `pull/merge requests`. Blank
   with none.
-- `{{ max_items }}`: the schedule's max items. It's 0 when a run gets all of them, so a prompt
+- `{{ max_items }}`: the task's max items. It's 0 when a run gets all of them, so a prompt
   can say `{% if max_items %}Do no more than {{ max_items }} of them.{% endif %}`.
 - `{% for item in watchlist_items %}` loops over the same filtered list so you can
   format each line yourself. Each item has `id`, `url`, `category`,
   `priority`, `note` and `action`.
 
-A new schedule's prompt starts as this, and then you say what to do:
+A new task's prompt starts as this, and then you say what to do:
 
 ```
 {{ m8r_prompt }}
@@ -237,7 +239,7 @@ The watchlist now:
 
 ```
 
-A schedule's page shows its prompt compiled as a run in the first of its repos would get it,
+A task's page shows its prompt compiled as a run in the first of its repos would get it,
 with the watchlist as it is now, and a run's page shows the prompt it got. m8r refuses to save
 a prompt that doesn't compile, and shows Tera's error.
 
@@ -256,7 +258,7 @@ rest of the order is by repo, then issues before PRs/MRs, then by number.
   it can't wait. An item is medium until someone says more.
 - **Action** tells an automation what to do next. Use `triage` to assess an issue, `review`
   to review a PR/MR, or `work` to make changes for either. **Done** is the empty string
-  (`""`), the default. Clear the action when the task is complete. At midnight on the
+  (`""`), the default. Clear the action when it is complete. At midnight on the
   server's clock, m8r removes done items from the watchlist. The issues and PRs/MRs stay
   on the forge. Setting an action starts no run.
 - **The note** says why you follow the item. The table shows the full text. You can enter
@@ -271,23 +273,23 @@ rest of the order is by repo, then issues before PRs/MRs, then by number.
 
 ### Runs
 
-The scheduler runs the **tick** task every minute in its own process.
+The scheduler runs the **tick** every minute in its own process.
 
 1. The tick clears the scheduler's error, removes done watchlist items at local midnight,
    checks setup and looks at the repos (see [Errors](#errors)).
-2. It queues a run per repo for each schedule due in this minute. It skips repos where
-   a run of that schedule is already waiting.
+2. It queues a run per repo for each task due in this minute. It skips repos where
+   a run of that task is already waiting.
 3. It asks the forges about the watchlist and checks whether a run can reach m8r's API.
 4. It takes the run lock. If another tick holds it, runs are in progress and this tick stops.
 5. It marks any runs still listed as running as failed because the previous tick died.
-6. It starts the oldest queued run and the other queued runs of its schedule, then waits
+6. It starts the oldest queued run and the other queued runs of its task, then waits
    for them to end.
 
 A run:
 
-1. takes its schedule and its repo as they are now, and compiles the prompt with that repo's
-   items. It fails here if its schedule or its repo is gone, if its clone isn't there, or if
-   the prompt doesn't compile;
+1. takes its task and its repo as they are now, and compiles the prompt with that repo's
+   items. It fails here if its repo is gone, if its clone isn't there, or if the prompt
+   doesn't compile;
 2. starts the command through the login shell, in its clone, with the prompt on stdin. The
    login shell gives it the `PATH` and environment that you get when you become `m8r`. It
    gets nothing of m8r's own environment: not its secret, and not a setting such as
@@ -297,16 +299,16 @@ A run:
 4. keeps what the command printed. It's `done` if the command exited with 0, and `failed`
    if not. `done` says that the command ended well, and not that its work is good.
 
-- **One schedule at a time,** in the order they were queued. A schedule's runs go together,
-  one in each of its repos, so a schedule with ten repos starts ten agents at once. Two
-  schedules never work in the same clone at the same time. Like cron, a minute that passes
+- **One task at a time,** in the order they were queued. A task's runs go together,
+  one in each of its repos, so a task with ten repos starts ten agents at once. Two
+  tasks never work in the same clone at the same time. Like cron, a minute that passes
   while the scheduler is off is skipped.
 - **The API is at hand.** The command gets `M8R_URL`, the address on this host, and
   `M8R_TOKEN`, a token that lasts for the run. It can update watchlist items and publish
   artifacts for this run or a dashboard. `M8R_ARTIFACT` points to the publishing helper.
 - **What a run prints is its report.** Include links to public work such as a PR/MR in the
   report. Attach designs or diagrams as artifacts. m8r collects no other files.
-- **A stream is read.** With `--output-format stream-json --verbose` in a schedule's command,
+- **A stream is read.** With `--output-format stream-json --verbose` in a task's command,
   `claude -p` prints a stream: a line of JSON for each thing that the agent says and does, as
   it does it, and at the end its answer. m8r knows that stream by its first line. The run's
   report is then the answer, as `claude -p` prints it alone, and not the lines of JSON. A run
@@ -321,8 +323,8 @@ A run:
 - **The list says when, and for how long:** `2026-11-23 06:00 – 06:14 (14 min)`, with the day
   once unless the run ended on another day. It says when a run was created only if the run
   then waited two minutes or more: a tick starts a run within a minute, so that one waited
-  for another schedule's runs.
-- **The history keeps what ran:** a run's page shows its schedule's name, its command, the
+  for another task's runs.
+- **The history keeps what ran:** a run's page shows its task's name, its command, the
   prompt it got, and what the command printed. That shows as markdown of GitHub's kind
   (tables, task lists, footnotes, notes such as `> [!WARNING]`, and a bare web address as a
   link), and a tab away as it was printed, to copy. A link in it opens in a new window, so
@@ -357,12 +359,12 @@ the Errors page lists them with the ones that were cleared in the last 30 days.
 
 Nobody clears an error by hand. Whatever raises one clears it too:
 
-- **`schedule <id> in <repo>`:** a run of the schedule failed in that repo. It clears when the
-  schedule's next run there goes well, or when the schedule drops the repo or is removed. It
+- **`task <id> in <repo>`:** a run of the task failed in that repo. It clears when the
+  task's next run there goes well, or when the task drops the repo or is removed. It
   links to the run that failed.
 - **`repo <path>`:** the repo's clone isn't there, or its `origin` names a project that
   another repo has. A tick raises it, and clears it when it's put right.
-- **`schedules`:** there's no schedule. It clears when there's one.
+- **`tasks`:** there's no task. It clears when there's one.
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
 - **`API`:** a tick couldn't reach m8r's pages as a run would, so an agent can't change the
   watchlist. A tick that can clears it.
@@ -392,8 +394,8 @@ two steps of passkey sign-in are public.
   times for 8 hours. `hours:72` changes that, and `once:true` makes a link that works one time.
   A session lasts 8 hours and covers everything: the pages, and the API.
 - **A token** is for a program (see below). It covers its scope: the API's part of each
-  resource that the scope names, and that resource's pages too. `/schedules` and
-  `/api/schedules` are both `schedules`. Only `all` covers the errors, which tell of every
+  resource that the scope names, and that resource's pages too. `/tasks` and
+  `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token.
 - **A share link** gives whoever opens it 72 hours to read one run's command, prompt,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
@@ -421,8 +423,8 @@ m8r task revoke name:duet                                   # ends one
 ```
 
 - **A scope** says what a token covers: `all`, or one or more of `watchlist_items`, `repos`,
-  `schedules`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
-  `schedules` can write a command that runs as `m8r`. Give each token the least it needs.
+  `tasks`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
+  `tasks` can write a command that runs as `m8r`. Give each token the least it needs.
   m8r keeps a SHA-256 digest of each token.
 - **The API** takes and gives JSON:
 
@@ -435,17 +437,17 @@ m8r task revoke name:duet                                   # ends one
   curl -X DELETE https://m8r.schmit.net/api/watchlist_items/1 -H "Authorization: Bearer $TOKEN"
   ```
 
-  `repos` and `schedules` work the same way. A column goes by its own name. A `POST` of a
+  `repos` and `tasks` work the same way. A column goes by its own name. A `POST` of a
   watchlist item whose URL is already there and a `PATCH` by id both update only the fields
   supplied. Set `"action": ""` to clear an action. The URL determines `repo` and `category`.
   Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
   Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
-  same fields and filters. A repo has a `path` and a `url`. A schedule's `repos` and `when`
-  are arrays. Identify repos by the paths of their clones. Set a schedule's `action` to
-  `"all"` (default), `"triage"`, `"review"`, `"work"` or `""` (done). With a blank `category`
-  the prompt gets no items and `action` must be `"all"`. A schedule's
-  `enabled` is true or false, and its `next` is null while it's false.
-  `POST /api/schedules/<id>/run` queues the schedule's runs and answers with them, and
+  same fields and filters. A repo has a `path` and a `url`. A task's `repos` and `when`
+  are arrays. Identify repos by the paths of their clones. A task with no `when` runs only
+  when asked. Set a task's `action` to `"all"` (default), `"triage"`, `"review"`, `"work"` or
+  `""` (done). With a blank `category` the prompt gets no items and `action` must be `"all"`.
+  A task's `enabled` is true or false. Its `next` is null while it's false, and when it has
+  no times. `POST /api/tasks/<id>/run` queues the task's runs and answers with them, and
   `/api/runs` can be read. `GET /api/runs/<id>/output` sends what a run prints as it comes,
   as server-sent events, until the run is over: `start`, then `raw` (more of the text) and
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
@@ -468,7 +470,7 @@ m8r task revoke name:duet                                   # ends one
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
   only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
-  show the runs and what they printed. No tool changes a repo, a schedule or a run: the pages
+  show the runs and what they printed. No tool changes a repo, a task or a run: the pages
   and the API do that. It speaks streamable HTTP with no sessions. A client sees the tools of
   its token's resources, and no others. Each tool says whether it only reads and whether it
   removes something, which a client's approval step goes by.
@@ -490,14 +492,33 @@ m8r task revoke name:duet                                   # ends one
 
 ## Updating
 
+A schedule is a task now: it runs at its times, or when asked. The update gives it that name
+everywhere, and nothing answers to the old one. Back up SQLite before updating. Update when no
+run is in progress: the m8r that's still running doesn't know the new names.
+
+- **The database:** the table `schedules` is `tasks`, and `schedule_repos` is `task_repos`.
+  The column `schedule_id` is `task_id`, in `task_repos` and in `runs`. The migration keeps
+  every row and its id. `when` gets a blank default, and is the last column of `tasks`.
+- **The pages** are at `/tasks`. Nothing is at `/schedules` any more.
+- **The API** is at `/api/tasks`. A run's JSON has `task_id` where it had `schedule_id`, from
+  the MCP tools too. Change your scripts: nothing is at `/api/schedules` any more.
+- **Tokens:** the scope `schedules` is `tasks`. The migration renames it in the tokens that
+  you have, so they cover what they did. Name `tasks` when you make a new one.
+- **Errors:** the subjects `schedule <id> in <repo>` and `schedules` are `task <id> in <repo>`
+  and `tasks`. The migration renames them in the errors that you have, open and cleared.
+- **Two changes:** `when` may be blank, for a task that runs only when asked. A task that's
+  removed takes its queued runs with it: they no longer start and fail.
+
+Rolling this migration back gives the tables, the scope and the subjects their old names.
+
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
 start with a blank action. Update API and MCP callers to send `action`. Rolling the
 action migration back drops dashboards, artifacts and passkeys, and reduces all pending
 actions to a single boolean.
 
-Existing schedules start with `action` set to `all`. Before the next run, set each
-schedule's action filter and replace `action_watchlist` or `requested_watchlist` with
+Existing tasks start with `action` set to `all`. Before the next run, set each
+task's action filter and replace `action_watchlist` or `requested_watchlist` with
 `watchlist` in its prompt. Use `watchlist_items` for loops and `item.action` for each
 item's action. The built-in midnight cleanup also applies to existing done items.
 
@@ -553,7 +574,7 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   prints, as it comes.
 - `systemctl status m8r-scheduler` shows the processes of the runs in progress: the agents are
   the unit's children.
-- To stop one schedule's runs, disable the schedule. To stop them all:
+- To stop one task's runs, disable the task. To stop them all:
   `sudo systemctl stop m8r-scheduler`.
 
 ## Security
@@ -568,8 +589,8 @@ wrote. Expect a prompt injection someday.
   SSH key there.
 - **The firewall** keeps that user off the LAN and the router's other services.
 - **A session is the keys.** Whoever holds a live link or session can change the prompts and
-  the schedules' commands, and so run anything as `m8r`. So can a token whose scope has
-  `schedules`. Keep links short-lived, and give a token the least that its holder needs.
+  the tasks' commands, and so run anything as `m8r`. So can a token whose scope has
+  `tasks`. Keep links short-lived, and give a token the least that its holder needs.
 - **Another site can't use your session.** Its cookie is `SameSite=Lax`, and m8r also refuses
   a change on a session unless the request comes from one of m8r's own pages. The second
   rule covers the other hosts of `schmit.net`, which a browser counts as the same site.
@@ -596,7 +617,7 @@ Know these too, before you rely on it:
 - **Prompts post and push as you.** m8r has no switch for that: a prompt that says "post"
   posts. Start with prompts that only print their results.
 - **Disk and cost.** Clones and worktrees grow on the router's root filesystem, and each run
-  is a full agent session. Set the model and the effort in each schedule's command.
+  is a full agent session. Set the model and the effort in each task's command.
 - **Subscription terms.** Check that your plan allows scheduled `claude -p` runs. An
   `ANTHROPIC_API_KEY` in the `m8r` user's environment works in its place.
 - **`develop` needs more than the firewall allows:** a server on localhost for tests, or a lab
@@ -613,8 +634,8 @@ cargo run --locked -- start --scheduler   # http://localhost:5150
 cargo run --locked -- task link           # an access link, in another terminal
 ```
 
-In development a new schedule's command is `cat`, which prints the prompt back, so a run costs
-nothing. For a real agent, write its command on the schedule, or start with
+In development a new task's command is `cat`, which prints the prompt back, so a run costs
+nothing. For a real agent, write its command on the task, or start with
 `M8R_AGENT='claude -p' cargo loco start --scheduler`. For the API and the MCP endpoint,
 `cargo loco task token name:me scope:all` prints a token. The database
 (`m8r_development.sqlite`) and the data (`data/`) are in this directory, and git ignores them.
@@ -633,14 +654,15 @@ cargo test --locked
 The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins and no network.
 Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need
 `curl` 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The passkey
-tests use a software authenticator. New models, controllers and tasks start from
+tests use a software authenticator. New models, controllers and command-line tasks start from
 `cargo run --locked -- generate`, which also wires them in. Entity generation calls
 `sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to
 the project. Building, running and testing m8r need no separate CLI installation.
 
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
-  (Tera), tasks, scheduler, JWTs and cookie sessions. A run happens inside a task, so there are
-  no background workers.
+  (Tera), tasks, scheduler, JWTs and cookie sessions. Loco calls its command-line jobs tasks
+  too (`src/tasks/`, `m8r-cli task tick`). They aren't m8r's tasks, which are rows. A run
+  happens inside the tick, so there are no background workers.
 - **SQLite**, one file: WAL, a busy timeout, and foreign keys on.
 - **A migration** runs in one transaction (`use_transaction`), so one that fails changes
   nothing. When it reads a column, it names the table too: a connection of the pool may know an
@@ -649,7 +671,7 @@ the project. Building, running and testing m8r need no separate CLI installation
   the migrator writes it each time it runs: `cargo loco db migrate` does, and so does a start.
   The schema is always SQLite's, from a new database in memory, so it's the same whatever
   database m8r uses. A test fails when the file is behind the migrations.
-- **hron** reads the schedules' times. It refuses what it can't read, and says where it went
+- **hron** reads the tasks' times. It refuses what it can't read, and says where it went
   wrong. english-to-cron, which Loco's own scheduler uses, guesses.
 - **rmcp**, the Rust SDK of the Model Context Protocol, serves the MCP endpoint. It and hron
   are young: `Cargo.lock` pins the versions that the tests ran with.
@@ -671,7 +693,7 @@ the project. Building, running and testing m8r need no separate CLI installation
   stylesheet at an address that changes when the stylesheet does, so a browser never uses an
   old one for a new page.
 - **A name is the column's.** What a page calls a field is the name of its column, and so is
-  what the API and the MCP tools call it: `max_items` is "Max items" on a schedule's page. To
+  what the API and the MCP tools call it: `max_items` is "Max items" on a task's page. To
   rename one, rename them all.
 
 `migration/schema.sql` has the schema itself. In short, what the database holds, beside Loco's
@@ -691,14 +713,14 @@ artifacts        name, url or html, unique per owner by name
 
 passkeys         name, credential_id (unique), credential, last_used_at
 
-schedules        name (unique), category (blank|all|issues|pull/merge requests),
+tasks            name (unique), category (blank|all|issues|pull/merge requests),
                  action (all|blank|triage|review|work), max_items,
-                 when (a list, one to a line), enabled, command, prompt
+                 when (a list, one to a line, or blank), enabled, command, prompt
 
-schedule_repos   schedule → schedules ON DELETE CASCADE,
-                 repo → repos ON DELETE RESTRICT            unique(schedule, repo)
+task_repos       task → tasks ON DELETE CASCADE,
+                 repo → repos ON DELETE RESTRICT            unique(task, repo)
 
-runs             schedule → schedules ON DELETE SET NULL (optional),
+runs             task → tasks ON DELETE SET NULL (optional),
                  repo → repos ON DELETE SET NULL (optional), name, repo (the clone's path),
                  command, status (queued|running|done|failed), prompt, output, error,
                  started_at, finished_at
@@ -718,7 +740,7 @@ used_links       token_id (unique), expires_at
   [its connector docs](https://claude.com/docs/connectors/building)). If Duet can't send m8r's
   token, m8r needs the MCP specification's OAuth flow.
 - **The rest of m8r as MCP tools.** The MCP endpoint changes the watchlist, and nothing else.
-  A client such as Duet can't add a repo, or write or start a schedule: the pages and the API
+  A client such as Duet can't add a repo, or write or start a task: the pages and the API
   do that.
 - **Requests from the forge.** m8r could ask each forge which PRs/MRs wait for your review, and
   put them on the watchlist for review. You or another automation can set the action now.

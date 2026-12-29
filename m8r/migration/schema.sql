@@ -70,31 +70,31 @@ CREATE TABLE "runs" (
   "started_at" timestamp_with_timezone_text NULL,
   "finished_at" timestamp_with_timezone_text NULL,
   "command" varchar NOT NULL DEFAULT '',
-  schedule_id bigint REFERENCES schedules (id) ON DELETE SET NULL,
+  "task_id" bigint REFERENCES "tasks" (id) ON DELETE SET NULL,
   repo_id bigint REFERENCES repos (id) ON DELETE SET NULL
 );
 CREATE INDEX "idx_runs_status" ON "runs" ("status");
 
-CREATE TABLE "schedule_repos" (
-  "schedule_id" integer NOT NULL,
+CREATE TABLE "task_repos" (
+  "task_id" integer NOT NULL,
   "repo_id" integer NOT NULL,
-  PRIMARY KEY ("schedule_id", "repo_id"),
-  FOREIGN KEY ("schedule_id") REFERENCES "schedules" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  PRIMARY KEY ("task_id", "repo_id"),
+  FOREIGN KEY ("task_id") REFERENCES "tasks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE TABLE "schedules" (
+CREATE TABLE "tasks" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
   "name" varchar NOT NULL UNIQUE,
   "category" varchar NOT NULL DEFAULT '',
   "max_items" integer NOT NULL DEFAULT 0,
-  "when" varchar NOT NULL,
   "command" varchar NOT NULL DEFAULT '',
   "prompt" text NOT NULL DEFAULT '',
   "enabled" boolean NOT NULL DEFAULT TRUE,
-  "action" varchar NOT NULL DEFAULT 'all'
+  "action" varchar NOT NULL DEFAULT 'all',
+  "when" varchar NOT NULL DEFAULT ''
 );
 
 CREATE TABLE "tokens" (

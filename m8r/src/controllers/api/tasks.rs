@@ -5,25 +5,25 @@ use super::saved;
 use crate::{
     models::{
         runs,
-        schedules::{Changes, Model, Params},
+        tasks::{Changes, Model, Params},
     },
     views::api,
 };
 
 #[debug_handler]
 pub async fn list(State(ctx): State<AppContext>) -> Result<Response> {
-    let schedules = Model::list(&ctx.db).await?;
-    format::json(schedules.iter().map(api::schedule).collect::<Vec<_>>())
+    let tasks = Model::list(&ctx.db).await?;
+    format::json(tasks.iter().map(api::task).collect::<Vec<_>>())
 }
 
 #[debug_handler]
 pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    format::json(api::schedule(&Model::find(&ctx.db, id).await?))
+    format::json(api::task(&Model::find(&ctx.db, id).await?))
 }
 
 #[debug_handler]
 pub async fn create(State(ctx): State<AppContext>, Json(params): Json<Params>) -> Result<Response> {
-    saved(Model::create(&ctx.db, &params).await?, api::schedule)
+    saved(Model::create(&ctx.db, &params).await?, api::task)
 }
 
 #[debug_handler]
@@ -32,7 +32,7 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(changes): Json<Changes>,
 ) -> Result<Response> {
-    saved(Model::change(&ctx.db, id, changes).await?, api::schedule)
+    saved(Model::change(&ctx.db, id, changes).await?, api::task)
 }
 
 #[debug_handler]
@@ -41,17 +41,17 @@ pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Resul
     format::empty_json()
 }
 
-/// Queue the schedule's runs now. The answer is the runs that wait: one for each repo.
+/// Queue the task's runs now. The answer is the runs that wait: one for each repo.
 #[debug_handler]
 pub async fn run(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    let (schedule, repos) = Model::find(&ctx.db, id).await?;
-    let queued = runs::Model::queue(&ctx.db, &schedule, &repos).await?;
+    let (task, repos) = Model::find(&ctx.db, id).await?;
+    let queued = runs::Model::queue(&ctx.db, &task, &repos).await?;
     format::json(queued.iter().map(api::run).collect::<Vec<_>>())
 }
 
 pub fn routes() -> Routes {
     Routes::new()
-        .prefix("/api/schedules")
+        .prefix("/api/tasks")
         .add("/", get(list))
         .add("/", post(create))
         .add("/{id}", get(show))

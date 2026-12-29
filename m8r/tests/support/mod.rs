@@ -11,7 +11,7 @@ use loco_rs::{app::AppContext, prelude::*, TestServer};
 use m8r::{
     initializers::access,
     models::{
-        repos, runs, schedule_repos, schedules, tokens,
+        repos, runs, task_repos, tasks, tokens,
         watchlist_items::{self, Forge},
     },
     settings::Settings,
@@ -93,82 +93,80 @@ pub async fn watch(ctx: &AppContext, url: &str) -> watchlist_items::Model {
     listed.unwrap().unwrap().0
 }
 
-/// What a schedule needs, for a test to change: one called `triage` in the clone at `repo`, on
+/// What a task needs, for a test to change: one called `triage` in the clone at `repo`, on
 /// weekdays, with `cat` for a command, which prints the prompt back. It takes no items.
-pub fn schedule_params(repo: &Path, prompt: &str) -> schedules::Params {
-    schedules::Params {
+pub fn task_params(repo: &Path, prompt: &str) -> tasks::Params {
+    tasks::Params {
         name: "triage".to_string(),
         repos: (&*repo.to_string_lossy()).into(),
         when: "every weekday at 06:00".into(),
         command: "cat".to_string(),
         prompt: prompt.to_string(),
-        ..schedules::Params::default()
+        ..tasks::Params::default()
     }
 }
 
-/// Make the schedule. Each of its repos that m8r doesn't have yet gets a row first, with no
+/// Make the task. Each of its repos that m8r doesn't have yet gets a row first, with no
 /// project.
-pub async fn schedule(ctx: &AppContext, params: &schedules::Params) -> schedules::Model {
+pub async fn task(ctx: &AppContext, params: &tasks::Params) -> tasks::Model {
     for path in params.repos.iter() {
         if repos::Model::at(&ctx.db, path).await.unwrap().is_none() {
             repo(&ctx.db, path, "").await;
         }
     }
-    let made = schedules::Model::create(&ctx.db, params).await;
+    let made = tasks::Model::create(&ctx.db, params).await;
     made.unwrap().unwrap().0
 }
 
-/// Queue a run of a schedule that's made for it: `name` in `repo`, with `command`. The
-/// schedule skips its form's checks, so the repo's clone needn't be there.
+/// Queue a run of a task that's made for it: `name` in `repo`, with `command`. The
+/// task skips its form's checks, so the repo's clone needn't be there.
 pub async fn queue(db: &DatabaseConnection, name: &str, repo: &str, command: &str) -> runs::Model {
-    let schedule = unchecked(db, name, repo, command).await;
-    queue_one(db, &schedule).await
+    let task = unchecked(db, name, repo, command).await;
+    queue_one(db, &task).await
 }
 
-/// A schedule that skips its form's checks: `name` in `repos`, the paths of their clones, one
+/// A task that skips its form's checks: `name` in `repos`, the paths of their clones, one
 /// to a line, with `command`.
 pub async fn unchecked(
     db: &DatabaseConnection,
     name: &str,
     repos: &str,
     command: &str,
-) -> schedules::Model {
-    let mut schedule = schedules::ActiveModel::new();
-    schedule.name = Set(name.to_string());
-    schedule.when = Set("every day at 06:00".to_string());
-    schedule.command = Set(command.to_string());
-    let schedule = schedule.insert(db).await.unwrap();
+) -> tasks::Model {
+    let mut task = tasks::ActiveModel::new();
+    task.name = Set(name.to_string());
+    task.when = Set("every day at 06:00".to_string());
+    task.command = Set(command.to_string());
+    let task = task.insert(db).await.unwrap();
     for path in repos.lines() {
-        let row = schedule_repos::ActiveModel {
-            schedule_id: Set(schedule.id),
+        let row = task_repos::ActiveModel {
+            task_id: Set(task.id),
             repo_id: Set(repo(db, path, "").await.id),
         };
         row.insert(db).await.unwrap();
     }
-    schedule
+    task
 }
 
-/// Queue the runs of a schedule: one for each of its repos.
-pub async fn queue_all(db: &DatabaseConnection, schedule: &schedules::Model) -> Vec<runs::Model> {
-    let repos = schedule.repos(db).await.unwrap();
-    runs::Model::queue(db, schedule, &repos).await.unwrap()
+/// Queue the runs of a task: one for each of its repos.
+pub async fn queue_all(db: &DatabaseConnection, task: &tasks::Model) -> Vec<runs::Model> {
+    let repos = task.repos(db).await.unwrap();
+    runs::Model::queue(db, task, &repos).await.unwrap()
 }
 
-/// Queue the run of a schedule that has one repo.
-pub async fn queue_one(db: &DatabaseConnection, schedule: &schedules::Model) -> runs::Model {
-    let mut queued = queue_all(db, schedule).await;
+/// Queue the run of a task that has one repo.
+pub async fn queue_one(db: &DatabaseConnection, task: &tasks::Model) -> runs::Model {
+    let mut queued = queue_all(db, task).await;
     assert_eq!(queued.len(), 1);
     queued.remove(0)
 }
 
 /// Start `run` with `prompt`, as a tick does.
 pub async fn start(db: &DatabaseConnection, run: runs::Model, prompt: &str) -> runs::Model {
-    let (schedule, _) = schedules::Model::find(db, run.schedule_id.unwrap())
-        .await
-        .unwrap();
+    let (task, _) = tasks::Model::find(db, run.task_id.unwrap()).await.unwrap();
     let repo = repos::Model::find(db, run.repo_id.unwrap()).await.unwrap();
     let run = run.into_active_model();
-    run.started(db, &schedule, &repo, prompt.to_string())
+    run.started(db, &task, &repo, prompt.to_string())
         .await
         .unwrap()
 }
@@ -226,12 +224,12 @@ impl Sandbox {
         self.dir.join(name)
     }
 
-    /// A clone for a schedule to run in: an empty directory.
+    /// A clone for a task to run in: an empty directory.
     pub fn repo(&self) -> PathBuf {
         self.dir.join("repo")
     }
 
-    /// One more clone, for a schedule that has several.
+    /// One more clone, for a task that has several.
     pub fn another_repo(&self, name: &str) -> PathBuf {
         let dir = self.dir.join(name);
         fs::create_dir_all(&dir).unwrap();

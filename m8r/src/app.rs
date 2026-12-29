@@ -16,8 +16,8 @@ use std::path::Path;
 use crate::{
     controllers, initializers,
     models::{
-        artifacts, dashboards, errors, passkeys, repos, runs, schedule_repos, schedules, tokens,
-        used_links, watchlist_items,
+        artifacts, dashboards, errors, passkeys, repos, runs, task_repos, tokens, used_links,
+        watchlist_items,
     },
     tasks,
 };
@@ -71,12 +71,12 @@ impl Hooks for App {
             .add_route(controllers::passkeys::routes())
             .add_route(controllers::runs::routes())
             .add_route(controllers::watchlist::routes())
-            .add_route(controllers::schedules::routes())
+            .add_route(controllers::tasks::routes())
             .add_route(controllers::repos::routes())
             .add_route(controllers::errors::routes())
             .add_route(controllers::api::watchlist_items::routes())
             .add_route(controllers::api::repos::routes())
-            .add_route(controllers::api::schedules::routes())
+            .add_route(controllers::api::tasks::routes())
             .add_route(controllers::api::runs::routes())
             .add_route(controllers::mcp::routes(ctx))
     }
@@ -103,9 +103,10 @@ impl Hooks for App {
         truncate_table(&ctx.db, passkeys::Entity).await?;
         truncate_table(&ctx.db, runs::Entity).await?;
         truncate_table(&ctx.db, watchlist_items::Entity).await?;
-        truncate_table(&ctx.db, schedule_repos::Entity).await?;
-        truncate_table(&ctx.db, schedules::Entity).await?;
-        // Last of these: a repo that has items or schedules stays.
+        truncate_table(&ctx.db, task_repos::Entity).await?;
+        // By its path: `tasks` alone is Loco's command-line tasks here.
+        truncate_table(&ctx.db, crate::models::tasks::Entity).await?;
+        // Last of these: a repo that has items or tasks stays.
         truncate_table(&ctx.db, repos::Entity).await?;
         truncate_table(&ctx.db, tokens::Entity).await?;
         truncate_table(&ctx.db, used_links::Entity).await?;

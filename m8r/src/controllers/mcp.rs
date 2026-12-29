@@ -44,10 +44,10 @@ and PRs/MRs that the developer follows.";
 
 /// What every client reads first. A paragraph is one line of it.
 const INSTRUCTIONS: &str = "\
-m8r is the developer's maintainer automation tool. It runs their coding agents on a schedule, \
-in the repos that it works in, and it keeps their watchlist: the issues and PRs/MRs that they \
-follow, which those agents work on. Use these tools when you need to change that watchlist, or \
-to see what's on it.
+m8r is the developer's maintainer automation tool. It runs their coding agents as tasks, at \
+set times or when asked, in the repos that it works in, and it keeps their watchlist: the \
+issues and PRs/MRs that they follow, which those agents work on. Use these tools when you need \
+to change that watchlist, or to see what's on it.
 
 A watchlist item is a URL on GitHub or GitLab. The URL identifies an issue or a PR/MR in \
 one of m8r's repos. The priority can be medium (default), high or urgent. A note explains \
@@ -55,9 +55,9 @@ why the developer follows it. Closed and merged items leave the list automatical
 
 Set action to triage to assess an issue, review to review a PR/MR, or work to implement \
 changes on either. A blank action (\"\", the default) means the automation is done for now. \
-Clear the action when the task is complete. At local midnight m8r removes done items from \
-the watchlist without changing the forge. Setting an action does not start a run. Each \
-schedule can select a category and an action before applying its item limit.
+Clear the action when it is complete. At local midnight m8r removes done items from the \
+watchlist without changing the forge. Setting an action does not start a run. Each task can \
+select a category and an action before applying its item limit.
 
 You can also list those repos, and read the agents' runs with what they reported. You change \
 neither: the developer does, in m8r's pages.";

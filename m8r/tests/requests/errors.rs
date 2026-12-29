@@ -1,5 +1,5 @@
 use loco_rs::prelude::*;
-use m8r::models::{errors, runs::Status, schedules};
+use m8r::models::{errors, runs::Status, tasks};
 use serial_test::serial;
 
 use crate::support::{queue, queue_one, signed_in, start};
@@ -9,7 +9,7 @@ use crate::support::{queue, queue_one, signed_in, start};
 async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
     signed_in(|request, ctx| async move {
         let db = &ctx.db;
-        // A new m8r: no tick came yet, and nothing is scheduled.
+        // A new m8r: no tick came yet, and it has no task.
         let page = request.get("/watchlist").await.text();
         assert!(
             page.contains(r#"<a class="count" href="/errors">2 errors</a>"#),
@@ -21,7 +21,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             "{page}"
         );
         assert!(
-            page.contains("<li hidden><strong>schedules:</strong> There&#39;s no schedule"),
+            page.contains("<li hidden><strong>tasks:</strong> There&#39;s no task"),
             "{page}"
         );
         assert!(page.contains("setInterval"), "{page}");
@@ -32,10 +32,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             page.contains("<th>Created at</th><th>Subject</th><th>Message</th><th>Cleared at</th>"),
             "{page}"
         );
-        assert!(
-            page.contains(r#"<a href="/schedules">schedules</a>"#),
-            "{page}"
-        );
+        assert!(page.contains(r#"<a href="/tasks">tasks</a>"#), "{page}");
         let open = r#"<span class="status failed">not yet</span>"#;
         assert_eq!(page.matches(open).count(), 2, "{page}");
         assert!(!page.contains("<button"), "{page}");
@@ -48,15 +45,12 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             page.contains(r#"<a class="count" href="/errors">1 error</a>"#),
             "{page}"
         );
-        assert!(!page.contains("<strong>schedules:</strong>"), "{page}");
-        assert!(
-            page.contains(r#"<a href="/schedules">schedules</a>"#),
-            "{page}"
-        );
+        assert!(!page.contains("<strong>tasks:</strong>"), "{page}");
+        assert!(page.contains(r#"<a href="/tasks">tasks</a>"#), "{page}");
         assert_eq!(page.matches(open).count(), 1, "{page}");
         assert!(!page.contains("setInterval"), "{page}");
 
-        // A run fails: the error of its schedule in its repo leads to the run, where it can be
+        // A run fails: the error of its task in its repo leads to the run, where it can be
         // looked into.
         let run = start(db, run, "p").await.into_active_model();
         let why = "the command exited with status 1\nand more".to_string();
@@ -67,7 +61,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         let page = request.get("/errors").await.text();
         assert!(
             page.contains(&format!(
-                r#"<a href="/runs/{}">schedule 1 in ~/git/rxg</a>"#,
+                r#"<a href="/runs/{}">task 1 in ~/git/rxg</a>"#,
                 failed.id
             )),
             "{page}"
@@ -82,23 +76,23 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         // The alert has the first line.
         assert!(
             page.contains(
-                "<strong>schedule 1 in ~/git/rxg:</strong> Run 1 (review) failed: the command \
+                "<strong>task 1 in ~/git/rxg:</strong> Run 1 (review) failed: the command \
                  exited with status 1</li>"
             ),
             "{page}"
         );
 
-        // The schedule's next run goes well, and its error is over.
-        let (schedule, _) = schedules::Model::find(db, 1).await.unwrap();
-        let next = queue_one(db, &schedule).await;
+        // The task's next run goes well, and its error is over.
+        let (task, _) = tasks::Model::find(db, 1).await.unwrap();
+        let next = queue_one(db, &task).await;
         let next = start(db, next, "p").await.into_active_model();
         next.finished(db, Status::Done, String::new(), String::new())
             .await
             .unwrap();
         let page = request.get("/errors").await.text();
-        assert!(!page.contains("<strong>schedule 1 in"), "{page}");
+        assert!(!page.contains("<strong>task 1 in"), "{page}");
         assert!(
-            page.contains(r#"<a href="/runs/1">schedule 1 in ~/git/rxg</a>"#),
+            page.contains(r#"<a href="/runs/1">task 1 in ~/git/rxg</a>"#),
             "{page}"
         );
         assert_eq!(page.matches(open).count(), 1, "{page}");

@@ -29,14 +29,14 @@
 {% else %}
 <section class="board-empty">
   <h2>Waiting for the first artifact</h2>
-  <p>Ask a <a href="/schedules">scheduled agent</a> to publish a report to this dashboard by name.
+  <p>Ask a <a href="/tasks">task's agent</a> to publish a report to this dashboard by name.
     Include <code>{% raw %}{{ m8r_prompt }}{% endraw %}</code> in the prompt for publishing instructions.</p>
 </section>
 {% endif %}
 {% else %}
 <section class="board-empty">
   <h2>Create your first dashboard</h2>
-  <p>Give a dashboard a name and ask a <a href="/schedules/new">scheduled agent</a> to publish
+  <p>Give a dashboard a name and ask a <a href="/tasks/new">task's agent</a> to publish
     reports there. Each report stays in place when the agent refreshes it.</p>
   {% include "dashboards/create.html" %}
   <p class="muted">Agents can also create dashboards by name. Reports for a single run stay

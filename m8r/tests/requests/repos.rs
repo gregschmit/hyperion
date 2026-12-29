@@ -52,7 +52,7 @@ async fn repos_are_added_changed_and_removed() {
         let page = request.get("/repos").await.text();
         // A column goes by its name.
         assert!(
-            page.contains("<th>Path</th><th>URL</th><th>Watchlist items</th><th>Schedules</th>"),
+            page.contains("<th>Path</th><th>URL</th><th>Watchlist items</th><th>Tasks</th>"),
             "{page}"
         );
         let row = format!(
@@ -100,12 +100,12 @@ async fn repos_are_added_changed_and_removed() {
             changed.url
         );
 
-        // A repo that has an item or a schedule stays.
+        // A repo that has an item or a task stays.
         let res = request.post("/repos/1/remove").await;
         assert_eq!(res.status_code(), 200);
         let page = res.text();
         assert!(
-            page.contains("is in use: by 1 watchlist items and 1 schedules."),
+            page.contains("is in use: by 1 watchlist items and 1 tasks."),
             "{page}"
         );
         assert_eq!(location(&request.post("/repos/2/remove").await), "/repos");

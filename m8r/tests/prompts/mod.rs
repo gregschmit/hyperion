@@ -5,7 +5,7 @@ use m8r::{
     app::App,
     models::{
         repos,
-        schedules::Items,
+        tasks::Items,
         watchlist_items::{self, Action, Category},
     },
     prompts::{Context, STARTER, VARIABLES},
@@ -53,7 +53,7 @@ async fn watchlist(ctx: &AppContext) -> (repos::Model, repos::Model) {
     (one, two)
 }
 
-/// What a prompt gets in `repo`, for a schedule that takes `items`, and `max_items` of them.
+/// What a prompt gets in `repo`, for a task that takes `items`, and `max_items` of them.
 async fn context(
     ctx: &AppContext,
     repo: Option<&repos::Model>,
@@ -106,7 +106,7 @@ async fn a_prompt_gets_each_part_where_it_says() {
 
 #[tokio::test]
 #[serial]
-async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
+async fn a_run_gets_the_items_of_its_own_repo_that_its_task_takes() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let (one, two) = watchlist(ctx).await;
@@ -159,8 +159,8 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
          Ship by <Friday>;"
     );
 
-    // A schedule that takes no items gets none, whatever is on the watchlist. And with no
-    // repo at hand, as on the page of a schedule that has none yet, there are none.
+    // A task that takes no items gets none, whatever is on the watchlist. And with no
+    // repo at hand, as on the page of a task that has none yet, there are none.
     let none = context(ctx, Some(&one), Items::None, 0).await;
     assert_eq!(
         none.compile("[{{ category }}] {{ watchlist }}").unwrap(),
@@ -177,7 +177,7 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_schedule_takes() {
 }
 
 #[test]
-fn only_schedules_with_a_watchlist_category_get_watchlist_instructions() {
+fn only_tasks_with_a_watchlist_category_get_watchlist_instructions() {
     let context = Context::default();
     let template = "{{ m8r_prompt }}\n\nRefresh the dashboard.";
     let prompt = context.compile(template).unwrap();
@@ -316,7 +316,7 @@ async fn a_prompt_says_where_each_part_goes_or_goes_without_it() {
         "(nothing)\n\nTriage."
     );
 
-    // A new schedule's prompt holds m8r's part and the watchlist, in this order.
+    // A new task's prompt holds m8r's part and the watchlist, in this order.
     let starter = context.compile(STARTER).unwrap();
     assert!(starter.starts_with("You are running in m8r"), "{starter}");
     assert!(
@@ -338,7 +338,7 @@ async fn a_prompt_that_does_not_compile_says_why() {
         "{unknown}"
     );
     assert!(unknown.contains("nope"), "{unknown}");
-    // m8r has no text of yours for every prompt: a schedule's prompt is all of it.
+    // m8r has no text of yours for every prompt: a task's prompt is all of it.
     assert!(context.compile("{{ config_prompt }}").is_err());
 }
 

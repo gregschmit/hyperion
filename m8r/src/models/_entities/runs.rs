@@ -22,7 +22,7 @@ pub struct Model {
     pub started_at: Option<DateTimeWithTimeZone>,
     pub finished_at: Option<DateTimeWithTimeZone>,
     pub command: String,
-    pub schedule_id: Option<i64>,
+    pub task_id: Option<i64>,
     pub repo_id: Option<i64>,
 }
 
@@ -41,13 +41,13 @@ pub enum Relation {
     )]
     Repos,
     #[sea_orm(
-        belongs_to = "super::schedules::Entity",
-        from = "Column::ScheduleId",
-        to = "super::schedules::Column::Id",
+        belongs_to = "super::tasks::Entity",
+        from = "Column::TaskId",
+        to = "super::tasks::Column::Id",
         on_update = "NoAction",
         on_delete = "SetNull"
     )]
-    Schedules,
+    Tasks,
 }
 
 impl Related<super::artifacts::Entity> for Entity {
@@ -68,8 +68,8 @@ impl Related<super::repos::Entity> for Entity {
     }
 }
 
-impl Related<super::schedules::Entity> for Entity {
+impl Related<super::tasks::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Schedules.def()
+        Relation::Tasks.def()
     }
 }

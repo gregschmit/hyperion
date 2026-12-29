@@ -8,7 +8,7 @@ use std::{
 use loco_rs::prelude::*;
 use m8r::{
     models::{
-        errors, repos, runs, schedules, tokens,
+        errors, repos, runs, task_repos, tasks, tokens,
         watchlist_items::{self, Filter},
     },
     prompts::Context,
@@ -51,6 +51,48 @@ const FOURTH_RELEASE: &str = "
       ('configuration', 'No configuration is active, so nothing runs.', NULL);
     INSERT INTO tokens (name, digest, scope) VALUES ('duet', 'a', 'watchlist_items');";
 
+/// What a database holds just before the update that names tasks, shaped like the box's: two
+/// repos, schedules in both, a run in each status and one whose schedule is gone, scopes that
+/// name the schedules and scopes that don't, errors of each subject, open and cleared, and a
+/// row in each table that the update leaves alone.
+const BEFORE_TASKS: &str = r#"
+    INSERT INTO repos (path, url) VALUES
+      ('~/git/m8r', 'https://github.com/example/m8r'),
+      ('~/git/rxg', 'https://git.example.com/rgnets/rxg');
+    INSERT INTO schedules (name, category, action, max_items, "when", enabled, command, prompt)
+    VALUES
+      ('review', 'pull/merge requests', 'review', 5,
+       'every weekday at 06:00' || char(10) || 'every day at 18:00', TRUE, 'claude -p',
+       '{{ m8r_prompt }} Review: {{ watchlist }}'),
+      ('triage', 'issues', 'all', 0, 'every 12 hours from 00:00 to 23:59', FALSE,
+       'claude -p --model opus', 'Triage.');
+    INSERT INTO schedule_repos (schedule_id, repo_id) VALUES (1, 1), (1, 2), (2, 1), (2, 2);
+    INSERT INTO runs (name, repo, command, status, schedule_id, repo_id) VALUES
+      ('review', '~/git/m8r', 'claude -p', 'done', 1, 1),
+      ('review', '~/git/rxg', 'claude -p', 'failed', 1, 2),
+      ('triage', '~/git/m8r', 'claude -p --model opus', 'running', 2, 1),
+      ('triage', '~/git/rxg', 'claude -p --model opus', 'queued', 2, 2),
+      ('removed', '~/git/gone', 'cat', 'done', NULL, NULL);
+    INSERT INTO tokens (name, digest, scope) VALUES
+      ('duet', 'a', 'watchlist_items,repos,runs'),
+      ('script', 'b', 'repos,schedules,runs'),
+      ('only', 'c', 'schedules'),
+      ('everything', 'd', 'all'),
+      ('other words', 'e', 'schedules_kept,schedules,schedules,reschedules');
+    INSERT INTO errors (subject, message, run_id, cleared_at) VALUES
+      ('schedule 1 in ~/git/rxg', 'Run 2 (review) failed: it broke', 2, NULL),
+      ('schedule 2 in ~/git/m8r', 'Run 3 (triage) failed: it broke', NULL, CURRENT_TIMESTAMP),
+      ('schedules', 'There''s no schedule, so nothing runs. Add one.', NULL, CURRENT_TIMESTAMP),
+      ('schedules', 'There''s no schedule, so nothing runs. Add one.', NULL, NULL),
+      ('scheduler', 'The scheduler isn''t running.', NULL, NULL);
+    INSERT INTO watchlist_items (url, repo_id, category, action) VALUES
+      ('https://git.example.com/rgnets/rxg/-/merge_requests/1', 2, 'pull/merge requests', 'review');
+    INSERT INTO dashboards (name) VALUES ('Reviews');
+    INSERT INTO artifacts (name, html, dashboard_id) VALUES ('report', '<p>Fine.</p>', 1);
+    INSERT INTO artifacts (name, url, run_id) VALUES ('comment', 'https://git.example.com/c', 1);
+    INSERT INTO passkeys (name, credential_id, credential) VALUES ('laptop', 'id', '{}');
+    INSERT INTO used_links (token_id, expires_at) VALUES ('once', CURRENT_TIMESTAMP);"#;
+
 /// The ids in `table`, or an error if there's no such table.
 async fn ids(db: &DatabaseConnection, table: &str) -> Result<usize, DbErr> {
     let all = Query::select()
@@ -58,6 +100,37 @@ async fn ids(db: &DatabaseConnection, table: &str) -> Result<usize, DbErr> {
         .from(Alias::new(table))
         .to_owned();
     Ok(db.query_all(&all).await?.len())
+}
+
+/// The first column of what `sql` reads, as text. For the names that the models don't know:
+/// a table's or a column's at another release.
+async fn texts(db: &DatabaseConnection, sql: &str) -> Vec<String> {
+    let rows = db
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, sql))
+        .await
+        .unwrap();
+    rows.iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect()
+}
+
+/// What in the schema has `word` in its name or in its SQL: a table, a column, an index or a
+/// constraint.
+async fn named(db: &DatabaseConnection, word: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT sqlite_schema.name FROM sqlite_schema
+         WHERE sqlite_schema.name LIKE '%{word}%' OR sqlite_schema.sql LIKE '%{word}%'"
+    );
+    texts(db, &sql).await
+}
+
+/// What `table` points at, and what happens to its row when that goes: `tasks task_id CASCADE`.
+async fn references(db: &DatabaseConnection, table: &str) -> Vec<String> {
+    let sql = format!(
+        r#"SELECT list."table" || ' ' || list."from" || ' ' || list.on_delete
+           FROM pragma_foreign_key_list('{table}') AS list ORDER BY 1"#
+    );
+    texts(db, &sql).await
 }
 
 #[tokio::test]
@@ -69,10 +142,11 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
 
     Migrator::up(&db, None).await.unwrap();
 
-    // The schedule with its repo, the watchlist, the history and the token are there.
-    let scheduled = schedules::Model::list(&db).await.unwrap();
-    assert_eq!(scheduled.len(), 1);
-    let (review, in_repos) = &scheduled[0];
+    // The schedule with its repo, the watchlist, the history and the token are there. It's a
+    // task now.
+    let listed = tasks::Model::list(&db).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    let (review, in_repos) = &listed[0];
     assert_eq!(
         (
             review.name.as_str(),
@@ -83,7 +157,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     );
     // Its times are in the column that says what they are.
     assert_eq!(review.when, "every weekday at 06:00");
-    // A schedule that was there is enabled: it goes on as it did.
+    // One that was there is enabled: it goes on as it did.
     assert!(review.enabled);
     assert_eq!(review.action, "all");
     let items = watchlist_items::Model::list(&db, Filter::default()).await;
@@ -91,10 +165,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].0.action, "review");
     let history = runs::Model::recent(&db, 10).await.unwrap();
-    assert_eq!(
-        (history[0].schedule_id, history[0].repo_id),
-        (Some(1), Some(1))
-    );
+    assert_eq!((history[0].task_id, history[0].repo_id), (Some(1), Some(1)));
     // The run that went well is done, and the one that failed is as it was.
     let statuses: Vec<_> = history.iter().map(|run| run.status.as_str()).collect();
     assert_eq!(statuses, ["failed", "done"]);
@@ -103,23 +174,27 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     // The new artifacts table starts empty.
     assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
     // The configurations are gone, and the error that asked for one is over: the list keeps
-    // it. The schedule's error stays.
+    // it. The task's error stays.
     assert!(ids(&db, "configurations").await.is_err());
     let open = errors::Model::open(&db).await.unwrap();
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].subject, "schedule 1 in ~/git/rxg");
+    assert_eq!(open[0].subject, "task 1 in ~/git/rxg");
     let kept = errors::Model::list(&db, 10).await.unwrap();
     assert_eq!(kept.len(), 2);
     assert_eq!(kept[1].subject, "configuration");
     assert!(kept[1].cleared_at.is_some());
 
-    // And the schedule runs with what's there.
+    // And the task runs with what's there.
     let queued = runs::Model::queue(&db, review, in_repos).await.unwrap();
     assert_eq!((queued[0].id, queued[0].status.as_str()), (3, "queued"));
 
-    // Go back to just before the rename of the run status.
-    Migrator::down(&db, Some(3)).await.unwrap();
-    assert_eq!(runs::Model::find(&db, 1).await.unwrap().status, "ok");
+    // Go back to just before the rename of the run status. The runs have the columns of that
+    // release there, so the model can't read them.
+    Migrator::down(&db, Some(4)).await.unwrap();
+    assert_eq!(
+        texts(&db, "SELECT runs.status FROM runs WHERE runs.id = 1").await,
+        ["ok"]
+    );
     let back = Migrator::down(&db, Some(1)).await;
     assert!(back
         .unwrap_err()
@@ -128,7 +203,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
 }
 
 #[tokio::test]
-async fn a_schedules_prompt_gets_what_the_active_configuration_held() {
+async fn a_tasks_prompt_gets_what_the_active_configuration_held() {
     // What the configuration held, whether it was the active one, and what a run gets after
     // the update: what it got before it.
     let marks = "Use {{ braces }}, {% tags %} and {# notes #}.";
@@ -175,15 +250,15 @@ async fn a_schedules_prompt_gets_what_the_active_configuration_held() {
 
         Migrator::up(&db, None).await.unwrap();
 
-        let scheduled = schedules::Model::list(&db).await.unwrap();
-        let compiled = Context::default().compile(&scheduled[0].0.prompt);
+        let listed = tasks::Model::list(&db).await.unwrap();
+        let compiled = Context::default().compile(&listed[0].0.prompt);
         assert_eq!(
             compiled.unwrap(),
             format!("Before.\r\n{gets}\r\nAfter. [{gets}]"),
             "{name}: {}",
-            scheduled[0].0.prompt
+            listed[0].0.prompt
         );
-        assert_eq!(scheduled[1].0.prompt, "{{ watchlist }}", "{name}");
+        assert_eq!(listed[1].0.prompt, "{{ watchlist }}", "{name}");
     }
 }
 
@@ -218,7 +293,7 @@ async fn a_migration_runs_on_connections_that_know_the_schema_from_before() {
     let read = || async {
         assert!(ids(&db, "configurations").await.is_err());
         assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
-        assert_eq!(schedules::Model::list(&db).await.unwrap().len(), 1);
+        assert_eq!(tasks::Model::list(&db).await.unwrap().len(), 1);
         let history = runs::Model::recent(&db, 10).await.unwrap();
         assert_eq!(history[0].name, "review");
         assert_eq!(errors::Model::open(&db).await.unwrap().len(), 1);
@@ -262,9 +337,9 @@ async fn a_new_database_starts_with_no_repos() {
     Migrator::up(&db, None).await.unwrap();
 
     assert!(repos::Model::list(&db).await.unwrap().is_empty());
-    assert!(schedules::Model::list(&db).await.unwrap().is_empty());
+    assert!(tasks::Model::list(&db).await.unwrap().is_empty());
     // A migration that can't be taken back says so.
-    let back = Migrator::down(&db, Some(4)).await;
+    let back = Migrator::down(&db, Some(5)).await;
     assert!(back
         .unwrap_err()
         .to_string()
@@ -436,10 +511,228 @@ async fn actions_keep_requested_work_and_default_to_done() {
     let actions: Vec<_> = items.iter().map(|row| row.action.as_str()).collect();
     assert_eq!(actions, ["triage", "review", "", ""]);
     assert_eq!(items[0].note, "Keep me");
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(
         watchlist_items::Model::find(&db, 1).await.unwrap().0.action,
         "triage"
     );
+}
+
+/// What a database of the release before tasks holds, by the names of that release, a line to
+/// a row: the schedules, where they run, the runs, the scopes and the subjects.
+async fn as_schedules(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        r#"SELECT 'schedule ' || schedules.id || ' ' || schedules.name || ' ' || schedules.category
+               || ' ' || schedules.action || ' ' || schedules.max_items || ' ' || schedules."when"
+               || ' ' || schedules.enabled || ' ' || schedules.command || ' ' || schedules.prompt
+             FROM schedules
+           UNION ALL
+           SELECT 'in ' || schedule_repos.schedule_id || ' ' || schedule_repos.repo_id
+             FROM schedule_repos
+           UNION ALL
+           SELECT 'run ' || runs.id || ' ' || runs.status || ' ' || coalesce(runs.schedule_id, '-')
+             FROM runs
+           UNION ALL SELECT 'scope ' || tokens.id || ' ' || tokens.scope FROM tokens
+           UNION ALL SELECT 'subject ' || errors.id || ' ' || errors.subject FROM errors
+           ORDER BY 1"#,
+    )
+    .await
+}
+
+/// `db` holds what `BEFORE_TASKS` put there, under the names of now, as the models read it.
+async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
+    let listed = tasks::Model::list(db).await.unwrap();
+    let read: Vec<_> = listed
+        .iter()
+        .map(|(task, repos)| {
+            (
+                (task.id, task.name.as_str(), task.enabled),
+                (task.category.as_str(), task.action.as_str(), task.max_items),
+                (
+                    task.when.as_str(),
+                    task.command.as_str(),
+                    task.prompt.as_str(),
+                ),
+                repos.iter().map(|repo| repo.path.as_str()).collect(),
+            )
+        })
+        .collect();
+    let both = vec!["~/git/m8r", "~/git/rxg"];
+    assert_eq!(
+        read,
+        [
+            (
+                (1, "review", true),
+                ("pull/merge requests", "review", 5),
+                (
+                    "every weekday at 06:00\nevery day at 18:00",
+                    "claude -p",
+                    "{{ m8r_prompt }} Review: {{ watchlist }}"
+                ),
+                both.clone(),
+            ),
+            (
+                (2, "triage", false),
+                ("issues", "all", 0),
+                (
+                    "every 12 hours from 00:00 to 23:59",
+                    "claude -p --model opus",
+                    "Triage."
+                ),
+                both,
+            ),
+        ]
+    );
+    // m8r reads their times as before: the one that's on has a next time.
+    let now = jiff::Zoned::now();
+    assert!(listed[0].0.next(&now).is_some());
+    assert!(listed[1].0.next(&now).is_none());
+
+    // Each run has its task, and the one whose schedule was gone has none.
+    let history = runs::Model::recent(db, 10).await.unwrap();
+    let read: Vec<_> = history
+        .iter()
+        .map(|run| (run.id, run.status.as_str(), run.task_id, run.repo_id))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (5, "done", None, None),
+            (4, "queued", Some(2), Some(2)),
+            (3, "running", Some(2), Some(1)),
+            (2, "failed", Some(1), Some(2)),
+            (1, "done", Some(1), Some(1)),
+        ]
+    );
+
+    // A scope names the tasks where it named the schedules. Only the whole name is the
+    // resource, so another word that holds it stays.
+    let kept = tokens::Entity::find().order_by_asc(tokens::Column::Id);
+    let scopes: Vec<String> = kept
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|token| token.scope)
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            "watchlist_items,repos,runs",
+            "repos,tasks,runs",
+            "tasks",
+            "all",
+            "schedules_kept,tasks,tasks,reschedules",
+        ]
+    );
+    assert!(tokens::covers(&scopes[1], "tasks"));
+
+    // The errors have the subjects that m8r raises and clears now, open or cleared as they
+    // were. The scheduler's is another word.
+    let kept = errors::Entity::find().order_by_asc(errors::Column::Id);
+    let read: Vec<_> = kept
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|error| (error.subject, error.cleared_at.is_none(), error.run_id))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (errors::task(1, "~/git/rxg"), true, Some(2)),
+            (errors::task(2, "~/git/m8r"), false, None),
+            (errors::TASKS.to_string(), false, None),
+            (errors::TASKS.to_string(), true, None),
+            (errors::SCHEDULER.to_string(), true, None),
+        ]
+    );
+
+    // The other tables are as they were.
+    for (table, rows) in [
+        ("repos", 2),
+        ("watchlist_items", 1),
+        ("dashboards", 1),
+        ("artifacts", 2),
+        ("passkeys", 1),
+        ("used_links", 1),
+    ] {
+        assert_eq!(ids(db, table).await.unwrap(), rows, "{table}");
+    }
+
+    // Nothing in the schema has the old name, and what points at a task does what it did
+    // when the task goes.
+    assert_eq!(named(db, "schedul").await, [""; 0]);
+    assert_eq!(
+        references(db, "runs").await,
+        ["repos repo_id SET NULL", "tasks task_id SET NULL"]
+    );
+    assert_eq!(
+        references(db, "task_repos").await,
+        ["repos repo_id RESTRICT", "tasks task_id CASCADE"]
+    );
+}
+
+#[tokio::test]
+async fn schedules_become_tasks_and_every_row_stays() {
+    let db = empty("before-tasks").await;
+    // The release before tasks: eleven migrations, and its tables say `schedules`.
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
+    let before = as_schedules(&db).await;
+    assert_eq!(before.len(), 2 + 4 + 5 + 5 + 5);
+
+    // Something is in the way of a late step: no error's subject can change. The update then
+    // changes nothing, so the tables that it renames first keep their names.
+    db.execute_unprepared(
+        "CREATE TRIGGER in_the_way BEFORE UPDATE ON errors
+         BEGIN SELECT RAISE(ABORT, 'in the way'); END",
+    )
+    .await
+    .unwrap();
+    assert!(Migrator::up(&db, None).await.is_err());
+    assert_eq!(as_schedules(&db).await, before);
+    db.execute_unprepared("DROP TRIGGER in_the_way")
+        .await
+        .unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+    assert_it_holds_the_tasks(&db).await;
+
+    // Back: every row has its old names, its old scope and its old subject again.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(as_schedules(&db).await, before);
+    assert_eq!(named(&db, "task").await, [""; 0]);
+    assert_eq!(
+        references(&db, "runs").await,
+        ["repos repo_id SET NULL", "schedules schedule_id SET NULL"]
+    );
+    assert_eq!(
+        references(&db, "schedule_repos").await,
+        ["repos repo_id RESTRICT", "schedules schedule_id CASCADE"]
+    );
+
+    // And forward again.
+    Migrator::up(&db, None).await.unwrap();
+    assert_it_holds_the_tasks(&db).await;
+
+    // A repo stays while a task runs in it.
+    let gone = db.execute_unprepared("DELETE FROM repos WHERE repos.id = 1");
+    assert!(gone.await.is_err());
+    // A task that goes takes its rows in `task_repos` and its queued run with it. Its other
+    // runs stay, without it.
+    tasks::Model::remove(&db, 2).await.unwrap();
+    assert_eq!(task_repos::Entity::find().count(&db).await.unwrap(), 2);
+    assert!(runs::Model::find(&db, 4).await.is_err());
+    assert_eq!(runs::Model::find(&db, 3).await.unwrap().task_id, None);
+    // A new task's id goes on from the schedules': a removed one's isn't used again. And a
+    // task has no times unless it's given some.
+    db.execute_unprepared("INSERT INTO tasks (name) VALUES ('bare')")
+        .await
+        .unwrap();
+    let (bare, in_repos) = tasks::Model::find(&db, 3).await.unwrap();
+    assert_eq!((bare.name.as_str(), bare.when.as_str()), ("bare", ""));
+    assert!(in_repos.is_empty());
 }

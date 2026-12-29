@@ -2,10 +2,9 @@
 {% block title %}Errors · m8r{% endblock title %}
 {% block content %}
 <h1>Errors</h1>
-<p class="muted">What's wrong now, and what was: a schedule whose run failed, or something that
-  m8r needs and doesn't have. Nobody clears an error by hand. It goes when its schedule's next
-  run goes well, or when what it's about is put right. The list keeps a cleared error for 30
-  days.</p>
+<p class="muted">What's wrong now, and what was: a task whose run failed, or something that
+  m8r needs and doesn't have. Nobody clears an error by hand. It goes when its task's next run
+  goes well, or when what it's about is put right. The list keeps a cleared error for 30 days.</p>
 <table>
   <tr><th>Created at</th><th>Subject</th><th>Message</th><th>Cleared at</th></tr>
   {% for error in errors %}

@@ -7,13 +7,14 @@ use std::{
 use loco_rs::{app::AppContext, boot::run_task, prelude::*, task};
 use m8r::{
     app::App,
-    models::{runs::Status, schedules},
+    models::{self, runs::Status},
     tasks::output::follow,
 };
 use serial_test::serial;
 
-use crate::support::{queue, queue_one, schedule, schedule_params, start, Sandbox};
+use crate::support::{self, queue, queue_one, start, Sandbox};
 
+/// Run one of Loco's command-line tasks. One of m8r's tasks goes by its path here.
 async fn task(ctx: &AppContext, name: &str, args: &[(&str, &str)]) -> loco_rs::Result<()> {
     let vars = task::Vars::from_cli_args(
         args.iter()
@@ -64,11 +65,11 @@ async fn what_a_run_prints_can_be_read_while_the_run_is_in_progress() {
     let sandbox = Sandbox::new("output-follow");
     sandbox.tool("slow", SLOW);
     let ctx = sandbox.context(&boot.app_context, "slow");
-    let params = schedules::Params {
+    let params = models::tasks::Params {
         command: "slow".to_string(),
-        ..schedule_params(&sandbox.repo(), "")
+        ..support::task_params(&sandbox.repo(), "")
     };
-    let run = queue_one(&ctx.db, &schedule(&ctx, &params).await).await;
+    let run = queue_one(&ctx.db, &support::task(&ctx, &params).await).await;
 
     // The run waits, a tick starts it, and `follow` writes what it prints as it comes.
     let written = Written::default();
@@ -127,7 +128,7 @@ async fn the_output_of_a_run_that_is_over_comes_from_its_row() {
     );
     assert_eq!(written, b"printed");
 
-    // The task wants the id of a run that's there.
+    // `task output` wants the id of a run that's there.
     assert!(task(&ctx, "output", &[]).await.is_err());
     assert!(task(&ctx, "output", &[("id", "soon")]).await.is_err());
     let unknown = task(&ctx, "output", &[("id", "99")]).await.unwrap_err();

@@ -23,7 +23,7 @@ async fn nothing_answers_without_a_session() {
             "/",
             "/runs",
             "/watchlist",
-            "/schedules/new",
+            "/tasks/new",
             "/static/m8r.css",
             "/nope",
         ] {
@@ -255,7 +255,7 @@ async fn a_session_opens_the_api_as_it_opens_the_pages() {
         for path in [
             "/api/watchlist_items",
             "/api/repos",
-            "/api/schedules",
+            "/api/tasks",
             "/api/runs",
         ] {
             assert_eq!(request.get(path).await.status_code(), 200, "{path}");
@@ -347,8 +347,8 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             ("/dashboards", false, false),
             ("/runs", true, false),
             ("/watchlist", false, true),
-            ("/schedules", false, false),
-            ("/schedules/new", false, false),
+            ("/tasks", false, false),
+            ("/tasks/new", false, false),
             ("/repos", false, false),
             ("/errors", false, false),
         ] {
@@ -364,7 +364,7 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             assert_eq!(get(path, mac.clone()).await.status_code(), 200, "{path}");
         }
         // A page says so as a page does.
-        let res = get("/schedules", duet.clone()).await;
+        let res = get("/tasks", duet.clone()).await;
         assert!(
             res.text()
                 .contains("<p>The token duet doesn't cover this.</p>"),
@@ -430,7 +430,7 @@ async fn a_token_covers_what_its_scope_names() {
         for (path, covered_by_duet, covered_by_both) in [
             ("/api/watchlist_items", true, false),
             ("/api/repos", false, true),
-            ("/api/schedules", false, false),
+            ("/api/tasks", false, false),
             ("/api/runs", false, true),
         ] {
             let expected = |covered: bool| if covered { 200 } else { 403 };
@@ -447,7 +447,7 @@ async fn a_token_covers_what_its_scope_names() {
             assert_eq!(status(path, mac.clone()).await, 200, "{path}");
         }
         let res = request
-            .get("/api/schedules/1")
+            .get("/api/tasks/1")
             .authorization_bearer(&duet)
             .await;
         assert_eq!(
@@ -502,10 +502,7 @@ async fn a_runs_token_works_while_the_run_does_and_covers_the_watchlist() {
         );
         let run = start(&ctx.db, run, "p").await;
         assert_eq!(items(token.clone()).await.status_code(), 200);
-        let res = request
-            .get("/api/schedules")
-            .authorization_bearer(&token)
-            .await;
+        let res = request.get("/api/tasks").authorization_bearer(&token).await;
         assert_eq!(
             refusal(&res),
             (403, format!("The token run {} doesn't cover this.", run.id))

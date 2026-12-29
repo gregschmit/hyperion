@@ -1,5 +1,5 @@
 //! The repos that m8r works in. A repo is a clone in the home of m8r's user, and the project
-//! on its forge. A schedule runs in repos, and a watchlist item is in the repo whose project
+//! on its forge. A task runs in repos, and a watchlist item is in the repo whose project
 //! its URL names.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ pub use super::_entities::repos::{ActiveModel, Column, Entity, Model};
 use loco_rs::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{errors, schedule_repos, watchlist_items, Checked};
+use super::{errors, task_repos, watchlist_items, Checked};
 use crate::tools;
 
 pub type Repos = Entity;
@@ -288,7 +288,7 @@ impl Model {
         repo.revised(db, shell, &params).await
     }
 
-    /// How many watchlist items are in the repo, and how many schedules run in it.
+    /// How many watchlist items are in the repo, and how many tasks run in it.
     ///
     /// # Errors
     /// When a query fails.
@@ -297,23 +297,23 @@ impl Model {
             .filter(watchlist_items::Column::RepoId.eq(self.id))
             .count(db)
             .await?;
-        let schedules = schedule_repos::Entity::find()
-            .filter(schedule_repos::Column::RepoId.eq(self.id))
+        let tasks = task_repos::Entity::find()
+            .filter(task_repos::Column::RepoId.eq(self.id))
             .count(db)
             .await?;
-        Ok((items, schedules))
+        Ok((items, tasks))
     }
 
-    /// Remove the repo, unless a watchlist item is in it or a schedule runs in it. Its runs
+    /// Remove the repo, unless a watchlist item is in it or a task runs in it. Its runs
     /// stay in the history.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn removed(self, db: &DatabaseConnection) -> ModelResult<Checked<()>> {
-        let (items, schedules) = self.uses(db).await?;
-        if items + schedules > 0 {
+        let (items, tasks) = self.uses(db).await?;
+        if items + tasks > 0 {
             return Ok(Err(format!(
-                "\"{}\" is in use: by {items} watchlist items and {schedules} schedules. Take \
+                "\"{}\" is in use: by {items} watchlist items and {tasks} tasks. Take \
                  them off it first.",
                 self.path
             )));

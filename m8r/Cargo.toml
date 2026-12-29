@@ -41,7 +41,7 @@ chrono = { version = "0.4" }
 axum-extra = { version = "0.10", features = ["form"] }
 # Prompts are templates (the same engine as the views).
 tera = { version = "2.1" }
-# A schedule says when in words, such as "every weekday at 06:00". hron reads them, and
+# A task says when in words, such as "every weekday at 06:00". hron reads them, and
 # works out their times with jiff.
 hron = { version = "2.2", default-features = false }
 jiff = { version = "0.2" }

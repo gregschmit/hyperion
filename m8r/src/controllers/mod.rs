@@ -6,5 +6,5 @@ pub mod mcp;
 pub mod passkeys;
 pub mod repos;
 pub mod runs;
-pub mod schedules;
+pub mod tasks;
 pub mod watchlist;

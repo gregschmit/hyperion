@@ -3,13 +3,13 @@
 Anyone should be able to run m8r with their own development environment.
 Use my setup on Hyperion as the first example.
 
-## First — dispatch a task from my phone
+## First — dispatch a run from my phone
 
 Build this with the existing runner before starting the container work.
 
-- [ ] On [m8r.schmit.net](https://m8r.schmit.net), pick a repo, describe a task,
-      and start a one-off run without creating a schedule.
-- [ ] Confirm when m8r accepts the task. I can then close the browser or lose
+- [ ] On [m8r.schmit.net](https://m8r.schmit.net), pick a repo, say what to do,
+      and start a one-off run without creating a task.
+- [ ] Confirm when m8r accepts the run. I can then close the browser or lose
       signal and come back to the same run for its output, report, and artifacts.
 
 Try the mobile website while traveling before deciding whether to build an app.
@@ -20,7 +20,7 @@ Try the mobile website while traveling before deciding whether to build an app.
       username, dotfiles repo, and default directory for clones. My setup uses
       `gns` and `~/git`. Keep explicit paths for repos that live elsewhere.
 - [ ] **Run agents and tools in a container.** Use the declared account for
-      setup, scheduled runs, and one-off tasks. Make sure `$USER`, `$HOME`,
+      setup, scheduled runs, and one-off runs. Make sure `$USER`, `$HOME`,
       the login shell, and file ownership agree.
 - [ ] **Set up SSH on first use.** Generate a dedicated key pair if one doesn't
       exist. Show the public key so the developer can register it with the forge
@@ -34,7 +34,7 @@ Try the mobile website while traveling before deciding whether to build an app.
       own commands and verify the result in that shell.
 - [ ] **Test a second installation.** Use a different dotfiles repo, the user
       `dev`, and clones under `~/src`. From the browser terminal, verify the
-      setup, then dispatch a task from a phone. It should work without editing
+      setup, then dispatch a run from a phone. It should work without editing
       m8r's source.
 
 ## Open design questions

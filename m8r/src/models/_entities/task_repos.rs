@@ -4,10 +4,10 @@ use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
-#[sea_orm(table_name = "schedule_repos")]
+#[sea_orm(table_name = "task_repos")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub schedule_id: i64,
+    pub task_id: i64,
     #[sea_orm(primary_key, auto_increment = false)]
     pub repo_id: i64,
 }
@@ -23,13 +23,13 @@ pub enum Relation {
     )]
     Repos,
     #[sea_orm(
-        belongs_to = "super::schedules::Entity",
-        from = "Column::ScheduleId",
-        to = "super::schedules::Column::Id",
+        belongs_to = "super::tasks::Entity",
+        from = "Column::TaskId",
+        to = "super::tasks::Column::Id",
         on_update = "Cascade",
         on_delete = "Cascade"
     )]
-    Schedules,
+    Tasks,
 }
 
 impl Related<super::repos::Entity> for Entity {
@@ -38,8 +38,8 @@ impl Related<super::repos::Entity> for Entity {
     }
 }
 
-impl Related<super::schedules::Entity> for Entity {
+impl Related<super::tasks::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Schedules.def()
+        Relation::Tasks.def()
     }
 }

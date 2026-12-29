@@ -2,8 +2,8 @@
 {% block title %}Runs · m8r{% endblock title %}
 {% block content %}
 <h1>Runs</h1>
-<p class="muted">The queue and the history. A schedule's runs start together, one in each of its
-  repos. The schedules take turns: the one that has waited the longest goes first, and a tick
+<p class="muted">The queue and the history. A task's runs start together, one in each of its
+  repos. The tasks take turns: the one that has waited the longest goes first, and a tick
   starts it within a minute.</p>
 
 {% if setup %}
@@ -17,7 +17,7 @@
     <li>Log each of them in.</li>
     <li>Clone the repos to maintain.</li>
   </ol>
-  <p>Then <a href="/repos">add the repos</a>, <a href="/schedules/new">add a schedule</a>, and run
+  <p>Then <a href="/repos">add the repos</a>, <a href="/tasks/new">add a task</a>, and run
     it now.</p>
 </section>
 {% endif %}
@@ -33,7 +33,7 @@
     <td class="nowrap">{{ run.times }}{% if run.duration %} ({{ run.duration }}){% endif %}{% if run.waited_since %}<br><small>created at {{ run.waited_since }}</small>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">No runs yet. Queue one from a schedule's "Run now".</td></tr>
+  <tr><td colspan="5" class="muted">No runs yet. Queue one from a task's "Run now".</td></tr>
   {% endfor %}
 </table>
 {% endblock content %}

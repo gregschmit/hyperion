@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::{
     initializers::access,
-    models::{errors, repos, runs, schedules, watchlist_items, Checked},
+    models::{errors, repos, runs, tasks, watchlist_items, Checked},
     prompts,
     settings::{self, Settings},
     stream::Printed,
@@ -24,7 +24,7 @@ const OUTPUT_BYTES: u64 = 1024 * 1024;
 /// How long the pages get to take a connection.
 const PAGES_LIMIT: Duration = Duration::from_secs(3);
 
-/// The scheduler runs this every minute, each time in a process of its own. m8r's schedules
+/// The scheduler runs this every minute, each time in a process of its own. m8r's tasks
 /// are rows, not scheduler jobs, so this is where they're read.
 pub struct Tick;
 #[async_trait]
@@ -32,8 +32,8 @@ impl Task for Tick {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "tick".to_string(),
-            detail: "Queue the schedules that are due, look at the repos, ask the forges about \
-                     the watchlist, and start the runs of the schedule that has waited the \
+            detail: "Queue the tasks that are due, look at the repos, ask the forges about \
+                     the watchlist, and start the runs of the task that has waited the \
                      longest. The scheduler runs this every minute."
                 .to_string(),
         }
@@ -68,8 +68,8 @@ impl Task for Tick {
         // So nothing is running now, whatever the rows say.
         runs::Model::fail_running(&ctx.db, "m8r stopped while the run was in progress").await?;
 
-        // One schedule's runs start together, one in each of its repos. Another schedule's
-        // wait for a later tick, so two schedules never work in the same clone at once.
+        // One task's runs start together, one in each of its repos. Another task's
+        // wait for a later tick, so two tasks never work in the same clone at once.
         let mut running = JoinSet::new();
         for run in runs::Model::next_batch(&ctx.db).await? {
             running.spawn(execute(ctx.clone(), settings.clone(), run));
@@ -96,11 +96,11 @@ fn lock(path: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Queue the runs of each schedule whose time has come: one for each of its repos.
+/// Queue the runs of each task whose time has come: one for each of its repos.
 async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
-    for (schedule, repos) in schedules::Model::list(&ctx.db).await? {
-        if schedule.is_due(now) {
-            runs::Model::queue(&ctx.db, &schedule, &repos).await?;
+    for (task, repos) in tasks::Model::list(&ctx.db).await? {
+        if task.is_due(now) {
+            runs::Model::queue(&ctx.db, &task, &repos).await?;
         }
     }
     Ok(())
@@ -133,7 +133,7 @@ async fn check_api(ctx: &AppContext) -> Result<()> {
 /// Run one queued run from start to end, and record how it went.
 async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Result<()> {
     let ctx = &ctx;
-    let (schedule, repo, prompt) = match prepare(ctx, &run).await? {
+    let (task, repo, prompt) = match prepare(ctx, &run).await? {
         Ok(ready) => ready,
         Err(why) => {
             run.into_active_model()
@@ -144,7 +144,7 @@ async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Resul
     };
     let run = run
         .into_active_model()
-        .started(&ctx.db, &schedule, &repo, prompt.clone())
+        .started(&ctx.db, &task, &repo, prompt.clone())
         .await?;
 
     // What m8r's part of the prompt tells the agent to use (see `prompts`). The token ends
@@ -199,15 +199,15 @@ async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Resul
     Ok(())
 }
 
-/// The run's schedule and its repo as they are now, and its compiled prompt, which the command
+/// The run's task and its repo as they are now, and its compiled prompt, which the command
 /// gets on stdin. Or why the run can't start.
 async fn prepare(
     ctx: &AppContext,
     run: &runs::Model,
-) -> Result<Checked<(schedules::Model, repos::Model, String)>> {
-    let Some(schedule_id) = run.schedule_id else {
+) -> Result<Checked<(tasks::Model, repos::Model, String)>> {
+    let Some(task_id) = run.task_id else {
         return Ok(Err(
-            "The run's schedule was removed before the run started.".to_string(),
+            "The run's task was removed before the run started.".to_string()
         ));
     };
     let Some(repo_id) = run.repo_id else {
@@ -215,7 +215,7 @@ async fn prepare(
             "The run's repo was removed before the run started.".to_string()
         ));
     };
-    let (schedule, _) = schedules::Model::find(&ctx.db, schedule_id).await?;
+    let (task, _) = tasks::Model::find(&ctx.db, task_id).await?;
     let repo = repos::Model::find(&ctx.db, repo_id).await?;
     if !repo.dir().is_dir() {
         return Ok(Err(format!("{} isn't a directory.", repo.path)));
@@ -223,13 +223,13 @@ async fn prepare(
     let compiled = prompts::compile(
         &ctx.db,
         Some(&repo),
-        schedule.items(),
-        &schedule.action,
-        schedule.max_items(),
-        &schedule.prompt,
+        task.items(),
+        &task.action,
+        task.max_items(),
+        &task.prompt,
     )
     .await?;
-    Ok(compiled.map(|prompt| (schedule, repo, prompt)))
+    Ok(compiled.map(|prompt| (task, repo, prompt)))
 }
 
 /// The start of what the run printed: all of it, unless it's huge.

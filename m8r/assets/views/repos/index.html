@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Repos</h1>
 <p class="muted">The repos that m8r works in. A repo is a clone in the home of m8r's user, at its
-  path, and the project on its forge, at its URL. A schedule runs in repos, and a watchlist item
+  path, and the project on its forge, at its URL. A task runs in repos, and a watchlist item
   is in the repo whose project its own URL names.</p>
 <p class="muted">Clone a repo as the <code>m8r</code> user, and then add it here by its path.
   Leave the URL blank, and m8r reads it from the clone's <code>origin</code>. A repo with no
@@ -17,20 +17,20 @@
 </form>
 
 <table>
-  <tr><th>Path</th><th>URL</th><th>Watchlist items</th><th>Schedules</th><th></th></tr>
+  <tr><th>Path</th><th>URL</th><th>Watchlist items</th><th>Tasks</th><th></th></tr>
   {% for repo in repos %}
   <tr>
     <td><input type="text" name="path" class="mono" value="{{ repo.path }}" form="repo-{{ repo.id }}" aria-label="Path" required></td>
     <td><input type="text" name="url" value="{{ repo.url }}" form="repo-{{ repo.id }}" placeholder="m8r doesn't know it" aria-label="URL"></td>
     <td class="nowrap"><a href="/watchlist?repo_id={{ repo.id }}">{{ repo.items }} {% if repo.items == 1 %}item{% else %}items{% endif %}</a></td>
-    <td class="nowrap">{{ repo.schedules }}</td>
+    <td class="nowrap">{{ repo.tasks }}</td>
     <td class="actions">
       <form id="repo-{{ repo.id }}" method="post" action="/repos/{{ repo.id }}"><button>Save</button></form>
       <form method="post" action="/repos/{{ repo.id }}/remove"><button class="danger">Remove</button></form>
     </td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">No repos yet, so no schedule can run and nothing can go on the watchlist.</td></tr>
+  <tr><td colspan="5" class="muted">No repos yet, so no task can run and nothing can go on the watchlist.</td></tr>
   {% endfor %}
 </table>
 {% endblock content %}

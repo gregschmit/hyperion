@@ -14,8 +14,7 @@
 //!   nothing else.
 //!
 //! What they can use is the same for a page and for the API. A path is part of a resource:
-//! `/schedules` and `/api/schedules` are both `schedules`. A scope names the resources that
-//! it covers.
+//! `/tasks` and `/api/tasks` are both `tasks`. A scope names the resources that it covers.
 //!
 //! A browser sends a session's cookie with every request to m8r, whichever site's page makes
 //! the request. So on a session, a request that changes something must come from one of

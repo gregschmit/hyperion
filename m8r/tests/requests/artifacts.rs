@@ -1,6 +1,6 @@
 use std::fs;
 
-use loco_rs::{boot::run_task, prelude::*, task};
+use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
     initializers::access,
@@ -253,13 +253,18 @@ if "$M8R_ARTIFACT" 'Outside' report/; then exit 2; fi
 "#,
     );
     let ctx = sandbox.context(&boot.app_context, "publish");
-    let mut params = crate::support::schedule_params(&sandbox.repo(), "{{ m8r_prompt }}");
+    let mut params = crate::support::task_params(&sandbox.repo(), "{{ m8r_prompt }}");
     params.command = "publish".into();
-    let schedule = crate::support::schedule(&ctx, &params).await;
-    let run = crate::support::queue_one(&ctx.db, &schedule).await;
-    run_task::<App>(&ctx, Some(&"tick".to_string()), &task::Vars::default())
-        .await
-        .unwrap();
+    let task = crate::support::task(&ctx, &params).await;
+    let run = crate::support::queue_one(&ctx.db, &task).await;
+    // Loco's command-line task, by its path: `task` alone is one of m8r's here.
+    run_task::<App>(
+        &ctx,
+        Some(&"tick".to_string()),
+        &loco_rs::task::Vars::default(),
+    )
+    .await
+    .unwrap();
     let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.output);
     let private = Owner::Run(run.id);

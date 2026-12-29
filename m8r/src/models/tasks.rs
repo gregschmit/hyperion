@@ -1,26 +1,26 @@
 use std::collections::HashSet;
 
-pub use super::_entities::schedules::{ActiveModel, Column, Entity, Model};
+pub use super::_entities::tasks::{ActiveModel, Column, Entity, Model};
 use hron::Schedule;
 use jiff::Zoned;
 use loco_rs::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    errors, repos, runs, schedule_repos,
+    errors, repos, runs, task_repos,
     watchlist_items::{Action, Category},
     Checked,
 };
 use crate::prompts;
 
-pub type Schedules = Entity;
+pub type Tasks = Entity;
 
 /// The units of an interval, as hron spells them.
 const INTERVAL_UNITS: [&str; 8] = [
     "min", "mins", "minute", "minutes", "hour", "hours", "hr", "hrs",
 ];
 
-/// Which of its repo's watchlist items a schedule's runs get.
+/// Which of its repo's watchlist items a task's runs get.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Items {
     None,
@@ -50,13 +50,13 @@ impl Items {
         };
         Action::parse(name)
             .ok_or_else(|| {
-                "A schedule's action must be all, triage, review, work or blank.".to_string()
+                "A task's action must be all, triage, review, work or blank.".to_string()
             })?
             .for_category(category)
             .map(Some)
     }
 
-    /// As a schedule keeps it: blank for none, `all`, or a category's name.
+    /// As a task keeps it: blank for none, `all`, or a category's name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -74,7 +74,7 @@ impl Items {
     }
 }
 
-/// A list as text, one to a line: a schedule's times, as its form sends them and as it keeps
+/// A list as text, one to a line: a task's times, as its form sends them and as it keeps
 /// them, and the paths of its repos. The API may send an array. Not commas: an hron or cron
 /// expression has its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -114,11 +114,11 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim).filter(|line| !line.is_empty())
 }
 
-/// What a schedule's form and the API send.
+/// What a task's form and the API send.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Params {
-    /// What the schedule is called: what it's for, in your words.
+    /// What the task is called: what it's for, in your words.
     pub name: String,
     /// Which of its repo's watchlist items a run gets: `all`, or a category's name. Blank: no
     /// items.
@@ -132,7 +132,7 @@ pub struct Params {
     /// has them.
     pub repos: Lines,
     /// When it runs: hron expressions, or five-field cron expressions. It runs at each one's
-    /// times.
+    /// times. Blank: it runs only when asked.
     pub when: Lines,
     /// Whether it runs at its times. Off, it starts nothing by itself.
     pub enabled: bool,
@@ -141,7 +141,7 @@ pub struct Params {
 }
 
 impl Default for Params {
-    /// Blank, and on: a schedule runs at its times unless someone turns it off.
+    /// Blank, and on: a task runs at its times unless someone turns it off.
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -157,7 +157,7 @@ impl Default for Params {
     }
 }
 
-/// What changes on a schedule: only what's there.
+/// What changes on a task: only what's there.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Changes {
     pub name: Option<String>,
@@ -191,11 +191,11 @@ impl Changes {
     }
 }
 
-/// A schedule and its repos: what the pages and the API show.
+/// A task and its repos: what the pages and the API show.
 pub type Listed = (Model, Vec<repos::Model>);
 
 impl Params {
-    /// A new schedule's form: the agent's command, every item, and the prompt that names
+    /// A new task's form: the agent's command, every item, and the prompt that names
     /// m8r's parts.
     #[must_use]
     pub fn starter(agent: &str) -> Self {
@@ -207,55 +207,48 @@ impl Params {
         }
     }
 
-    /// The schedule as it is, with `changes`.
+    /// The task as it is, with `changes`.
     #[must_use]
-    pub fn changed((schedule, repos): &Listed, changes: Changes) -> Self {
+    pub fn changed((task, repos): &Listed, changes: Changes) -> Self {
         let paths: Vec<&str> = repos.iter().map(|repo| repo.path.as_str()).collect();
         Self {
-            name: changes.name.unwrap_or_else(|| schedule.name.clone()),
-            category: changes
-                .category
-                .unwrap_or_else(|| schedule.category.clone()),
-            action: changes.action.unwrap_or_else(|| schedule.action.clone()),
-            max_items: changes.max_items.unwrap_or_else(|| schedule.max_items()),
+            name: changes.name.unwrap_or_else(|| task.name.clone()),
+            category: changes.category.unwrap_or_else(|| task.category.clone()),
+            action: changes.action.unwrap_or_else(|| task.action.clone()),
+            max_items: changes.max_items.unwrap_or_else(|| task.max_items()),
             repos: changes
                 .repos
                 .unwrap_or_else(|| paths.join("\n").as_str().into()),
-            when: changes
-                .when
-                .unwrap_or_else(|| schedule.when.as_str().into()),
-            enabled: changes.enabled.unwrap_or(schedule.enabled),
-            command: changes.command.unwrap_or_else(|| schedule.command.clone()),
-            prompt: changes.prompt.unwrap_or_else(|| schedule.prompt.clone()),
+            when: changes.when.unwrap_or_else(|| task.when.as_str().into()),
+            enabled: changes.enabled.unwrap_or(task.enabled),
+            command: changes.command.unwrap_or_else(|| task.command.clone()),
+            prompt: changes.prompt.unwrap_or_else(|| task.prompt.clone()),
         }
     }
 
     /// Why these can't be saved, if they can't.
     fn problem(&self) -> Option<String> {
         if self.name.trim().is_empty() {
-            return Some("Give the schedule a name.".to_string());
+            return Some("Give the task a name.".to_string());
         }
         if Items::parse(&self.category).is_none() {
             return Some(
-                "A schedule's category is all, issues or pull/merge requests: the watchlist \
+                "A task's category is all, issues or pull/merge requests: the watchlist \
                  items of their repo that its runs get. Blank: no items."
                     .to_string(),
             );
         }
         if self.repos.iter().next().is_none() {
-            return Some("Say which repos the schedule runs in.".to_string());
+            return Some("Say which repos the task runs in.".to_string());
         }
         if self.command.trim().is_empty() {
-            return Some("Say which command the schedule runs.".to_string());
+            return Some("Say which command the task runs.".to_string());
         }
-        let mut times = self.when.iter().peekable();
-        if times.peek().is_none() {
-            return Some("Say when the schedule runs, such as every weekday at 06:00.".to_string());
-        }
-        times.find_map(|time| parse(time).err())
+        // No time at all is fine: the task then runs only when asked.
+        self.when.iter().find_map(|time| parse(time).err())
     }
 
-    /// The repos that these name, or why they can't be saved for schedule `id` (none: a new
+    /// The repos that these name, or why they can't be saved for task `id` (none: a new
     /// one). A repo is one that m8r has, and the prompt must compile with what a run would get
     /// now.
     async fn checked(
@@ -269,7 +262,7 @@ impl Params {
         let name = self.name.trim();
         let named = Entity::find().filter(Column::Name.eq(name)).one(db).await?;
         if named.is_some_and(|other| Some(other.id) != id) {
-            return Ok(Err(format!("There's already a schedule \"{name}\".")));
+            return Ok(Err(format!("There's already a task \"{name}\".")));
         }
         // Each repo once, however its path is written: two runs mustn't work in one clone.
         let mut repos: Vec<repos::Model> = Vec::new();
@@ -302,7 +295,7 @@ impl Params {
     }
 }
 
-/// Read one of a schedule's times: an hron expression such as `every weekday at 06:00`, or a
+/// Read one of a task's times: an hron expression such as `every weekday at 06:00`, or a
 /// five-field cron expression such as `0 6 * * 1-5`, which hron turns into one of its own.
 ///
 /// # Errors
@@ -337,18 +330,18 @@ fn whole_day(text: &str) -> String {
     words.join(" ")
 }
 
-/// A schedule that names no time zone runs on the clock of `at`, the server's. hron alone
-/// would take UTC.
-fn on_clock_of(schedule: Schedule, at: &Zoned) -> Schedule {
-    if schedule.timezone().is_some() {
-        return schedule;
+/// A time that names no time zone is on the clock of `at`, the server's. hron alone would
+/// take UTC.
+fn on_clock_of(time: Schedule, at: &Zoned) -> Schedule {
+    if time.timezone().is_some() {
+        return time;
     }
     let Some(zone) = at.time_zone().iana_name() else {
-        return schedule;
+        return time;
     };
-    let mut parts = schedule.to_parts();
+    let mut parts = time.to_parts();
     parts.timezone = Some(zone.to_string());
-    Schedule::from_parts(parts).unwrap_or(schedule)
+    Schedule::from_parts(parts).unwrap_or(time)
 }
 
 #[async_trait::async_trait]
@@ -368,34 +361,34 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
-    /// Every schedule with its repos, by name.
+    /// Every task with its repos, by name.
     ///
     /// # Errors
     /// When the query fails.
     pub async fn list(db: &DatabaseConnection) -> ModelResult<Vec<Listed>> {
-        let mut schedules = Entity::find()
+        let mut tasks = Entity::find()
             .find_with_related(repos::Entity)
             .all(db)
             .await?;
-        schedules.sort_by(|(one, _), (other, _)| one.name.cmp(&other.name));
-        for (_, repos) in &mut schedules {
+        tasks.sort_by(|(one, _), (other, _)| one.name.cmp(&other.name));
+        for (_, repos) in &mut tasks {
             repos.sort_by(|one, other| one.path.cmp(&other.path));
         }
-        Ok(schedules)
+        Ok(tasks)
     }
 
     /// # Errors
-    /// `ModelError::EntityNotFound` when there's no such schedule.
+    /// `ModelError::EntityNotFound` when there's no such task.
     pub async fn find(db: &DatabaseConnection, id: i64) -> ModelResult<Listed> {
-        let schedule = Entity::find_by_id(id)
+        let task = Entity::find_by_id(id)
             .one(db)
             .await?
             .ok_or_else(|| ModelError::EntityNotFound)?;
-        let repos = schedule.repos(db).await?;
-        Ok((schedule, repos))
+        let repos = task.repos(db).await?;
+        Ok((task, repos))
     }
 
-    /// The repos that the schedule's runs start in: one run in each, side by side.
+    /// The repos that the task's runs start in: one run in each, side by side.
     ///
     /// # Errors
     /// When the query fails.
@@ -415,15 +408,15 @@ impl Model {
             Err(problem) => return Ok(Err(problem)),
         };
         let txn = db.begin().await?;
-        let mut schedule = ActiveModel::new();
-        schedule.set(params);
-        let schedule = schedule.insert(&txn).await?;
-        schedule.run_in(&txn, &repos).await?;
+        let mut task = ActiveModel::new();
+        task.set(params);
+        let task = task.insert(&txn).await?;
+        task.run_in(&txn, &repos).await?;
         txn.commit().await?;
-        Ok(Ok((schedule, repos)))
+        Ok(Ok((task, repos)))
     }
 
-    /// Change the schedule: `params` are all that it has from you.
+    /// Change the task: `params` are all that it has from you.
     ///
     /// # Errors
     /// When a query fails.
@@ -438,29 +431,29 @@ impl Model {
         };
         let was_enabled = self.enabled;
         let txn = db.begin().await?;
-        let mut schedule = self.into_active_model();
-        schedule.set(params);
-        let schedule = schedule.update(&txn).await?;
-        schedule.run_in(&txn, &repos).await?;
+        let mut task = self.into_active_model();
+        task.set(params);
+        let task = task.update(&txn).await?;
+        task.run_in(&txn, &repos).await?;
         txn.commit().await?;
-        // A repo that left the schedule leaves nothing behind: no run that waits to start
-        // there, and no error that only a run there could clear. A schedule that was turned
+        // A repo that left the task leaves nothing behind: no run that waits to start
+        // there, and no error that only a run there could clear. A task that was turned
         // off leaves no run that waits at all.
-        let waits_in: &[repos::Model] = if was_enabled && !schedule.enabled {
+        let waits_in: &[repos::Model] = if was_enabled && !task.enabled {
             &[]
         } else {
             &repos
         };
-        runs::Model::unqueue(db, schedule.id, waits_in).await?;
+        runs::Model::unqueue(db, task.id, waits_in).await?;
         let paths = repos.iter().map(|repo| repo.path.as_str());
-        errors::Model::clear_schedule(db, schedule.id, paths).await?;
-        Ok(Ok((schedule, repos)))
+        errors::Model::clear_task(db, task.id, paths).await?;
+        Ok(Ok((task, repos)))
     }
 
-    /// Change schedule `id`: only what `changes` has.
+    /// Change task `id`: only what `changes` has.
     ///
     /// # Errors
-    /// `ModelError::EntityNotFound` when there's no such schedule, or when a query fails.
+    /// `ModelError::EntityNotFound` when there's no such task, or when a query fails.
     pub async fn change(
         db: &DatabaseConnection,
         id: i64,
@@ -474,43 +467,49 @@ impl Model {
         listed.0.revised(db, &params).await
     }
 
-    /// Turn schedule `id` on or off, and check nothing else of it: off must work for a
-    /// schedule that can't be saved as it is, too. Off, it starts nothing at its times, and
+    /// Turn task `id` on or off, and check nothing else of it: off must work for a
+    /// task that can't be saved as it is, too. Off, it starts nothing at its times, and
     /// its runs that wait are dropped.
     ///
     /// # Errors
-    /// `ModelError::EntityNotFound` when there's no such schedule, or when a query fails.
+    /// `ModelError::EntityNotFound` when there's no such task, or when a query fails.
     pub async fn switch(db: &DatabaseConnection, id: i64, enabled: bool) -> ModelResult<Listed> {
-        let (schedule, repos) = Self::find(db, id).await?;
-        let stopped = schedule.enabled && !enabled;
-        let mut schedule = schedule.into_active_model();
-        schedule.enabled = Set(enabled);
-        let schedule = schedule.update(db).await?;
+        let (task, repos) = Self::find(db, id).await?;
+        let stopped = task.enabled && !enabled;
+        let mut task = task.into_active_model();
+        task.enabled = Set(enabled);
+        let task = task.update(db).await?;
         if stopped {
-            runs::Model::unqueue(db, schedule.id, &[]).await?;
+            runs::Model::unqueue(db, task.id, &[]).await?;
         }
-        Ok((schedule, repos))
+        Ok((task, repos))
     }
 
-    /// Remove schedule `id`. Its runs stay in the history.
+    /// Remove task `id`, and its runs that wait with it: a queued run needs its task to
+    /// start. Its other runs stay in the history.
     ///
     /// # Errors
-    /// `ModelError::EntityNotFound` when there's no such schedule, or when a query fails.
+    /// `ModelError::EntityNotFound` when there's no such task, or when a query fails.
     pub async fn remove(db: &DatabaseConnection, id: i64) -> ModelResult<()> {
-        Self::find(db, id).await?.0.delete(db).await?;
+        let (task, _) = Self::find(db, id).await?;
+        // Both or neither, so no queued run is left without its task.
+        let txn = db.begin().await?;
+        runs::Model::unqueue(&txn, id, &[]).await?;
+        task.delete(&txn).await?;
+        txn.commit().await?;
         // No run of it can go well any more, so its errors are over.
-        errors::Model::clear_schedule(db, id, []).await
+        errors::Model::clear_task(db, id, []).await
     }
 
-    /// Make `repos` the ones that the schedule runs in.
+    /// Make `repos` the ones that the task runs in.
     async fn run_in<C: ConnectionTrait>(&self, db: &C, repos: &[repos::Model]) -> ModelResult<()> {
-        schedule_repos::Entity::delete_many()
-            .filter(schedule_repos::Column::ScheduleId.eq(self.id))
+        task_repos::Entity::delete_many()
+            .filter(task_repos::Column::TaskId.eq(self.id))
             .exec(db)
             .await?;
         for repo in repos {
-            let row = schedule_repos::ActiveModel {
-                schedule_id: Set(self.id),
+            let row = task_repos::ActiveModel {
+                task_id: Set(self.id),
                 repo_id: Set(repo.id),
             };
             row.insert(db).await?;
@@ -518,7 +517,7 @@ impl Model {
         Ok(())
     }
 
-    /// Which of its repo's watchlist items a run of the schedule gets.
+    /// Which of its repo's watchlist items a run of the task gets.
     #[must_use]
     pub fn items(&self) -> Items {
         Items::parse(&self.category).unwrap_or(Items::None)
@@ -530,22 +529,24 @@ impl Model {
         u32::try_from(self.max_items).unwrap_or_default()
     }
 
-    /// When the schedule runs: each of these is an hron or a cron expression.
+    /// When the task runs: each of these is an hron or a cron expression. None: it runs only
+    /// when asked.
     pub fn times(&self) -> impl Iterator<Item = &str> {
         lines(&self.when)
     }
 
-    /// Whether the schedule is on, and one of its times comes in the minute of `at`.
+    /// Whether the task is on, and one of its times comes in the minute of `at`.
     #[must_use]
     pub fn is_due(&self, at: &Zoned) -> bool {
         self.enabled
             && self
                 .times()
                 .filter_map(|time| parse(time).ok())
-                .any(|schedule| on_clock_of(schedule, at).matches(at))
+                .any(|time| on_clock_of(time, at).matches(at))
     }
 
-    /// The schedule's next time after `at`, on the clock of `at`. None while it's off.
+    /// The task's next time after `at`, on the clock of `at`. None while it's off, and for a
+    /// task with no times.
     #[must_use]
     pub fn next(&self, at: &Zoned) -> Option<Zoned> {
         if !self.enabled {

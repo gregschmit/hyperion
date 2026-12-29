@@ -4,7 +4,10 @@ use loco_rs::{
 };
 use m8r::{
     app::App,
-    models::runs::{self, Status},
+    models::{
+        runs::{self, Status},
+        tasks,
+    },
     settings::Settings,
 };
 use serial_test::serial;
@@ -17,7 +20,7 @@ use crate::{
 /// Where the review's comment is, which the run's report has a link to.
 const COMMENT: &str = "https://git.example.com/g/p/-/merge_requests/1#note_5";
 
-/// A run of the schedule `name` that's over. It printed markdown: a link to what it made, and
+/// A run of the task `name` that's over. It printed markdown: a link to what it made, and
 /// a script.
 async fn reviewed(db: &DatabaseConnection, name: &str) -> runs::Model {
     let run = queue(db, name, "/home/m8r/git/rxg", "claude -p").await;
@@ -47,7 +50,7 @@ async fn a_new_install_says_how_to_set_it_up() {
         );
         assert!(page.contains("No runs yet."), "{page}");
 
-        // With a schedule, m8r is set up, and its first run is yours to queue.
+        // With a task, m8r is set up, and its first run is yours to queue.
         unchecked(&ctx.db, "triage", "~/git/rxg", "claude -p").await;
         let page = request.get("/runs").await.text();
         assert!(!page.contains("has nothing to do yet"), "{page}");
@@ -267,7 +270,7 @@ async fn a_share_link_opens_its_runs_page_and_nothing_else() {
             "/runs/2",
             "/runs",
             "/",
-            "/schedules",
+            "/tasks",
             "/static/m8r.css",
             "/runs/1/",
         ] {
@@ -509,6 +512,49 @@ async fn the_api_sends_what_a_run_prints_as_it_comes() {
         assert_eq!(request.get("/api/runs/9/output").await.status_code(), 404);
         // The tick removes the file when the run's report is saved.
         std::fs::remove_file(&printed).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_page_that_is_open_on_a_run_that_is_dropped_can_say_that_it_is_gone() {
+    signed_in(|request, ctx| async move {
+        let db = &ctx.db;
+        let run = queue(db, "review", "/home/m8r/git/rxg", "claude -p").await;
+        // The page of a run that isn't over has a line for it, for a guest too. Nobody sees
+        // the line until the script shows it.
+        let gone = r#"<p class="muted gone" hidden>This run is gone."#;
+        let link = share_path(&ctx, run.id, 60);
+        let page = request.get("/runs/1").await.text();
+        assert!(page.contains(gone), "{page}");
+        assert!(request.get(&link).await.text().contains(gone));
+
+        // The task is removed while the page listens, and its run that waits goes with it.
+        // The page is told that the run is over.
+        let removed = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            tasks::Model::remove(db, run.task_id.unwrap())
+                .await
+                .unwrap();
+        };
+        let (res, ()) = tokio::join!(async { request.get("/api/runs/1/output").await }, removed);
+        let told: Vec<String> = events(&res.text())
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(told, ["start", "over"]);
+
+        // The script then asks for the page again, and m8r has none. That answer has no part
+        // for the page to take, so the script takes none, and shows the line.
+        assert_eq!(request.get("/runs/1").await.status_code(), 404);
+        assert_eq!(request.get(&link).await.status_code(), 404);
+        for step in [
+            "if (!answer.ok) return answer.status;",
+            "refused === 404 ? '.gone' : '.lost'",
+        ] {
+            assert!(page.contains(step), "{step}: {page}");
+        }
     })
     .await;
 }

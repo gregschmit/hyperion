@@ -7,5 +7,5 @@ mod mcp;
 mod passkeys;
 mod repos;
 mod runs;
-mod schedules;
+mod tasks;
 mod watchlist;

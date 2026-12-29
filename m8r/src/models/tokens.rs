@@ -10,7 +10,7 @@ pub type Tokens = Entity;
 pub const RESOURCES: [&str; 6] = [
     "watchlist_items",
     "repos",
-    "schedules",
+    "tasks",
     "runs",
     "dashboards",
     "artifacts",

@@ -20,8 +20,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::runs::Entity")]
     Runs,
-    #[sea_orm(has_many = "super::schedule_repos::Entity")]
-    ScheduleRepos,
+    #[sea_orm(has_many = "super::task_repos::Entity")]
+    TaskRepos,
     #[sea_orm(has_many = "super::watchlist_items::Entity")]
     WatchlistItems,
 }
@@ -32,9 +32,9 @@ impl Related<super::runs::Entity> for Entity {
     }
 }
 
-impl Related<super::schedule_repos::Entity> for Entity {
+impl Related<super::task_repos::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::ScheduleRepos.def()
+        Relation::TaskRepos.def()
     }
 }
 
@@ -44,11 +44,11 @@ impl Related<super::watchlist_items::Entity> for Entity {
     }
 }
 
-impl Related<super::schedules::Entity> for Entity {
+impl Related<super::tasks::Entity> for Entity {
     fn to() -> RelationDef {
-        super::schedule_repos::Relation::Schedules.def()
+        super::task_repos::Relation::Tasks.def()
     }
     fn via() -> Option<RelationDef> {
-        Some(super::schedule_repos::Relation::Repos.def().rev())
+        Some(super::task_repos::Relation::Repos.def().rev())
     }
 }

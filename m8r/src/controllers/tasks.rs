@@ -8,7 +8,7 @@ use crate::{
     initializers::access::Caller,
     models::{
         repos, runs,
-        schedules::{self, Items, Params},
+        tasks::{self, Items, Params},
         watchlist_items::Action,
     },
     prompts,
@@ -16,7 +16,7 @@ use crate::{
     views,
 };
 
-/// What a schedule's form sends. A repo's checkbox sends `repos` once, so a form can send it
+/// What a task's form sends. A repo's checkbox sends `repos` once, so a form can send it
 /// several times, and its number is text. The box for `enabled` sends it only when it's
 /// checked.
 #[derive(Debug, Default, Deserialize)]
@@ -34,7 +34,7 @@ pub struct Sent {
 }
 
 impl Sent {
-    /// What was sent, as a schedule takes it, and what's wrong with the number, if it isn't
+    /// What was sent, as a task takes it, and what's wrong with the number, if it isn't
     /// one.
     fn params(self) -> (Params, Option<String>) {
         let max_items = match self.max_items.trim() {
@@ -59,23 +59,23 @@ impl Sent {
     }
 }
 
-/// When each schedule runs, where, with which command, and with which prompt.
+/// When each task runs, where, with which command, and with which prompt.
 #[debug_handler]
 pub async fn index(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
 ) -> Result<Response> {
-    let rows: Vec<_> = schedules::Model::list(&ctx.db)
+    let rows: Vec<_> = tasks::Model::list(&ctx.db)
         .await?
         .iter()
-        .map(views::schedule)
+        .map(views::task)
         .collect();
-    let data = json!({ "schedules": rows });
-    views::page(&v, &ctx, &caller, "schedules/index.html", "schedules", data).await
+    let data = json!({ "tasks": rows });
+    views::page(&v, &ctx, &caller, "tasks/index.html", "tasks", data).await
 }
 
-/// The form for a new schedule (no `id`) or a saved one, with the prompt compiled as the
+/// The form for a new task (no `id`) or a saved one, with the prompt compiled as the
 /// next run would get it in the first of its repos.
 async fn form(
     v: &TeraView,
@@ -135,7 +135,7 @@ async fn form(
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
     });
-    views::page(v, ctx, caller, "schedules/form.html", "schedules", data).await
+    views::page(v, ctx, caller, "tasks/form.html", "tasks", data).await
 }
 
 #[debug_handler]
@@ -159,8 +159,8 @@ pub async fn create(
     if problem.is_some() {
         return form(&v, &ctx, &caller, None, &params, problem).await;
     }
-    match schedules::Model::create(&ctx.db, &params).await? {
-        Ok(_) => format::redirect("/schedules"),
+    match tasks::Model::create(&ctx.db, &params).await? {
+        Ok(_) => format::redirect("/tasks"),
         Err(problem) => form(&v, &ctx, &caller, None, &params, Some(problem)).await,
     }
 }
@@ -172,8 +172,8 @@ pub async fn edit(
     Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let schedule = schedules::Model::find(&ctx.db, id).await?;
-    let params = Params::changed(&schedule, schedules::Changes::default());
+    let task = tasks::Model::find(&ctx.db, id).await?;
+    let params = Params::changed(&task, tasks::Changes::default());
     form(&v, &ctx, &caller, Some(id), &params, None).await
 }
 
@@ -185,49 +185,49 @@ pub async fn update(
     Path(id): Path<i64>,
     axum_extra::extract::Form(sent): axum_extra::extract::Form<Sent>,
 ) -> Result<Response> {
-    let (schedule, _) = schedules::Model::find(&ctx.db, id).await?;
+    let (task, _) = tasks::Model::find(&ctx.db, id).await?;
     let (params, problem) = sent.params();
     if problem.is_some() {
         return form(&v, &ctx, &caller, Some(id), &params, problem).await;
     }
-    match schedule.revised(&ctx.db, &params).await? {
-        Ok(_) => format::redirect(&format!("/schedules/{id}")),
+    match task.revised(&ctx.db, &params).await? {
+        Ok(_) => format::redirect(&format!("/tasks/{id}")),
         Err(problem) => form(&v, &ctx, &caller, Some(id), &params, Some(problem)).await,
     }
 }
 
 #[debug_handler]
 pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    schedules::Model::remove(&ctx.db, id).await?;
-    format::redirect("/schedules")
+    tasks::Model::remove(&ctx.db, id).await?;
+    format::redirect("/tasks")
 }
 
-/// Turn the schedule on: it runs at its times again.
+/// Turn the task on: it runs at its times again.
 #[debug_handler]
 pub async fn enable(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    schedules::Model::switch(&ctx.db, id, true).await?;
-    format::redirect("/schedules")
+    tasks::Model::switch(&ctx.db, id, true).await?;
+    format::redirect("/tasks")
 }
 
-/// Turn the schedule off: it starts nothing at its times, and its runs that wait are dropped.
+/// Turn the task off: it starts nothing at its times, and its runs that wait are dropped.
 #[debug_handler]
 pub async fn disable(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    schedules::Model::switch(&ctx.db, id, false).await?;
-    format::redirect("/schedules")
+    tasks::Model::switch(&ctx.db, id, false).await?;
+    format::redirect("/tasks")
 }
 
-/// Queue the schedule's runs now, one for each repo, to try its command and prompt. The next
-/// tick starts them, whether the schedule is on or off.
+/// Queue the task's runs now, one for each repo: someone asked. The next tick starts them,
+/// whether the task is on or off, which is about its times alone.
 #[debug_handler]
 pub async fn run(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    let (schedule, repos) = schedules::Model::find(&ctx.db, id).await?;
-    runs::Model::queue(&ctx.db, &schedule, &repos).await?;
+    let (task, repos) = tasks::Model::find(&ctx.db, id).await?;
+    runs::Model::queue(&ctx.db, &task, &repos).await?;
     format::redirect("/runs")
 }
 
 pub fn routes() -> Routes {
     Routes::new()
-        .prefix("/schedules")
+        .prefix("/tasks")
         .add("/", get(index))
         .add("/", post(create))
         .add("/new", get(new))

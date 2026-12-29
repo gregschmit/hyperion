@@ -8,7 +8,7 @@ use serial_test::serial;
 #[test]
 fn a_scope_covers_its_resources_and_all_covers_every_one() {
     assert!(covers("watchlist_items", "watchlist_items"));
-    assert!(!covers("watchlist_items", "schedules"));
+    assert!(!covers("watchlist_items", "tasks"));
     assert!(covers("watchlist_items,runs", "runs"));
     // A name inside another name isn't that name.
     assert!(!covers("watchlist_items", "items"));

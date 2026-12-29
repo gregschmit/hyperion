@@ -1,4 +1,4 @@
-//! What a run's command gets on stdin: its schedule's prompt.
+//! What a run's command gets on stdin: its task's prompt.
 //!
 //! A prompt is a Tera template. This is what it can use, and how m8r compiles it.
 
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::models::{
     repos,
-    schedules::Items,
+    tasks::Items,
     watchlist_items::{self, Action, Category},
     Checked,
 };
@@ -29,7 +29,7 @@ const WATCHLIST: &str = "\
 ## How to use m8r's watchlist
 
 Each item has an id, a priority (medium, high or urgent), a note and an action. Follow the \
-schedule's instructions about which actions to handle. Leave the watchlist unchanged for \
+task's instructions about which actions to handle. Leave the watchlist unchanged for \
 report-only tasks.
 
 - triage (issues only) means assess the issue and recommend next steps.
@@ -52,7 +52,7 @@ action leaves the list at midnight.
     curl -sS \"$M8R_URL/api/watchlist_items\" -H \"Authorization: Bearer $M8R_TOKEN\" --json \
       '{\"url\": \"URL\", \"action\": \"review\", \"priority\": \"medium\", \"note\": \"Why the developer follows it\"}'
 
-Change an item by id. For example, clear its action after completing the task.
+Change an item by id. For example, clear its action when the action is complete.
 
     curl -sS -X PATCH \"$M8R_URL/api/watchlist_items/NUMBER\" \
       -H \"Authorization: Bearer $M8R_TOKEN\" --json '{\"action\": \"\"}'
@@ -94,7 +94,7 @@ Anyone with a run's share link sees its prompt, output and attachments. Keep sen
 content and private links out of them.
 ";
 
-/// What a new schedule's prompt starts as: m8r's part, and the watchlist. After them, you say
+/// What a new task's prompt starts as: m8r's part, and the watchlist. After them, you say
 /// what to do.
 pub const STARTER: &str = "\
 {{ m8r_prompt }}
@@ -123,7 +123,7 @@ pub const VARIABLES: [(&str, &str); 8] = [
     ),
     (
         "{{ category }}",
-        "The schedule's category: all, issues or pull/merge requests. Blank: the run gets no \
+        "The task's category: all, issues or pull/merge requests. Blank: the run gets no \
          items.",
     ),
     (
@@ -132,7 +132,7 @@ pub const VARIABLES: [(&str, &str); 8] = [
     ),
     (
         "{{ max_items }}",
-        "The schedule's max items: how many items the run gets at most. 0: all of them.",
+        "The task's max items: how many items the run gets at most. 0: all of them.",
     ),
     (
         "{% for item in watchlist_items %}…{% endfor %}",
@@ -164,21 +164,21 @@ pub async fn compile(
 /// What a prompt is compiled with.
 #[derive(Debug, Clone, Default)]
 pub struct Context {
-    /// The items that the run gets: its repo's, of its schedule's category, in the order that
-    /// a run works them in. None with no repo, or for a schedule that takes none.
+    /// The items that the run gets: its repo's, of its task's category, in the order that
+    /// a run works them in. None with no repo, or for a task that takes none.
     pub watchlist: Vec<watchlist_items::Model>,
-    /// The schedule's category: which items its runs get. Blank with none.
+    /// The task's category: which items its runs get. Blank with none.
     pub category: String,
     /// None includes every action, including done.
     pub action: Option<Action>,
-    /// The schedule's max items: how many items a run gets at most. 0: all of them.
+    /// The task's max items: how many items a run gets at most. 0: all of them.
     pub max_items: u32,
     /// The run's repo. None when no run is at hand, and no repo is chosen yet.
     pub repo: Option<repos::Model>,
 }
 
 impl Context {
-    /// What a prompt gets now, for a run in `repo` of a schedule that takes `items`, and
+    /// What a prompt gets now, for a run in `repo` of a task that takes `items`, and
     /// `max_items` of them at most (0: all of them).
     ///
     /// # Errors
@@ -236,7 +236,7 @@ impl Context {
             .map_err(|err| format!("The prompt doesn't compile.\n{err}"))
     }
 
-    /// A schedule can use the watchlist even when its queue is empty.
+    /// A task can use the watchlist even when its queue is empty.
     #[must_use]
     pub fn m8r_prompt(&self) -> String {
         if self.category.is_empty() {

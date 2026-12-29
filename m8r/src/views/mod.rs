@@ -12,15 +12,15 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     initializers::access::Caller,
-    models::{artifacts, errors, repos, runs, schedules, watchlist_items},
+    models::{artifacts, errors, repos, runs, tasks, watchlist_items},
     settings::Settings,
 };
 
 /// The scheduler ticks every minute. After this long with no tick, it isn't running.
 const TICK_LATE: Duration = Duration::from_secs(150);
 
-/// A tick starts a run within a minute. One that waited this long waited for another
-/// schedule's runs to end, so the list says when it was created too.
+/// A tick starts a run within a minute. One that waited this long waited for another task's
+/// runs to end, so the list says when it was created too.
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
 
 /// The stylesheet, for a page that carries its own styles.
@@ -179,7 +179,7 @@ pub fn guest_page(v: &TeraView, key: &str, mut data: Value) -> Result<Response> 
 pub fn error(error: &errors::Model) -> Value {
     // Where the error can be looked into, or put right.
     let href = match error.subject.as_str() {
-        errors::SCHEDULES => "/schedules".to_string(),
+        errors::TASKS => "/tasks".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         _ => error
             .run_id
@@ -226,15 +226,15 @@ pub fn run(run: &runs::Model) -> Value {
     })
 }
 
-/// A repo, and how many watchlist items and schedules it has.
+/// A repo, and how many watchlist items and tasks it has.
 #[must_use]
-pub fn repo(repo: &repos::Model, (items, schedules): (u64, u64)) -> Value {
+pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64)) -> Value {
     json!({
         "id": repo.id,
         "path": repo.path,
         "url": repo.url,
         "items": items,
-        "schedules": schedules,
+        "tasks": tasks,
     })
 }
 
@@ -257,11 +257,11 @@ pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
 }
 
 #[must_use]
-pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
+pub fn task((task, repos): &tasks::Listed) -> Value {
     let mut when = Vec::new();
     let mut unreadable = false;
-    for text in schedule.times() {
-        let time = schedules::parse(text).ok();
+    for text in task.times() {
+        let time = tasks::parse(text).ok();
         // A valid time can have no cron equivalent. Cron also omits the time zone.
         unreadable |= time.is_none();
         when.push(json!({
@@ -271,21 +271,21 @@ pub fn schedule((schedule, repos): &schedules::Listed) -> Value {
         }));
     }
     // On the server's clock, like every time on the pages.
-    let next = schedule
+    let next = task
         .next(&jiff::Zoned::now())
         .map(|at| at.strftime("%a %Y-%m-%d %H:%M").to_string())
         .unwrap_or_default();
     json!({
-        "id": schedule.id,
-        "name": schedule.name,
-        "category": schedule.category,
-        "action": schedule.action,
-        "max_items": schedule.max_items,
+        "id": task.id,
+        "name": task.name,
+        "category": task.category,
+        "action": task.action,
+        "max_items": task.max_items,
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
         "when": when,
-        "enabled": schedule.enabled,
-        "command": schedule.command,
-        // The first of its times to come. Blank while it's off.
+        "enabled": task.enabled,
+        "command": task.command,
+        // The first of its times to come. Blank while it's off, and with no times.
         "next": next,
         "unreadable": unreadable,
     })

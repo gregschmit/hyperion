@@ -6,7 +6,7 @@ use chrono::{Duration, Utc};
 use loco_rs::prelude::*;
 use sea_orm::SqlErr;
 
-use super::schedules;
+use super::tasks;
 
 pub type Errors = Entity;
 
@@ -14,8 +14,8 @@ pub type Errors = Entity;
 /// every part of m8r, so only a scope that covers everything covers them.
 pub const RESOURCE: &str = "errors";
 
-/// There's no schedule. `check_setup` raises it and clears it.
-pub const SCHEDULES: &str = "schedules";
+/// There's no task. `check_setup` raises it and clears it.
+pub const TASKS: &str = "tasks";
 /// The scheduler doesn't tick. A page raises it, and a tick clears it.
 pub const SCHEDULER: &str = "scheduler";
 /// A run can't reach m8r's API. A tick raises and clears it.
@@ -24,16 +24,16 @@ pub const API: &str = "API";
 /// How long the list keeps an error that was cleared.
 const KEPT: Duration = Duration::days(30);
 
-/// The subject of schedule `id` in `repo`, the path of one of its repos: a run there that
+/// The subject of task `id` in `repo`, the path of one of its repos: a run there that
 /// fails raises its error, and one that goes well clears it.
 #[must_use]
-pub fn schedule(id: i64, repo: &str) -> String {
-    format!("{}{repo}", schedule_start(id))
+pub fn task(id: i64, repo: &str) -> String {
+    format!("{}{repo}", task_start(id))
 }
 
-/// How the subjects of schedule `id` start, whichever repo they're about.
-fn schedule_start(id: i64) -> String {
-    format!("schedule {id} in ")
+/// How the subjects of task `id` start, whichever repo they're about.
+fn task_start(id: i64) -> String {
+    format!("task {id} in ")
 }
 
 /// The subject of the repo whose clone is at `path`. A tick raises its error and clears it
@@ -142,20 +142,20 @@ impl Model {
         Ok(())
     }
 
-    /// Schedule `id` has `repos` now, or with none, it's gone. Its open errors about other
+    /// Task `id` has `repos` now, or with none, it's gone. Its open errors about other
     /// repos are over: no run can clear them any more.
     ///
     /// # Errors
     /// When the query fails.
-    pub async fn clear_schedule<'a>(
+    pub async fn clear_task<'a>(
         db: &DatabaseConnection,
         id: i64,
         repos: impl IntoIterator<Item = &'a str>,
     ) -> ModelResult<()> {
-        let kept: Vec<String> = repos.into_iter().map(|repo| schedule(id, repo)).collect();
+        let kept: Vec<String> = repos.into_iter().map(|repo| task(id, repo)).collect();
         Entity::update_many()
             .col_expr(Column::ClearedAt, Expr::value(Utc::now()))
-            .filter(Column::Subject.starts_with(schedule_start(id)))
+            .filter(Column::Subject.starts_with(task_start(id)))
             .filter(Column::Subject.is_not_in(kept))
             .filter(Column::ClearedAt.is_null())
             .exec(db)
@@ -164,7 +164,7 @@ impl Model {
     }
 
     /// The repo at `path` is gone, or its clone is somewhere else now. The open errors that
-    /// name the path are over: the repo's own, and the ones of schedules in it.
+    /// name the path are over: the repo's own, and the ones of tasks in it.
     ///
     /// # Errors
     /// When the query fails.
@@ -173,7 +173,7 @@ impl Model {
         // Not LIKE: a path can hold its wildcards.
         for error in Self::open(db).await? {
             let subject = &error.subject;
-            if *subject == own || (subject.starts_with("schedule ") && subject.ends_with(&end)) {
+            if *subject == own || (subject.starts_with("task ") && subject.ends_with(&end)) {
                 Self::clear(db, subject).await?;
             }
         }
@@ -196,16 +196,16 @@ impl Model {
         }
     }
 
-    /// m8r runs nothing without a schedule, which is an error while it's missing. Every tick
+    /// m8r runs nothing without a task, which is an error while it's missing. Every tick
     /// asks, and so does every page, so that the error goes as soon as you look after you put
     /// it right.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn check_setup(db: &DatabaseConnection) -> ModelResult<()> {
-        let scheduled = schedules::Entity::find().count(db).await? > 0;
-        let problem = "There's no schedule, so nothing runs. Add one.";
-        Self::set(db, SCHEDULES, (!scheduled).then_some(problem)).await
+        let has_one = tasks::Entity::find().count(db).await? > 0;
+        let problem = "There's no task, so nothing runs. Add one.";
+        Self::set(db, TASKS, (!has_one).then_some(problem)).await
     }
 
     /// Drop the errors that were cleared long ago.

@@ -164,7 +164,7 @@ async fn a_repo_is_a_clone_that_is_there_and_a_project_of_its_own() {
         )
     );
 
-    // A clone with no project is a repo too: a schedule can run in it.
+    // A clone with no project is a repo too: a task can run in it.
     let local = repos::Model::create(db, &shell, &params(&two, "")).await;
     let local = local.unwrap().unwrap();
     assert_eq!(local.url, "");
@@ -230,20 +230,20 @@ async fn a_repo_that_is_in_use_stays() {
     let db = &ctx.db;
     let repo = support::repo(db, "/clones/r", "https://github.com/o/r").await;
     let item = support::watch(ctx, "https://github.com/o/r/issues/1").await;
-    let schedule = support::unchecked(db, "triage", "/clones/r", "cat").await;
-    let run = support::queue_one(db, &schedule).await;
+    let task = support::unchecked(db, "triage", "/clones/r", "cat").await;
+    let run = support::queue_one(db, &task).await;
     assert_eq!(repo.uses(db).await.unwrap(), (1, 1));
 
     let refused = repo.clone().removed(db).await.unwrap();
     assert_eq!(
         refused.unwrap_err(),
-        "\"/clones/r\" is in use: by 1 watchlist items and 1 schedules. Take them off it first."
+        "\"/clones/r\" is in use: by 1 watchlist items and 1 tasks. Take them off it first."
     );
     item.delete(db).await.unwrap();
     assert!(repo.clone().removed(db).await.unwrap().is_err());
 
     // With nothing in it, it goes. Its runs stay in the history, with the clone's path.
-    schedule.delete(db).await.unwrap();
+    task.delete(db).await.unwrap();
     repo.removed(db).await.unwrap().unwrap();
     assert!(repos::Model::list(db).await.unwrap().is_empty());
     let kept = runs::Model::find(db, run.id).await.unwrap();
@@ -318,8 +318,8 @@ async fn a_repo_that_moves_takes_no_error_along() {
     let repo = support::repo(db, &old.to_string_lossy(), "").await;
     repos::Model::check(db, &shell).await.unwrap();
     // A run failed there too, and an error is about another repo.
-    let of_schedule = errors::schedule(3, &repo.path);
-    errors::Model::raise(db, &of_schedule, "Run 1 (triage) failed.", None)
+    let of_task = errors::task(3, &repo.path);
+    errors::Model::raise(db, &of_task, "Run 1 (triage) failed.", None)
         .await
         .unwrap();
     errors::Model::raise(db, "repo /elsewhere", "The clone isn't there.", None)

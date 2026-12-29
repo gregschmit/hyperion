@@ -134,7 +134,7 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
     request::<App, _, _>(|request, ctx| async move {
         let duet = token(&ctx, "duet", "watchlist_items").await;
         let brief = token(&ctx, "brief", "runs,repos").await;
-        let planner = token(&ctx, "planner", "schedules").await;
+        let planner = token(&ctx, "planner", "tasks").await;
         let mac = token(&ctx, "mac", "all").await;
         let names = |tools: &[Value]| {
             let names = tools
@@ -154,7 +154,7 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
                 "remove_watchlist_item",
             ]
         );
-        // The repos and the runs are there to read, and the schedules aren't there at all.
+        // The repos and the runs are there to read, and the tasks aren't there at all.
         assert_eq!(
             names(&tools(&request, &brief).await),
             ["list_repos", "list_runs", "get_run"]
@@ -435,17 +435,17 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
         let missing = call(&request, &duet, "get_run", json!({ "id": 9 })).await;
         assert_eq!(missing, Err("m8r has nothing with that id.".to_string()));
 
-        // Nothing here changes a repo, a schedule or a run: not even for a token that covers
+        // Nothing here changes a repo, a task or a run: not even for a token that covers
         // them all.
         for name in [
             "add_repo",
             "update_repo",
             "remove_repo",
-            "list_schedules",
-            "add_schedule",
-            "update_schedule",
-            "remove_schedule",
-            "run_schedule",
+            "list_tasks",
+            "add_task",
+            "update_task",
+            "remove_task",
+            "run_task",
         ] {
             let params = json!({ "name": name, "arguments": { "id": 1 } });
             let answer = rpc(&request, &mac, "tools/call", params).await;
