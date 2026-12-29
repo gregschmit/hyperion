@@ -9,5 +9,6 @@ pub mod restart;
 pub mod settings;
 pub mod stream;
 pub mod tasks;
+pub mod terminals;
 pub mod tools;
 pub mod views;

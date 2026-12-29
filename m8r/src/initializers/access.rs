@@ -21,7 +21,9 @@
 //!
 //! A browser sends a session's cookie with every request to m8r, whichever site's page makes
 //! the request. So on a session, a request that changes something must come from one of
-//! m8r's own pages. A token is in a header, which no other site can make a browser send.
+//! m8r's own pages. So must one that asks for a WebSocket: it's a GET, and what then goes
+//! over it changes things. A token is in a header, which no other site can make a browser
+//! send.
 //!
 //! The MCP endpoint (`/mcp`) takes a token and nothing else: its clients aren't browsers. Its
 //! tools look at the token's scope themselves. When it refuses, it says where an OAuth client
@@ -48,12 +50,12 @@
 //! (`/oauth/authorize`) takes a session and nothing else, like the passkeys: a token can't
 //! approve a connection.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use async_trait::async_trait;
 use axum::{
     extract::{Request, State},
-    http::{header, request::Parts, HeaderValue, Method, StatusCode},
+    http::{header, request::Parts, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     Json, Router as AxumRouter,
@@ -64,11 +66,15 @@ use hmac::{Hmac, Mac};
 use loco_rs::prelude::Session;
 use loco_rs::{
     app::{AppContext, Initializer},
-    auth::jwt::JWT,
+    auth::{
+        cookies::{self, CookieOptions, SignedCookies},
+        jwt::JWT,
+    },
     hash, Error, Result,
 };
 use serde_json::{json, Map, Value};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
 use crate::{
     controllers::{oauth, passkeys},
@@ -141,9 +147,16 @@ impl Initializer for AccessInitializer {
 
     async fn after_routes(&self, router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
         ctx.shared_store.insert(passkeys::Challenges::default());
+        ctx.shared_store.insert(SignOuts::default());
         Ok(router.layer(middleware::from_fn_with_state(ctx.clone(), guard)))
     }
 }
+
+/// The sessions that signed out, each as `session_of` names it. What stays open long after
+/// its request looks here (see `SignedOut`). The list is in memory, and grows by one for a
+/// session that signs out: it goes when the pages stop, as what they left open does.
+#[derive(Clone, Default)]
+struct SignOuts(watch::Sender<HashSet<String>>);
 
 /// What an access link's token says: whether the link works one time, when it stops working,
 /// and a name of its own, by which `used_links` knows a one-time link that was used.
@@ -297,6 +310,87 @@ pub fn share_link(ctx: &AppContext, run_id: i64, seconds: u64) -> Result<(String
         url.trim_end_matches('/')
     );
     Ok((link, until))
+}
+
+/// A request that has these headers and no more, for the guard to look at again.
+fn sent(headers: &HeaderMap) -> Parts {
+    let (mut parts, ()) = axum::http::Request::new(()).into_parts();
+    parts.headers = headers.clone();
+    parts
+}
+
+/// Whether whoever sent these headers covers `resource` now, as the guard decides it: by a
+/// session's cookie, or by a token. For what stays open long after its request, as a
+/// WebSocket does: a session ends, and a token can be revoked.
+pub async fn covers_now(ctx: &AppContext, headers: &HeaderMap, resource: &str) -> bool {
+    match entry(ctx, &sent(headers), true).await {
+        Ok(Entry::Caller { caller, .. }) => caller.covers(resource),
+        Ok(Entry::SignedIn(_)) | Err(_) => false,
+    }
+}
+
+/// Which session these headers have: the SHA-256 of what its cookie says, if the cookie's
+/// signature holds. A cookie says who signed in and the second at which the session ends,
+/// and no more. So two sessions that started in the same second are one here.
+fn session_of(ctx: &AppContext, headers: &HeaderMap) -> Option<String> {
+    let key = cookies::key(ctx).ok()?;
+    let jar = SignedCookies::from_headers(headers, key, CookieOptions::from_config(&ctx.config));
+    let cookie = jar.get(&Session::cookie_name(ctx))?;
+    Some(format!("{:x}", Sha256::digest(cookie.value().as_bytes())))
+}
+
+/// Remember that the session of these headers signed out, and tell what it left open.
+pub fn signed_out(ctx: &AppContext, headers: &HeaderMap) {
+    let sign_outs = ctx.shared_store.get::<SignOuts>();
+    let (Some(sign_outs), Some(session)) = (sign_outs, session_of(ctx, headers)) else {
+        return;
+    };
+    sign_outs.0.send_modify(|gone| {
+        gone.insert(session);
+    });
+}
+
+/// Whether the session of a request signed out, for what the request leaves open, as a
+/// WebSocket.
+///
+/// A session is a cookie that the browser keeps, and no table holds it. The browser forgets
+/// the cookie at a sign-out, but a copy of it still reads as good until it expires (see
+/// `covers_now`). So m8r remembers which sessions signed out, for as long as it runs. A
+/// token's holder never signs out.
+#[derive(Clone)]
+pub struct SignedOut {
+    session: Option<String>,
+    sign_outs: Option<watch::Receiver<HashSet<String>>>,
+}
+
+impl SignedOut {
+    /// For whoever sent these headers.
+    #[must_use]
+    pub fn of(ctx: &AppContext, headers: &HeaderMap) -> Self {
+        let by_token = bearer(&sent(headers)).is_some();
+        let sign_outs = ctx.shared_store.get::<SignOuts>();
+        Self {
+            session: session_of(ctx, headers).filter(|_| !by_token),
+            sign_outs: sign_outs.map(|all| all.0.subscribe()),
+        }
+    }
+
+    #[must_use]
+    pub fn yet(&self) -> bool {
+        let (Some(session), Some(sign_outs)) = (&self.session, &self.sign_outs) else {
+            return false;
+        };
+        sign_outs.borrow().contains(session)
+    }
+
+    /// Wait until the session signs out.
+    pub async fn wait(&mut self) {
+        let (Some(session), Some(sign_outs)) = (&self.session, &mut self.sign_outs) else {
+            return std::future::pending().await;
+        };
+        // An error says that the list is gone, and so are the pages.
+        let _ = sign_outs.wait_for(|gone| gone.contains(session)).await;
+    }
 }
 
 /// Make the token that lets run `run_id` use the API. It works while the run is running, and
@@ -493,10 +587,20 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
         Err(refusal) if mcp => return refusal.challenge(&ctx, bearer(&parts).is_some()),
         Err(refusal) => return refusal.answer(json),
     };
-    if cookie && changes(&parts.method) && !from_m8r(&parts) {
-        let why = "On a session, a request that changes something must come from one of m8r's \
-                   own pages.";
-        return Refusal::new(StatusCode::FORBIDDEN, why).answer(json);
+    if cookie && !from_m8r(&parts) {
+        let why = if changes(&parts.method) {
+            Some(
+                "On a session, a request that changes something must come from one of m8r's \
+                 own pages.",
+            )
+        } else if upgrades(&parts) {
+            Some("On a session, a WebSocket must come from one of m8r's own pages.")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Refusal::new(StatusCode::FORBIDDEN, why).answer(json);
+        }
     }
     let covered = match &caller {
         // The MCP endpoint's tools look at the scope themselves.
@@ -573,6 +677,17 @@ fn shared_run(path: &str) -> Option<i64> {
 /// Whether a request with this method changes something.
 fn changes(method: &Method) -> bool {
     ![Method::GET, Method::HEAD, Method::OPTIONS].contains(method)
+}
+
+/// Whether the request asks for a WebSocket: a browser's handshake is a GET that names it
+/// here. Any request that names it counts, whatever else it lacks, so the guard looks at
+/// every request that a route can then take for a handshake.
+fn upgrades(parts: &Parts) -> bool {
+    let named = |value: &header::HeaderValue| {
+        let value = String::from_utf8_lossy(value.as_bytes()).to_ascii_lowercase();
+        value.contains("websocket")
+    };
+    parts.headers.get_all(header::UPGRADE).iter().any(named)
 }
 
 /// Whether the request comes from one of m8r's own pages, as the browser says. A browser

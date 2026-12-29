@@ -83,6 +83,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
                 r#"<a href="/watchlist">Watchlist</a>"#,
                 r#"<a href="/tasks">Tasks</a>"#,
                 r#"<a href="/repos">Repos</a>"#,
+                r#"<a href="/terminals">Terminals</a>"#,
                 r#"<a href="/settings" aria-current="page">Settings</a>"#,
                 r#"<a href="/errors">Errors</a>"#,
             ]

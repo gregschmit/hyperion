@@ -11,6 +11,24 @@ fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_string()).collect()
 }
 
+#[test]
+fn a_signal_goes_to_a_group_that_m8r_made_and_to_no_other() {
+    // To `kill`, `-0` is m8r's own group, and `-1` is every process that the account has.
+    assert_eq!(tools::group(0), None);
+    assert_eq!(tools::group(1), None);
+    // These wrap around, in `kill`, to process 1, to group 0 and to process 2.
+    assert_eq!(tools::group(u32::MAX), None);
+    assert_eq!(tools::group(1 << 31), None);
+    assert_eq!(tools::group(u32::MAX - 1), None);
+
+    assert_eq!(tools::group(2).as_deref(), Some("-2"));
+    assert_eq!(tools::group(54321).as_deref(), Some("-54321"));
+    assert_eq!(
+        tools::group(i32::MAX as u32).as_deref(),
+        Some("-2147483647")
+    );
+}
+
 #[tokio::test]
 async fn a_tool_gets_its_arguments_as_they_are() {
     let sandbox = Sandbox::new("tools-run");

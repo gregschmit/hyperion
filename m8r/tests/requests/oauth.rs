@@ -1281,6 +1281,9 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
             "/api/repos",
             "/api/runs",
             "/api/tasks",
+            "/api/settings",
+            // A terminal's WebSocket.
+            "/api/terminals/abcd1234/socket",
             "/api/nope",
         ] {
             let res = request.get(path).authorization_bearer(access_token).await;
@@ -1293,11 +1296,29 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
             .json(&json!({ "url": "https://github.com/o/r/issues/1" }))
             .await;
         assert_eq!(res.status_code(), 401);
+        let res = request
+            .post("/api/tasks/1/run")
+            .authorization_bearer(access_token)
+            .json(&json!({ "prompt": "Review only." }))
+            .await;
+        assert_eq!(res.status_code(), 401);
+        assert_eq!(res.json::<Value>()["description"], only_mcp);
+        let res = request
+            .patch("/api/settings")
+            .authorization_bearer(access_token)
+            .json(&json!({ "repos_dir": "/srv/clones" }))
+            .await;
+        assert_eq!(res.status_code(), 401);
+        assert_eq!(res.json::<Value>()["description"], only_mcp);
         for path in [
             "/",
             "/runs",
             "/watchlist",
+            "/tasks/1/run",
             "/repos",
+            "/terminals",
+            "/terminals/abcd1234",
+            "/settings",
             "/connections",
             "/static/m8r.css",
             "/.well-known/nope",
@@ -1309,11 +1330,17 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
                 "{path}"
             );
         }
-        let res = request
-            .post("/connections/1/revoke")
-            .authorization_bearer(access_token)
-            .await;
-        assert_eq!(res.status_code(), 401);
+        for path in [
+            "/connections/1/revoke",
+            "/runs/1/remove",
+            "/tasks/1/run",
+            "/terminals",
+            "/terminals/abcd1234/close",
+            "/settings",
+        ] {
+            let res = request.post(path).authorization_bearer(access_token).await;
+            assert_eq!(res.status_code(), 401, "{path}");
+        }
         // And it's no session, for what only a session does.
         for path in ["/passkeys", "/oauth/authorize"] {
             let res = request.get(path).authorization_bearer(access_token).await;

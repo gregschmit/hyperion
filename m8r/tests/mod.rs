@@ -9,5 +9,6 @@ mod restart;
 mod stream;
 mod support;
 mod tasks;
+mod terminals;
 mod tools;
 mod views;

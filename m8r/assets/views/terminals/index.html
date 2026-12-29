@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Terminals · m8r{% endblock title %}
+{% block content %}
+<h1>Terminals</h1>
+<p class="muted">A terminal is the login shell of the account that m8r runs as, in that
+  account's home, with the tools that it has there. Leave a terminal's page, and the terminal
+  goes on: its page shows what you missed when you come back. Close a terminal, and it ends
+  as a terminal window that you close: the shell and its jobs get a hangup. So do all of
+  them when m8r's pages stop.</p>
+
+{# With no place for a terminal, the line beside the button says so. #}
+{% if has_problem and not full %}<div class="problem">{{ problem }}</div>{% endif %}
+<form class="row" method="post" action="/terminals">
+  <button class="primary"{% if full %} disabled{% endif %}>New terminal</button>
+  {% if full %}
+  <span class="muted">{{ max }} terminals are open, and m8r keeps no more. Close one first.</span>
+  {% else %}
+  <span class="muted">m8r keeps {{ max }} terminals at most.</span>
+  {% endif %}
+</form>
+
+<div class="terminals">
+<table>
+  <tr><th>ID</th><th class="rest">Name and command</th><th>Status</th><th>Created at</th><th></th></tr>
+  {% for terminal in terminals %}
+  <tr>
+    <td><a href="/terminals/{{ terminal.id }}">{{ terminal.id }}</a></td>
+    <td><a href="/terminals/{{ terminal.id }}">{{ terminal.name }}</a>{% if terminal.command %}<br><small class="mono">{{ terminal.command }}</small>{% endif %}</td>
+    <td class="nowrap"><span class="status {{ terminal.status }}">{{ terminal.status }}</span>{% if terminal.end %}<br><small>{{ terminal.end }}</small>{% endif %}</td>
+    <td class="nowrap">{{ terminal.created_at }}</td>
+    <td class="actions">
+      <form method="post" action="/terminals/{{ terminal.id }}/close"><button class="danger">Close</button></form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No terminals.</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock content %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Terminal {{ terminal.id }} · m8r{% endblock title %}
+{% block content %}
+<link rel="stylesheet" href="{{ xterm_css }}">
+<div class="terminal-bar">
+  <h1>Terminal {{ terminal.id }}: {{ terminal.name }}</h1>
+  {% if terminal.command %}<code>{{ terminal.command }}</code>{% endif %}
+  {# What the page's script has to say: that the terminal ended, or that the page lost it. #}
+  <span id="terminal-status" class="muted" role="status"></span>
+  <form method="post" action="/terminals/{{ terminal.id }}/close"><button class="danger">Close</button></form>
+</div>
+{# xterm.js draws the terminal in the inner box, which has no padding: the script fits the
+   terminal's size to that box. #}
+<div class="terminal-screen" id="terminal" data-socket="/api/terminals/{{ terminal.id }}/socket"><div></div></div>
+{# The keys that a phone's keyboard lacks. Only a touch screen shows them. #}
+<div class="terminal-keys" role="group" aria-label="Keys">
+  <button type="button" data-key="escape">Esc</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="ctrl" aria-pressed="false">Ctrl</button>
+  <button type="button" data-key="left" aria-label="Left">←</button>
+  <button type="button" data-key="up" aria-label="Up">↑</button>
+  <button type="button" data-key="down" aria-label="Down">↓</button>
+  <button type="button" data-key="right" aria-label="Right">→</button>
+</div>
+<noscript>Enable JavaScript to use the terminal.</noscript>
+<script src="{{ xterm_js }}"></script>
+<script src="{{ fit_js }}"></script>
+<script src="{{ script }}"></script>
+{% endblock content %}

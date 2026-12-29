@@ -22,6 +22,7 @@ use crate::{
     },
     restart::Restart,
     tasks,
+    terminals::Terminals,
 };
 
 pub struct App;
@@ -72,6 +73,13 @@ impl Hooks for App {
         restart.serve::<Self>(app, ctx, params).await
     }
 
+    async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        // Only a process that serves the pages keeps terminals (see `terminals`): a task has
+        // none, and can open none.
+        ctx.shared_store.insert(Terminals::default());
+        Ok(router)
+    }
+
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
         Ok(vec![
             Box::new(initializers::view_engine::ViewEngineInitializer),
@@ -89,6 +97,7 @@ impl Hooks for App {
             .add_route(controllers::watchlist::routes())
             .add_route(controllers::tasks::routes())
             .add_route(controllers::repos::routes())
+            .add_route(controllers::terminals::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::errors::routes())
             .add_route(controllers::connections::routes())
@@ -98,6 +107,7 @@ impl Hooks for App {
             .add_route(controllers::api::tasks::routes())
             .add_route(controllers::api::runs::routes())
             .add_route(controllers::api::settings::routes())
+            .add_route(controllers::api::terminals::routes())
             .add_route(controllers::mcp::routes(ctx))
     }
 
@@ -141,5 +151,13 @@ impl Hooks for App {
 
     async fn seed(_ctx: &AppContext, _base: &Path) -> Result<()> {
         Ok(())
+    }
+
+    async fn on_shutdown(ctx: &AppContext) {
+        // The terminals end with the pages, each as one that someone closed. Without this,
+        // a shell's jobs would go on with no terminal.
+        if let Ok(terminals) = Terminals::of(ctx) {
+            terminals.close_all().await;
+        }
     }
 }

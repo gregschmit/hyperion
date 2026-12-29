@@ -1,5 +1,6 @@
 # m8r's pages, behind nginx at m8r.schmit.net (see nginx/conf.d/m8r.schmit.net.conf and
-# /srv/hyperion/m8r/README.md). install enables and starts it.
+# /srv/hyperion/m8r/README.md). The terminals' shells run as m8r, in this unit. install enables
+# and starts it.
 [Unit]
 Description=m8r pages
 Wants=network-online.target
@@ -17,10 +18,8 @@ StateDirectoryMode=0750
 ExecStart=/srv/hyperion/m8r/target/release/m8r-cli start
 Restart=on-failure
 NoNewPrivileges=yes
-PrivateTmp=yes
 ProtectSystem=full
-# The pages only look at the clones: a task's repo must be a directory.
-ProtectHome=read-only
+# The home and /tmp stay as they are: a terminal's shell works there, as a run does.
 
 [Install]
 WantedBy=multi-user.target

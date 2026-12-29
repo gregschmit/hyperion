@@ -27,9 +27,11 @@ tokio = { version = "1.45", default-features = false, features = [
   "time",
   "io-util",
   "net",
+  "sync",
 ] }
 async-trait = { version = "0.1" }
-axum = { version = "0.8" }
+# `ws`: a terminal's page talks to its terminal over a WebSocket.
+axum = { version = "0.8", features = ["ws"] }
 tracing = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 migration = { path = "migration" }
@@ -54,7 +56,8 @@ rmcp = { version = "3.10", default-features = false, features = ["server", "tran
 # What a run printed shows as markdown.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # What a run prints goes to its page as a stream of events, which axum makes of a `Stream`.
-futures-util = { version = "0.3", default-features = false }
+# `sink`: a terminal's WebSocket is read and written at the same time, as two halves.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # An OAuth client names itself by the address of a document, and a stranger chose that
 # address. m8r reads it with hyper and rustls themselves, which axum and sqlx build on, so
 # that it connects to the very address that it checked. tokio-rustls joins rustls to tokio.
@@ -66,6 +69,13 @@ http-body-util = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
+# A terminal is a pseudo-terminal with a process under it. std and tokio open none, and only
+# `unsafe` code can make one a process's controlling terminal. This small crate does both.
+pty-process = { version = "0.5", features = ["async"] }
+# The binary has no `log` record at the trace level. At that level the WebSocket code
+# (tungstenite) logs every message, so `RUST_LOG=trace` would put what a terminal prints, and
+# what someone types in it, in the log.
+log = { version = "0.4", features = ["max_level_debug"] }
 
 [[bin]]
 name = "m8r-cli"
@@ -87,6 +97,8 @@ reqwest = { version = "0.13", default-features = false }
 # The tests serve an OAuth client's document over TLS, with a certificate that they make. So
 # the repo keeps no private key.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# The tests' WebSocket client: the crate that axum's own `ws` is made of, at axum's version.
+tokio-tungstenite = { version = "0.29" }
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves

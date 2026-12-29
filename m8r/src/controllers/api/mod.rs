@@ -11,6 +11,7 @@ pub mod repos;
 pub mod runs;
 pub mod settings;
 pub mod tasks;
+pub mod terminals;
 pub mod watchlist_items;
 
 /// What a change answers: the thing as it's saved, or a 400 with the reason, which is the

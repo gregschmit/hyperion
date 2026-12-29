@@ -3,7 +3,10 @@ use std::{
     time::Instant,
 };
 
-use axum::{http::StatusCode, Extension};
+use axum::{
+    http::{HeaderMap, StatusCode},
+    Extension,
+};
 use loco_rs::{controller::ErrorDetail, hash, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -13,7 +16,7 @@ use webauthn_rs::{
 };
 
 use crate::{
-    initializers::access::{Caller, USER},
+    initializers::access::{self, Caller, USER},
     models::passkeys::{Challenge, Model, INVALID},
     views,
 };
@@ -186,7 +189,13 @@ async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Re
 }
 
 #[debug_handler]
-async fn sign_out(State(_ctx): State<AppContext>, session: Session) -> Result<Response> {
+async fn sign_out(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    session: Session,
+) -> Result<Response> {
+    // A terminal's WebSocket ends with the session.
+    access::signed_out(&ctx, &headers);
     let session = session.clear().map_jar(|jar| jar.remove(COOKIE));
     Ok((session, format::redirect("/")?).into_response())
 }

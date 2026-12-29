@@ -41,6 +41,8 @@ Everything runs as one user, `m8r`.
 - **Your environment.** A run is a command of yours, as a rule your agent CLI. It starts as the
   `m8r` user, with the tools, logins and skills that you set up in that user's home. m8r
   installs none of them, and looks for none.
+- **A terminal in the browser.** The pages open a shell as that user, to set its home up
+  and to look after it.
 - **Your prompts.** A task's prompt is yours. m8r's own part, the watchlist and what you ask
   of one run go where the prompt says, and the pages show exactly what an agent gets.
 - **m8r knows where, and the prompt says what.** m8r knows the repos, which items are in
@@ -98,6 +100,8 @@ this order:
    - Install your dotfiles and tools: the agent CLI, `gh`, `glab`.
    - Log each of them in.
    - Clone the repos to maintain.
+
+   A terminal in the pages is a shell of that user too (see [Terminals](#terminals)).
 
 5. In the pages: add the repos, add a task, and press "Run", then "Start". Until there's a
    task, every page says that it's missing.
@@ -401,6 +405,44 @@ A run:
 - **A run can be shared.** Choose **Share** to copy a link to the run and its artifacts.
   Anyone with the link can read them for 72 hours (see [Access](#access)).
 
+### Terminals
+
+A terminal is a shell in a page: the login shell of the account that m8r runs as, in that
+account's home, with the tools and the logins that a run gets. Use it to set that home up and
+to look after it: install a tool, log it in, clone a repo, or see what an agent left behind.
+
+- **New terminal** opens one and shows its page. The terminal is as big as the page has room
+  for, on a phone too. On a touch screen, a row of keys under it has what a phone's keyboard
+  lacks: Esc, Tab, Ctrl and the arrows. Ctrl counts for the next character that you type.
+- **A terminal goes on when you leave its page.** m8r keeps the last mebibyte of what it
+  printed, and a page that comes back shows that first: after you looked elsewhere, or after
+  the connection dropped. A program that draws the whole screen, such as an editor, can look
+  wrong on a page that came back, until it draws again. What you type while the page has no
+  connection goes to the terminal when the page has one again. A page that nobody looks at
+  draws slowly. If the terminal prints much meanwhile, the page starts anew with what m8r
+  keeps.
+- **Two pages can show one terminal,** which then has the size of the page that last said its
+  own. You can type on each. A program can ask its terminal a question, such as where the
+  cursor is, and each page's terminal answers by itself. m8r takes the first answer to a
+  question and drops the others, so the program gets one answer. A page that comes back
+  gets the questions again with what the terminal printed, and m8r drops its answers to
+  those that have one.
+- **It ends when its shell does,** as after `exit`. It then stays in the list, with what it
+  printed and its exit status, until you close it or a new terminal needs its place.
+- **Close** ends a terminal as closing a terminal window does. Its processes get a hangup, and
+  a second later m8r kills what's left of the shell's process group. What cut itself loose
+  from its terminal goes on, such as a `tmux` server or a command under `nohup`.
+- **m8r keeps 8 terminals,** and the page says so when they're all open.
+- **The terminals belong to m8r's pages.** No table holds them, so they end when the pages
+  stop, each as "Close" ends it: a restart of `m8r-web` ends them all, and so does
+  **Restart m8r** in [Settings](#settings). A terminal's ID is eight letters and digits
+  that m8r picks at random. So a page that's left from before a restart finds no terminal,
+  and says so.
+- **A terminal's environment is a run's:** what the login shell makes of who the user is, and
+  nothing of m8r's own settings (see [Runs](#runs)). `TERM` is `xterm-256color`.
+- **Only a session opens a terminal,** or a token of scope `all` (see [Access](#access) and
+  [Security](#security)).
+
 ### Settings
 
 The settings are one record, which says who m8r is on its host. The Settings page shows and
@@ -497,7 +539,8 @@ what an OAuth client needs before it has a token (see [Security](#security)).
   resource that the scope names, and that resource's pages too. `/tasks` and
   `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
-  scope names them. A run's own token and a share link never open them.
+  scope names them. A run's own token and a share link never open them. Only `all` covers
+  the terminals as well: a terminal is a shell of the account that m8r runs as.
 - **A connection** is what you approve for an OAuth client, such as Claude (see below). Its
   token covers the connection's scope at the MCP endpoint, and nothing else: the pages and the
   API refuse it. **Connections**, a tab under **Settings** (`/connections`), lists each
@@ -512,7 +555,9 @@ what an OAuth client needs before it has a token (see [Security](#security)).
   where a request comes from, as the browser says it (`Sec-Fetch-Site`, or `Origin`), before
   a session changes anything. A token needs none of this: it's in a header, which no other
   site can make a browser send. With `curl` and a session's cookie, send
-  `-H 'Sec-Fetch-Site: same-origin'`.
+  `-H 'Sec-Fetch-Site: same-origin'`. A WebSocket on a session must come from m8r's own pages
+  too. A terminal's page talks to its terminal over one, and a browser opens one to any site,
+  with the cookie.
 - **Rotating the secret** ends all signed links and sessions. Delete the secret line in
   `m8r/.env`, run `install` and restart the units. Enrolled passkeys and API tokens remain.
   A connection ends at its next refresh, within the hour for a client in use: the secret
@@ -534,7 +579,8 @@ m8r task revoke name:duet                                   # ends one
 - **A scope** says what a token covers: `all`, or one or more of `watchlist_items`, `repos`,
   `tasks`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
   `tasks` can write a command that runs as `m8r`. Give each token the least it needs.
-  m8r keeps a SHA-256 digest of each token.
+  No scope names the errors, the settings, the connections or the terminals: only `all`
+  covers them. m8r keeps a SHA-256 digest of each token.
 - **The API** takes and gives JSON:
 
   ```sh
@@ -601,6 +647,22 @@ m8r task revoke name:duet                                   # ends one
   The `dashboards` scope opens the home page and manages dashboards and their contents.
   A bearer token needs both `runs` and `artifacts` to view or remove a run's artifacts or
   get a share link. The run JSON and MCP reports omit artifacts.
+- **A terminal** has a WebSocket, which its page opens: `GET /api/terminals/<id>/socket`. m8r
+  sends what the terminal prints as binary messages, and two events as text. `{"event":
+  "start", "at": 0}` comes first, and again to a page that fell behind by more than m8r
+  keeps: what follows starts anew, and `at` is how many bytes the terminal had printed
+  before it. `{"event": "ended", "exit_status": 0}` comes last, with a null status if a
+  signal ended the terminal. The page sends what you type as binary messages, of 64 KiB at
+  most, and two things as text. One is its size, `{"rows": 24, "cols": 80}`. The other is
+  what its terminal answered by itself to a question from a program, `{"answer": "…",
+  "at": 12}`. This `at` is the question's place: how many bytes the terminal had printed
+  before the last ESC byte of the question, counted on from the `at` of `start`. Each page
+  gives a question the same place, and m8r takes the first answer to a question. m8r sends
+  a ping every 20 seconds. Before it takes a message, and every 5 seconds, it asks again
+  whether the session or the token that opened the socket still covers the terminals, and
+  ends the socket when it doesn't. When a session signs out, m8r ends its sockets and opens
+  no new one for its cookie. The terminals themselves have no API: the pages open and close
+  them.
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
   only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
@@ -760,6 +822,11 @@ If the update changed the firewall or the nginx site, load them as in "Deploying
 agent that the firewall keeps from m8r's API can't change the watchlist, and every page then
 says so.
 
+The terminals need both of the host's changes that come with them. The nginx site now passes
+a WebSocket on to m8r: reload nginx, or a terminal's page says that it lost its terminal. The
+`m8r-web` unit no longer keeps the home read-only and no longer has a `/tmp` of its own, since
+a terminal's shell is its child: run `sudo systemctl daemon-reload` before the restart above.
+
 A migration can move data so that it can't be taken back. To be able to go back, copy
 `/var/lib/m8r/m8r.sqlite` before `install`, with m8r stopped.
 
@@ -772,6 +839,7 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   `/var/lib/m8r`. The agents are children of the scheduler unit. It sets them no limits: the
   system shares the box's memory and CPU between them and everything else. To see how much
   memory they took at most since the unit started: `systemctl show m8r-scheduler -p MemoryPeak`.
+  A terminal's shell is a child of `m8r-web`, so a restart of that unit ends the terminals.
 - **The settings** are in [/etc/default/m8r](../src/etc/default/m8r): where m8r is reached,
   where it keeps its data, and the agent's command (`M8R_AGENT`). Both units load it.
 - **The secret,** `M8R_SECRET` in `m8r/.env`, signs the links, the sessions and the runs'
@@ -779,7 +847,8 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - **The `m8r` command** (`src/usr/bin/m8r`) runs `m8r-cli` as the `m8r` user, with the same
   settings and secret: `m8r task link`, `m8r task tick`, `m8r doctor`.
 - **nginx** serves `m8r.schmit.net` with a Let's Encrypt certificate, and passes requests to
-  `m8r-web` on `127.0.0.1:5150`. It keeps requests that carry a link's token out of its log.
+  `m8r-web` on `127.0.0.1:5150`. It keeps requests that carry a link's token out of its log,
+  and passes a terminal's WebSocket on.
 - **The firewall** lets the `m8r` user reach the internet, the router's DNS and m8r's own
   pages, and nothing else: not the LAN, the guest networks, the rXg's network, or the router's
   other services. The `m8r` chain in [nftables.conf](../src/etc/nftables.conf) does it, and
@@ -796,7 +865,7 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - `m8r task runs` lists the runs that aren't over, and `m8r task output id:12` prints what one
   prints, as it comes.
 - `systemctl status m8r-scheduler` shows the processes of the runs in progress: the agents are
-  the unit's children.
+  the unit's children. `systemctl status m8r-web` shows those of the terminals.
 - To stop one task's runs, disable the task. To stop them all:
   `sudo systemctl stop m8r-scheduler`. To take back one run that waits, use "Remove" on its
   page.
@@ -822,8 +891,22 @@ wrote. Expect a prompt injection someday.
   the tasks' commands, and so run anything as `m8r`. So can a token whose scope has
   `tasks`. Keep links short-lived, and give a token the least that its holder needs.
 - **Another site can't use your session.** Its cookie is `SameSite=Lax`, and m8r also refuses
-  a change on a session unless the request comes from one of m8r's own pages. The second
-  rule covers the other hosts of `schmit.net`, which a browser counts as the same site.
+  a change on a session unless the request comes from one of m8r's own pages. It refuses a
+  WebSocket the same way. The second rule covers the other hosts of `schmit.net`, which a
+  browser counts as the same site.
+- **A terminal is the whole account.** It's a shell as `m8r`, with every login in that home and
+  with m8r's database and secret within reach: all that an agent has, with someone at the keys.
+  Only a session opens one, or a token of scope `all`. No other token does, a run's own and a
+  connection's included, and no share link. What a terminal prints and what you type in it go to
+  the pages that show the terminal, and nowhere else: not to m8r's log, at any log level, and
+  not to its database. A terminal's page loads no script from another site, and no other page
+  can show it in a frame. A terminal's WebSocket ends with what opened it: m8r takes nothing
+  from a page whose session has ended or whose token was revoked, and ends its socket within 5
+  seconds. A sign-out ends that session's sockets at once, and m8r opens no terminal's socket
+  for its cookie after that. A session is a cookie that the browser keeps, and a copy of the
+  cookie reads as good for the rest of the session's 8 hours. So m8r remembers which sessions
+  signed out, in memory and for the terminals' sockets alone: the other pages take such a copy
+  as before, and so does a socket once the pages have started again.
 - **OAuth opens four requests to anyone.** A client has no token when it starts. So anyone
   can read the three documents that say where and how to sign in
   (`/.well-known/oauth-protected-resource`, the same with `/mcp` after it, and
@@ -942,8 +1025,9 @@ Stand-in agents run the commands of `m8r_prompt` against the API on loopback. Th
 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The tests of the
 settings record need `ssh-keygen` and `id`, and write keys only under `target/`. The passkey
 tests use a software authenticator. The OAuth tests sign in with rmcp's own client, and serve
-a client's document over TLS on this host, with a certificate that they make. New models,
-controllers and command-line tasks start from
+a client's document over TLS on this host, with a certificate that they make. The
+terminals' tests start real pseudo-terminals, with a `/bin/sh` under them that reads no
+profile and keeps no history. New models, controllers and command-line tasks start from
 `cargo run --locked -- generate`, which also wires them in. Entity generation calls
 `sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to the
 project. Building, running and testing m8r need no separate CLI installation.
@@ -981,10 +1065,10 @@ project. Building, running and testing m8r need no separate CLI installation.
   the name of something else on the page. In a table, a line breaks between words and never
   inside one, and a table that's too wide for the page that way scrolls sideways.
 - **The pages** are Tera templates and plain forms, with no frontend build, and four small
-  scripts for errors, run pages and the dialog of "Run", plus a script for passkeys and two
-  for Settings (one copies the SSH public key, and one waits for a restart). The dialog is a
-  `<dialog>` that holds a plain form, which is also a page of its own (`/tasks/<id>/run`):
-  with no script, "Run" goes there. The run page shows
+  scripts for errors, run pages and the dialog of "Run", plus a script for passkeys, two for
+  Settings (one copies the SSH public key, and one waits for a restart) and one for a
+  terminal's page. The dialog is a `<dialog>` that holds a plain form, which is also a page
+  of its own (`/tasks/<id>/run`): with no script, "Run" goes there. The run page shows
   what a run prints as it comes. It reads server-sent events, which a browser's
   `EventSource` gets over plain HTTP and connects to again by itself. m8r only sends there,
   so it needs no WebSocket. The markdown is rendered on the server, where the rules that keep
@@ -1003,6 +1087,31 @@ project. Building, running and testing m8r need no separate CLI installation.
   stylesheet: `views::alone` gives it the palette. The file server can't call that, so
   `404.html` holds what it makes. A test fails when the file is behind, and names the file
   to copy over it.
+- **A terminal** is a pseudo-terminal with the login shell under it (`src/terminals.rs`). The
+  pty-process crate opens it and makes it the shell's controlling terminal: std and tokio
+  open none, and the second step takes `unsafe` code. A task of the pages' process pumps each
+  terminal: what the shell prints goes to a scrollback that's a mebibyte at most, and what
+  the pages send goes to the shell. So a terminal is the pages' own, in no table and in no
+  worker's queue. `terminals::open` also takes one command for the login shell to run, with a
+  name for the pages to show, and `Terminal::exit_status` waits for that command's end. No
+  page uses that yet.
+- **A terminal's page** shows the terminal with [xterm.js](https://xtermjs.org) and its fit
+  addon, and talks to it over a WebSocket (axum's `ws`): it's typed in, which server-sent
+  events can't carry. `assets/static/terminals.js` is the page's own script. The xterm.js
+  files are in `assets/static/vendor/xterm`, as their packages on npm have them, with their
+  licenses and a README that says which versions they are and how to get others. m8r serves
+  them itself, so the page needs no other site, no build step and no Node.
+- **A program's question gets one answer.** xterm.js answers by itself what a program asks
+  of its terminal, and gives the answer as it gives what someone typed. Each page that shows
+  the terminal would answer, and a page that comes back would answer again. So the page's
+  script marks each answer with the question's place in the terminal's output, which is the
+  same on each page, and m8r takes the first answer to a question (`Terminal::answer`). The
+  script has the list of what xterm.js answers: check it against a new xterm.js, as the
+  README beside the vendored files says.
+- **The log has no terminal in it.** m8r logs nothing of what a terminal prints or takes. The
+  WebSocket's crate would, at the `trace` level, through the `log` crate. So `Cargo.toml` caps
+  that crate's records at `debug` for the whole binary (`max_level_debug`), and no setting
+  brings them back. A test reads the log at every level.
 - **A name is the column's.** What a page calls a field is the name of its column, and so is
   what the API and the MCP tools call it: `max_items` is "Max items" on a task's page. To
   rename one, rename them all.

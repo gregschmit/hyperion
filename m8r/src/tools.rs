@@ -1,11 +1,11 @@
 //! What m8r runs from its user's environment: the commands of the runs, which start the
-//! agents, and `gh` and `glab`.
+//! agents, and `gh` and `glab`. A terminal starts the same way (see `terminals`).
 //!
 //! Each one starts through the user's login shell, so it gets the `PATH` and the environment
 //! that the developer set up there. m8r installs none of them, so any of them can be missing.
 //! It gets nothing of m8r's own environment (see `KEPT`).
 
-use std::{fs::File, io, path::Path, process::Stdio, time::Duration};
+use std::{ffi::OsString, fs::File, io, path::Path, process::Stdio, time::Duration};
 
 use tokio::{
     io::AsyncWriteExt,
@@ -29,11 +29,15 @@ const KEPT: [&str; 9] = [
     "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "TZ", "TERM",
 ];
 
+/// `KEPT` of m8r's environment: all of it that a tool gets.
+pub(crate) fn kept() -> impl Iterator<Item = (OsString, OsString)> {
+    std::env::vars_os().filter(|(name, _)| KEPT.iter().any(|kept| name == kept))
+}
+
 /// The login shell, to start a tool with: with `KEPT` of m8r's environment, and no more.
 fn login(shell: &str) -> Command {
-    let kept = std::env::vars_os().filter(|(name, _)| KEPT.iter().any(|kept| name == kept));
     let mut command = Command::new(shell);
-    command.env_clear().envs(kept);
+    command.env_clear().envs(kept());
     command
 }
 
@@ -194,12 +198,32 @@ pub async fn run_command(
     Ok(end)
 }
 
-/// Send a signal to every process in the group.
-async fn signal_group(group: u32, signal: &str) {
-    let _ = Command::new("kill")
-        .args([signal, "--", &format!("-{group}")])
+/// A process group as `kill` takes it: `-<group>`. None for a number that's no group of
+/// m8r's making. To `kill`, `-0` is m8r's own group and `-1` is every process that the
+/// account has, and a number too big for a process ID wraps around to a small one. The ID
+/// of a process that m8r started is never one of those. This holds whatever gives the number.
+#[must_use]
+pub fn group(group: u32) -> Option<String> {
+    let real = group > 1 && i32::try_from(group).is_ok();
+    real.then(|| format!("-{group}"))
+}
+
+/// Send a signal to every process in the group. Nothing, if that's no group (see `group`).
+/// False when no process took it: the group is gone, or `kill` didn't run.
+pub(crate) async fn signal_group(group: u32, signal: &str) -> bool {
+    let Some(group) = self::group(group) else {
+        return false;
+    };
+    let sent = Command::new("kill")
+        .args([signal, "--", &group])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .await;
+    sent.is_ok_and(|sent| sent.success())
+}
+
+/// Whether the group still has a process. Signal 0 only asks.
+pub(crate) async fn has_group(group: u32) -> bool {
+    signal_group(group, "-0").await
 }

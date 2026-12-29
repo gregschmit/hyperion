@@ -13,4 +13,5 @@ mod repos;
 mod runs;
 mod settings;
 mod tasks;
+mod terminals;
 mod watchlist;

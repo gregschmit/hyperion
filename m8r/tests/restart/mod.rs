@@ -7,14 +7,17 @@ use std::{
 };
 
 use loco_rs::{boot::ServeParams, prelude::*};
-use m8r::{app::App, restart::Restart, settings::Settings};
+use m8r::{app::App, restart::Restart, settings::Settings, terminals::Terminals};
 use serial_test::serial;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
 
-use crate::support::{queue, start, Sandbox};
+use crate::{
+    support::{queue, start, Sandbox},
+    terminals::shell,
+};
 
 /// How long something gets on a machine that's busy with other work.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -153,6 +156,40 @@ async fn the_pages_end_when_a_restart_is_asked_for() {
         .unwrap()
         .expect("the pages ended with an error");
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restart_ends_the_terminals() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let sandbox = Sandbox::new("restart-terminals");
+    let settings = managed(&sandbox, &ctx);
+    let port = sandbox.closed_port();
+    let restart = Restart::new(LIMIT * 10);
+    let serving = tokio::spawn({
+        let (restart, ctx, router) = (restart.clone(), ctx.clone(), boot.router.unwrap());
+        let params = ServeParams {
+            port: port.into(),
+            binding: "127.0.0.1".to_string(),
+        };
+        async move { restart.serve::<App>(router, &ctx, &params).await }
+    });
+    assert_eq!(status(port, "/settings").await, "HTTP/1.1 401 Unauthorized");
+    // A shell that waits for someone to type.
+    let terminals = Terminals::of(&ctx).unwrap();
+    let terminal = terminals.open(&shell(&sandbox), "kept", "").unwrap();
+    assert_eq!(terminal.ended(), None);
+
+    restart.ask(&ctx.db, &settings).await.unwrap().unwrap();
+    let ended = tokio::time::timeout(LIMIT, serving).await;
+    ended
+        .expect("the pages didn't end")
+        .unwrap()
+        .expect("the pages ended with an error");
+    // The pages stopped as they do when they're told to: no shell is left behind.
+    assert!(terminal.ended().is_some());
+    assert!(terminals.list().is_empty());
 }
 
 #[tokio::test]

@@ -83,7 +83,7 @@ th[scope="row"] { width: 1%; white-space: nowrap; }
     font: 500 0.85rem system-ui, sans-serif;
   }
 }
-.tasks { overflow-x: auto; }
+.tasks, .terminals { overflow-x: auto; }
 .task-times code, .task-times .next { white-space: nowrap; }
 .tasks .actions > div { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.25rem; justify-content: end; }
 .tasks .actions button { width: 100%; }
@@ -269,6 +269,42 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .markdown summary { font-weight: 600; cursor: pointer; }
 .markdown summary > * { display: inline; }
 .markdown details[open] > summary { margin-bottom: 0.5rem; }
+
+/* The list of terminals. On a narrow screen it scrolls sideways, and a name keeps its room. */
+.terminals th.rest { min-width: 9rem; }
+/* A terminal's page. The terminal takes the height that the page has left: all that shows,
+   which the page's script gives when a phone's keyboard takes part of it. */
+body:has(.terminal-screen) { display: flex; flex-direction: column; height: var(--shown, 100dvh); padding-bottom: 0.75rem; }
+body:has(.terminal-screen) main { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.terminal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; margin: 0.75rem 0; }
+.terminal-bar h1 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.terminal-bar code { overflow-wrap: anywhere; color: var(--muted); }
+.terminal-bar form { margin-left: auto; }
+/* Dark in a light page too, as the colors that programs print expect: the page's own colors,
+   as a dark page has them. The script gives xterm.js this font and these colors. */
+.terminal-screen {
+  display: flex;
+  flex: 1;
+  min-height: 9rem;
+  padding: 0.4rem;
+  overflow: hidden;
+  color-scheme: dark;
+  color: var(--text);
+  font: 13px/1.2 ui-monospace, monospace;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.terminal-screen > div { flex: 1; min-width: 0; min-height: 0; }
+/* The keys that a phone's keyboard lacks, for a touch screen. */
+.terminal-keys { display: none; gap: 0.4rem; margin-top: 0.5rem; }
+.terminal-keys button { flex: 1; padding: 0.45rem 0; touch-action: manipulation; }
+.terminal-keys button[aria-pressed="true"] { color: var(--link); border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); }
+@media (pointer: coarse) {
+  .terminal-keys { display: flex; }
+  /* Little of the page shows: a phone's keyboard is up. The terminal gets the room. */
+  body.short > header, body.short > .alert { display: none; }
+}
 
 /* Keep the filters and row edits usable on a narrow screen. */
 .watch-add summary { width: fit-content; cursor: pointer; color: var(--link); }

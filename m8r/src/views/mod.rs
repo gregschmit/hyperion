@@ -18,6 +18,7 @@ use crate::{
         tasks, watchlist_items,
     },
     settings::Settings,
+    terminals,
 };
 
 /// The scheduler ticks every minute. After this long with no tick, it isn't running.
@@ -336,6 +337,25 @@ pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64)) -> Value {
         "url": repo.url,
         "items": items,
         "tasks": tasks,
+    })
+}
+
+/// A terminal: whether it's `running` or has `ended`, and then how.
+#[must_use]
+pub fn terminal(terminal: &terminals::Terminal) -> Value {
+    let ended = terminal.ended();
+    let end = match ended {
+        None => String::new(),
+        Some(Some(exit_status)) => format!("exit status {exit_status}"),
+        Some(None) => "a signal killed it".to_string(),
+    };
+    json!({
+        "id": terminal.id,
+        "name": terminal.name,
+        "command": terminal.command,
+        "created_at": time(&terminal.created_at),
+        "status": if ended.is_some() { "ended" } else { "running" },
+        "end": end,
     })
 }
 
