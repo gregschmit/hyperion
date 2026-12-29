@@ -1,0 +1,6 @@
+# dhcpcd sources this before its own hooks (see dhcpcd-run-hooks(8)). One of them writes
+# /etc/resolv.conf, which is this project's file: skip it.
+#
+# dhcpcd is the DHCP client of ifupdown. On a fresh Debian it holds the address that `install`
+# runs over, until the reboot that hands the network to systemd-networkd.
+skip_hooks="$skip_hooks resolv.conf"
