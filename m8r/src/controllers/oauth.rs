@@ -30,10 +30,10 @@ use url::{form_urlencoded, Url};
 
 use crate::{
     fetch,
-    initializers::access::Caller,
+    initializers::access::{self, Caller},
     models::{
         connections::{self, Approval, Exchange, Problem, Refresh, Tokens, SCOPES},
-        oauth_clients,
+        oauth_clients, sessions,
     },
     settings::Settings,
     views,
@@ -210,7 +210,12 @@ fn challenged(headers: &HeaderMap) -> Option<Response> {
 /// A client exchanges a code or a refresh token for tokens. What it sends is its proof: the
 /// code with the verifier of its challenge, or a refresh token that nobody used.
 #[debug_handler]
-async fn token(State(ctx): State<AppContext>, headers: HeaderMap, body: Bytes) -> Result<Response> {
+async fn token(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    remote: RemoteIP,
+    body: Bytes,
+) -> Result<Response> {
     let resource = Addresses::from_context(&ctx)?.resource();
     // First: the header's answer is its own, whatever else is wrong with the request.
     if let Some(answer) = challenged(&headers) {
@@ -226,7 +231,16 @@ async fn token(State(ctx): State<AppContext>, headers: HeaderMap, body: Bytes) -
     }
     let tokens = match issue(&ctx, &resource, &params).await? {
         Ok(tokens) => tokens,
-        Err(problem) => return Ok(refused(&problem)),
+        Err(problem) => {
+            if let Some(connection_id) = problem.ended {
+                // Why, in the model's words: a code or a refresh token that was used
+                // before, for one.
+                let from = access::address(remote);
+                let why = &problem.description;
+                tracing::info!(%from, connection_id, "A connection ended: {why}");
+            }
+            return Ok(refused(&problem));
+        }
     };
     format::json(json!({
         "access_token": tokens.access_token,
@@ -554,6 +568,8 @@ async fn decide(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
     RawQuery(query): RawQuery,
     axum_extra::extract::Form(answer): axum_extra::extract::Form<Answer>,
 ) -> Result<Response> {
@@ -584,7 +600,13 @@ async fn decide(
         _ => Err("Choose Approve or Deny.".to_string()),
     };
     match approved {
-        Ok(code) => Ok(redirect(&asked.back(&[("code", &code)]))),
+        Ok(code) => {
+            let from = access::address(remote);
+            let by = caller.who(session.as_ref().map(|session| &session.0));
+            let oauth_client_id = asked.client.id;
+            tracing::info!(%from, by, oauth_client_id, "A connection was made");
+            Ok(redirect(&asked.back(&[("code", &code)])))
+        }
         Err(problem) => consent(&v, &ctx, &caller, &asked, Some(problem)).await,
     }
 }

@@ -13,7 +13,7 @@ use loco_rs::{app::AppContext, prelude::*, TestServer};
 use m8r::{
     initializers::access,
     models::{
-        repos, runs, task_repos, tasks, tokens,
+        passkeys, repos, runs, sessions, sign_in_codes, task_repos, tasks, tokens,
         watchlist_items::{self, Forge},
     },
     settings::Settings,
@@ -24,21 +24,44 @@ use serde_json::{json, Value};
 pub const ISSUES: &str = "issues";
 pub const REQUESTS: &str = "pull/merge requests";
 
-/// Open an access link, so the server's later requests carry a session. The server must save
-/// cookies (`RequestConfigBuilder::save_cookies`).
+/// Sign in with a new sign-in code, so the server's later requests carry a session. The
+/// server must save cookies (`RequestConfigBuilder::save_cookies`).
 pub async fn sign_in(request: &TestServer, ctx: &AppContext) {
-    let res = request.get(&link_path(ctx, 60, false)).await;
-    assert_eq!(res.status_code(), 303);
+    let res = use_code(request, &code(ctx).await).await;
+    assert_eq!(res.status_code(), 303, "{}", res.text());
 }
 
-/// The path and query of a new access link.
-pub fn link_path(ctx: &AppContext, seconds: u64, once: bool) -> String {
-    let url = Settings::from_context(ctx).unwrap().url;
-    access::link(ctx, seconds, once)
-        .unwrap()
-        .strip_prefix(&url)
-        .unwrap()
-        .to_string()
+/// Give each session that has no passkey one, as if its browser had added it: a session
+/// that has a passkey makes sign-in codes. Nothing made this passkey, so it signs nobody in.
+pub async fn with_passkey(ctx: &AppContext) -> passkeys::Model {
+    let mut row = passkeys::ActiveModel::new();
+    row.name = Set("Laptop".into());
+    row.credential_id = Set("laptop".into());
+    row.credential = Set("{}".into());
+    let passkey = row.insert(&ctx.db).await.unwrap();
+    sessions::Entity::update_many()
+        .filter(sessions::Column::PasskeyId.is_null())
+        .col_expr(sessions::Column::PasskeyId, Expr::value(passkey.id))
+        .exec(&ctx.db)
+        .await
+        .unwrap();
+    passkey
+}
+
+/// A new sign-in code, as it's shown.
+pub async fn code(ctx: &AppContext) -> String {
+    let secret = &ctx.config.get_jwt_config().unwrap().secret;
+    let made = sign_in_codes::Model::create(&ctx.db, secret, None).await;
+    made.unwrap()
+}
+
+/// Send a sign-in code as the sign-in page's form does.
+pub async fn use_code(request: &TestServer, code: &str) -> axum_test::TestResponse {
+    request
+        .post("/sign_in_codes/use")
+        .add_header("sec-fetch-site", "same-origin")
+        .form(&[("code", code)])
+        .await
 }
 
 /// The path and query of a new share link for run `run_id`.
@@ -312,7 +335,7 @@ case "$4" in
 esac
 "#;
 
-/// Run a request test with a session: the server keeps the cookie that the access link gave.
+/// Run a request test with a session: the server keeps the cookie that a sign-in code gave.
 /// Its requests come from m8r's own pages, as a browser says of a form on one of them.
 pub async fn signed_in<F, Fut>(callback: F)
 where

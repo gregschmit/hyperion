@@ -14,6 +14,11 @@ server:
   binding: <%= get_env(name="BINDING", default="localhost") %>
   host: http://localhost
   middlewares:
+    # The address that a request comes from, for the limit on wrong sign-in codes. A reverse
+    # proxy says it in `X-Forwarded-For`, and m8r takes the last address there: the proxy's
+    # own word. With no such header, it's the address of the connection.
+    remote_ip:
+      enable: true
     static:
       enable: true
       must_exist: true
@@ -38,15 +43,15 @@ database:
   dangerously_truncate: false
   dangerously_recreate: false
 
-# One secret signs the access links and the runs' tokens (JWTs) and the session cookies. This
-# one is for development only. A link and a session last 8 hours.
+# One secret signs the share links, the runs' tokens (JWTs) and the session cookies, and
+# seals the sign-in codes. This one is for development only. How long a session lasts is
+# not here: its row says (see `models::sessions`), and its cookie lives as long as the row can.
 auth:
   jwt:
     secret: bThyLWRldmVsb3BtZW50LXNlY3JldC1ub3QtZm9yLXByb2R1Y3Rpb24tdXNlLTAwMDA=
     expiration: 28800
   session:
     secret: bThyLWRldmVsb3BtZW50LXNlY3JldC1ub3QtZm9yLXByb2R1Y3Rpb24tdXNlLTAwMDA=
-    max_age: 28800
 
 # m8r's tasks are rows, so this is the scheduler's only job: `tick` reads them.
 scheduler:
@@ -57,8 +62,9 @@ scheduler:
       schedule: run every minute
 
 settings:
-  # Where the app is reached, for the links that `task link` prints and for the addresses
-  # that an OAuth client reads. A client connects to this address with `/mcp` after it.
+  # Where the app is reached, for the share links, for what `task code` prints and for the
+  # addresses that an OAuth client reads. A client connects to this address with `/mcp`
+  # after it.
   url: http://localhost:5150
   # The shell that starts the tools, as a login shell, so they get your PATH.
   shell: '<%= get_env(name="SHELL", default="/bin/sh") %>'

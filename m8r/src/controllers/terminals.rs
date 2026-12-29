@@ -10,7 +10,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    initializers::access::Caller,
+    initializers::access::{self, Caller},
+    models::sessions,
     terminals::{self, Terminals},
     views,
 };
@@ -90,9 +91,17 @@ pub async fn open(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
 ) -> Result<Response> {
     match terminals::open(&ctx, LOGIN_SHELL, "")? {
-        Ok(terminal) => format::redirect(&terminal.path()),
+        Ok(terminal) => {
+            let from = access::address(remote);
+            let by = caller.who(session.as_ref().map(|session| &session.0));
+            let terminal_id = &terminal.id;
+            tracing::info!(%from, by, terminal_id, "A terminal was opened");
+            format::redirect(&terminal.path())
+        }
         Err(problem) => list(&v, &ctx, &caller, Some(problem)).await,
     }
 }
@@ -118,8 +127,18 @@ pub async fn show(
 
 /// Close a terminal. One that's gone already is closed too.
 #[debug_handler]
-pub async fn close(State(ctx): State<AppContext>, Path(id): Path<String>) -> Result<Response> {
-    Terminals::of(&ctx)?.close(&id).await;
+pub async fn close(
+    State(ctx): State<AppContext>,
+    Path(id): Path<String>,
+    Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
+) -> Result<Response> {
+    if Terminals::of(&ctx)?.close(&id).await {
+        let from = access::address(remote);
+        let by = caller.who(session.as_ref().map(|session| &session.0));
+        tracing::info!(%from, by, terminal_id = id, "A terminal was closed");
+    }
     format::redirect("/terminals")
 }
 

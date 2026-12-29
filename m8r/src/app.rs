@@ -17,8 +17,8 @@ use std::path::Path;
 use crate::{
     controllers, fetch, initializers,
     models::{
-        artifacts, connections, dashboards, errors, oauth_clients, passkeys, repos, runs,
-        settings as record, task_repos, tokens, used_links, watchlist_items,
+        artifacts, connections, dashboards, errors, oauth_clients, passkeys, repos, runs, sessions,
+        settings as record, sign_in_codes, task_repos, tokens, watchlist_items,
     },
     restart::Restart,
     tasks,
@@ -94,6 +94,8 @@ impl Hooks for App {
             .add_route(controllers::artifacts::routes())
             .add_route(controllers::dashboards::routes())
             .add_route(controllers::passkeys::routes())
+            .add_route(controllers::sessions::routes())
+            .add_route(controllers::sign_in_codes::routes())
             .add_route(controllers::runs::routes())
             .add_route(controllers::watchlist::routes())
             .add_route(controllers::tasks::routes())
@@ -118,7 +120,7 @@ impl Hooks for App {
 
     #[allow(unused_variables)]
     fn register_tasks(tasks: &mut Tasks) {
-        tasks.register(tasks::link::Link);
+        tasks.register(tasks::code::Code);
         tasks.register(tasks::tick::Tick);
         tasks.register(tasks::token::Token);
         tasks.register(tasks::tokens::Tokens);
@@ -131,7 +133,10 @@ impl Hooks for App {
     async fn truncate(ctx: &AppContext) -> Result<()> {
         truncate_table(&ctx.db, artifacts::Entity).await?;
         truncate_table(&ctx.db, dashboards::Entity).await?;
+        // A passkey's sessions go before it.
+        truncate_table(&ctx.db, sessions::Entity).await?;
         truncate_table(&ctx.db, passkeys::Entity).await?;
+        truncate_table(&ctx.db, sign_in_codes::Entity).await?;
         truncate_table(&ctx.db, runs::Entity).await?;
         truncate_table(&ctx.db, watchlist_items::Entity).await?;
         truncate_table(&ctx.db, task_repos::Entity).await?;
@@ -143,7 +148,6 @@ impl Hooks for App {
         // A client's connections go before it.
         truncate_table(&ctx.db, connections::Entity).await?;
         truncate_table(&ctx.db, oauth_clients::Entity).await?;
-        truncate_table(&ctx.db, used_links::Entity).await?;
         truncate_table(&ctx.db, errors::Entity).await?;
         // The settings record is one row, which is always there.
         record::Model::reset(&ctx.db).await?;

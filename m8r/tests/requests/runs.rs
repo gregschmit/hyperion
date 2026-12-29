@@ -345,7 +345,8 @@ async fn a_share_link_stops_working_when_its_time_is_up() {
         assert_eq!(res.status_code(), 401);
         let page = res.text();
         assert!(page.contains("That link to a run has expired."), "{page}");
-        assert!(!page.contains("m8r task link"), "{page}");
+        assert!(!page.contains("m8r code"), "{page}");
+        assert!(!page.contains("Sign in with a code"), "{page}");
         assert!(!page.contains("Review"), "{page}");
         let query = link.split_once('?').unwrap().1;
         let artifact = format!("/runs/{}/artifacts/1?{query}", run.id);
@@ -534,6 +535,94 @@ async fn the_api_sends_what_a_run_prints_as_it_comes() {
         assert_eq!(request.get("/api/runs/9/output").await.status_code(), 404);
         // The tick removes the file when the run's report is saved.
         std::fs::remove_file(&printed).unwrap();
+    })
+    .await;
+}
+
+/// What a run printed, which goes when the test ends. It goes when the test fails too: the
+/// next test's first run would have it as its own.
+struct Printed(std::path::PathBuf);
+
+impl Drop for Printed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn the_stream_of_a_run_ends_when_what_let_its_caller_in_does() {
+    use std::time::{Duration, Instant};
+
+    use m8r::{controllers::api::runs::RECHECK, models::tokens};
+    signed_in(|request, ctx| async move {
+        let db = &ctx.db;
+        let run = queue(db, "review", "/home/m8r/git/rxg", "claude -p").await;
+        let run = start(db, run, "The input.").await;
+        let printed = Printed(Settings::from_context(&ctx).unwrap().output_file(run.id));
+        std::fs::create_dir_all(printed.0.parent().unwrap()).unwrap();
+        std::fs::write(&printed.0, "The agent writes.\n").unwrap();
+        let reader = token(&ctx, "reader", "runs").await;
+        let link = share_path(&ctx, run.id, 60);
+        let query = link.split_once('?').unwrap().1;
+        let names = |body: String| -> Vec<String> {
+            events(&body).into_iter().map(|(name, _)| name).collect()
+        };
+        let soon = Duration::from_millis(300);
+        let patience = Duration::from_secs(30);
+
+        // The run is in progress, and a page shows what it prints. The owner signs out. The
+        // stream ends then, and waits for no check: it got what the run had printed, and
+        // not that the run is over, which it isn't.
+        let asked = Instant::now();
+        let out = async {
+            tokio::time::sleep(soon).await;
+            let res = request.post("/passkeys/sign-out").await;
+            assert_eq!(res.status_code(), 303);
+        };
+        let page = async { request.get("/api/runs/1/output").await };
+        let both = async { tokio::join!(page, out) };
+        let (res, ()) = tokio::time::timeout(patience, both).await.unwrap();
+        assert!(asked.elapsed() < RECHECK, "the stream waited for a check");
+        assert_eq!(res.status_code(), 200);
+        assert_eq!(names(res.text()), ["start", "raw", "step", "started"]);
+        assert_eq!(request.get("/api/runs/1/output").await.status_code(), 401);
+
+        // A token's holder reads the stream, and the token is revoked. Nothing tells of
+        // that, so the stream ends when m8r next asks the guard.
+        let revoked = async {
+            tokio::time::sleep(soon).await;
+            assert!(tokens::Model::revoke(db, "reader").await.unwrap());
+        };
+        let script = async {
+            let stream = request.get("/api/runs/1/output");
+            stream.authorization_bearer(&reader).await
+        };
+        let both = async { tokio::join!(script, revoked) };
+        let (res, ()) = tokio::time::timeout(patience, both).await.unwrap();
+        assert_eq!(names(res.text()), ["start", "raw", "step", "started"]);
+
+        // A guest's stream is its run's: no session's end is its own. It lasts until the
+        // run is over.
+        crate::support::sign_in(&request, &ctx).await;
+        let over = async {
+            tokio::time::sleep(soon).await;
+            let res = request.post("/sessions/end").await;
+            assert_eq!(res.status_code(), 303);
+            tokio::time::sleep(soon).await;
+            let run = run.into_active_model();
+            let report = "Done.".to_string();
+            run.finished(db, Status::Done, report, String::new())
+                .await
+                .unwrap();
+        };
+        let guest = async {
+            let stream = request.get(&format!("/api/runs/1/output?{query}"));
+            stream.clear_cookies().await
+        };
+        let both = async { tokio::join!(guest, over) };
+        let (res, ()) = tokio::time::timeout(patience, both).await.unwrap();
+        assert_eq!(names(res.text()).last().unwrap(), "over");
     })
     .await;
 }

@@ -131,7 +131,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             r#"name="fqdn" class="wide mono" value="""#,
             r#"name="memory_limit_gb" class="mono" value="""#,
             "Blank: 62.5% of the system's memory.",
-            "sign in with a link from <code>m8r link</code>",
+            "sign in with a sign-in code from\n    <code>m8r code</code>",
         ] {
             assert!(page.contains(blank), "{blank}: {page}");
         }
@@ -728,7 +728,7 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
         for path in ["/settings", "/passkeys"] {
             let res = request.get(path).await;
             assert_eq!(res.status_code(), 401, "{path}");
-            assert!(res.text().contains("m8r task link"), "{path}");
+            assert!(res.text().contains("Sign in with a code"), "{path}");
         }
         let res = request.get("/api/settings").await;
         assert_eq!(

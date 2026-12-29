@@ -72,6 +72,13 @@ background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 button { padding: 0.55rem 1rem; font: inherit; color: var(--on-accent); \
 background: var(--accent); border: 1px solid var(--link); border-radius: 5px; cursor: pointer; }
 button:disabled { opacity: 0.6; cursor: default; }
+#sign-in-code { margin: 2rem 0 1rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+label { display: block; margin-bottom: 0.5rem; }
+input { width: 11rem; max-width: 100%; margin: 0 0.5rem 0.5rem 0; padding: 0.55rem 0.6rem; \
+font: 16px ui-monospace, monospace; color: var(--text); background: var(--field); \
+border: 1px solid var(--line); border-radius: 5px; }
+::placeholder { color: var(--muted); opacity: 1; }
+#sign-in-code button { color: var(--text); background: var(--panel); border-color: var(--line); }
 ";
 
 /// The stylesheet's palette: its `:root` rule, which names each color.
@@ -266,6 +273,7 @@ pub fn error(error: &errors::Model) -> Value {
         errors::TASKS => "/tasks".to_string(),
         errors::ACCOUNT => "/settings".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
+        subject if subject.starts_with("passkey ") => "/passkeys".to_string(),
         _ => error
             .run_id
             .map(|id| format!("/runs/{id}"))

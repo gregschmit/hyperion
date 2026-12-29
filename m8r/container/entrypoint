@@ -129,7 +129,8 @@ if [ "$(stat -c %u:%g "$home/")" != $ID:$ID ]; then
 fi
 write $MADE "$name"
 
-# The secret signs the links, the sessions and the runs' tokens, so a new one ends them all.
+# The secret signs the sessions' cookies, the share links and the runs' tokens, and seals the
+# sign-in codes and the refresh tokens, so a new one ends them all.
 if [ -z "${M8R_SECRET:-}" ]; then
   M8R_SECRET=$(first_line /data/secret)
   if [ -z "$M8R_SECRET" ]; then

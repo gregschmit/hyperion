@@ -675,10 +675,11 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
         ("dashboards", 1),
         ("artifacts", 2),
         ("passkeys", 1),
-        ("used_links", 1),
     ] {
         assert_eq!(ids(db, table).await.unwrap(), rows, "{table}");
     }
+    // But the used access links: no link gets in any more, so their table is gone.
+    assert!(ids(db, "used_links").await.is_err());
 
     // Nothing in the schema has the old name, and what points at a task does what it did
     // when the task goes.
@@ -1420,5 +1421,159 @@ async fn the_update_adds_the_oauth_clients_and_their_connections() {
     // And forward again: the clients sign in anew.
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(as_connections(&db).await, [""; 0]);
+    assert_it_holds_the_tasks(&db).await;
+}
+
+/// The sessions and the sign-in codes, a line to a row.
+async fn as_sessions(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT 'session ' || sessions.id || ' of ' || COALESCE(sessions.passkey_id, 'no')
+               || ' passkey ' || sessions.digest || IIF(sessions.by_code, ' by code', '')
+             FROM sessions
+           UNION ALL
+           SELECT 'code ' || sign_in_codes.id || ' of ' || COALESCE(sign_in_codes.session_id, 'no')
+               || ' session ' || sign_in_codes.digest || ' '
+               || COALESCE(sign_in_codes.used_at, 'not used')
+             FROM sign_in_codes
+           ORDER BY 1",
+    )
+    .await
+}
+
+/// How the schema makes the table of the used access links, and its index.
+async fn used_links(db: &DatabaseConnection) -> Vec<String> {
+    let sql = "SELECT COALESCE(sqlite_schema.sql, sqlite_schema.name) FROM sqlite_schema
+               WHERE sqlite_schema.tbl_name = 'used_links' ORDER BY 1";
+    texts(db, sql).await
+}
+
+#[tokio::test]
+async fn the_update_adds_the_sessions_and_the_sign_in_codes_and_drops_the_used_links() {
+    let db = empty("before-sessions").await;
+    // The release before: a session was its cookie alone, and an access link that worked
+    // one time was a row once it was used. There's a passkey, and a used link.
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
+    let before = as_schedules(&db).await;
+    let links_before = used_links(&db).await;
+    assert_eq!(links_before.len(), 2);
+    assert_eq!(ids(&db, "used_links").await.unwrap(), 1);
+    assert!(ids(&db, "sessions").await.is_err());
+    assert!(ids(&db, "sign_in_codes").await.is_err());
+
+    Migrator::up(&db, None).await.unwrap();
+    // Nobody is signed in, and no code works: every browser signs in anew. No link gets in
+    // any more, so nothing of the used ones stays. The passkey does.
+    assert_eq!(as_sessions(&db).await, [""; 0]);
+    assert_eq!(named(&db, "used_link").await, [""; 0]);
+    assert_eq!(ids(&db, "passkeys").await.unwrap(), 1);
+    let passkey = "SELECT passkeys.id || ' ' || passkeys.name || ' ' || passkeys.credential_id
+                       || ' ' || passkeys.credential FROM passkeys";
+    assert_eq!(texts(&db, passkey).await, ["1 laptop id {}"]);
+    assert_eq!(
+        references(&db, "sessions").await,
+        ["passkeys passkey_id CASCADE"]
+    );
+    assert_eq!(
+        references(&db, "sign_in_codes").await,
+        ["sessions session_id CASCADE"]
+    );
+
+    // A session is a passkey's, or a sign-in code's, which has no passkey until it adds
+    // one: the row says that a code started it. A passkey has any number of them. A code
+    // is of the session that made it, or of none: the command line made it.
+    let at = "'2026-12-29T00:00:00+00:00'";
+    db.execute_unprepared(&format!(
+        "INSERT INTO passkeys (name, credential_id, credential) VALUES ('phone', 'id 2', '{{}}');
+         INSERT INTO sessions (digest, passkey_id, last_used_at, expires_at) VALUES
+           ('a', 1, {at}, {at}), ('b', 1, {at}, {at}), ('c', NULL, {at}, {at}),
+           ('d', 2, {at}, {at});
+         UPDATE sessions SET by_code = TRUE WHERE sessions.id IN (3, 4);
+         INSERT INTO sign_in_codes (digest, expires_at) VALUES ('e', {at}), ('f', {at});
+         INSERT INTO sign_in_codes (digest, session_id, expires_at) VALUES
+           ('g', 1, {at}), ('h', 1, {at}), ('i', 4, {at});
+         UPDATE sign_in_codes SET used_at = {at} WHERE sign_in_codes.id = 2"
+    ))
+    .await
+    .unwrap();
+    // No two sessions have one digest, and no two codes. No session is of a passkey that
+    // isn't there, and none is without its two times. No code is of a session that isn't
+    // there.
+    for wrong in [
+        format!("INSERT INTO sessions (digest, last_used_at, expires_at) VALUES ('a', {at}, {at})"),
+        format!(
+            "INSERT INTO sessions (digest, passkey_id, last_used_at, expires_at)
+             VALUES ('g', 3, {at}, {at})"
+        ),
+        format!("INSERT INTO sessions (digest, last_used_at) VALUES ('g', {at})"),
+        format!("INSERT INTO sessions (digest, expires_at) VALUES ('g', {at})"),
+        format!("INSERT INTO sessions (last_used_at, expires_at) VALUES ({at}, {at})"),
+        format!("INSERT INTO sign_in_codes (digest, expires_at) VALUES ('e', {at})"),
+        "INSERT INTO sign_in_codes (digest) VALUES ('j')".to_string(),
+        format!("INSERT INTO sign_in_codes (expires_at) VALUES ({at})"),
+        format!("INSERT INTO sign_in_codes (digest, session_id, expires_at) VALUES ('j', 5, {at})"),
+    ] {
+        assert!(db.execute_unprepared(&wrong).await.is_err(), "{wrong}");
+    }
+    assert_eq!(
+        as_sessions(&db).await,
+        [
+            "code 1 of no session e not used",
+            "code 2 of no session f 2026-12-29T00:00:00+00:00",
+            "code 3 of 1 session g not used",
+            "code 4 of 1 session h not used",
+            "code 5 of 4 session i not used",
+            "session 1 of 1 passkey a",
+            "session 2 of 1 passkey b",
+            "session 3 of no passkey c by code",
+            "session 4 of 2 passkey d by code",
+        ]
+    );
+
+    // A passkey that goes takes its sessions with it, and no others. A session that goes
+    // takes the codes that it made, and no others.
+    db.execute_unprepared("DELETE FROM passkeys WHERE passkeys.id = 1")
+        .await
+        .unwrap();
+    assert_eq!(
+        as_sessions(&db).await,
+        [
+            "code 1 of no session e not used",
+            "code 2 of no session f 2026-12-29T00:00:00+00:00",
+            "code 5 of 4 session i not used",
+            "session 3 of no passkey c by code",
+            "session 4 of 2 passkey d by code",
+        ]
+    );
+    db.execute_unprepared("DELETE FROM sessions WHERE sessions.id = 4")
+        .await
+        .unwrap();
+    assert_eq!(
+        as_sessions(&db).await,
+        [
+            "code 1 of no session e not used",
+            "code 2 of no session f 2026-12-29T00:00:00+00:00",
+            "session 3 of no passkey c by code",
+        ]
+    );
+
+    // Back: both tables go, with every session and code. The table of the used links is
+    // there again as it was made, and empty. The rest is as it was, and the passkey that's
+    // left stays.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(named(&db, "session").await, [""; 0]);
+    assert_eq!(named(&db, "sign_in_code").await, [""; 0]);
+    assert_eq!(used_links(&db).await, links_before);
+    assert_eq!(ids(&db, "used_links").await.unwrap(), 0);
+    assert_eq!(as_schedules(&db).await, before);
+    assert_eq!(
+        texts(&db, "SELECT passkeys.name FROM passkeys").await,
+        ["phone"]
+    );
+
+    // And forward again: every browser signs in anew.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(as_sessions(&db).await, [""; 0]);
     assert_it_holds_the_tasks(&db).await;
 }

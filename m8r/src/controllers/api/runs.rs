@@ -1,20 +1,31 @@
 #![allow(clippy::missing_errors_doc)]
-use std::convert::Infallible;
+use std::{convert::Infallible, future, time::Duration};
 
-use axum::response::sse::{Event, KeepAlive, Sse};
-use futures_util::stream;
+use axum::{
+    http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
+    Extension,
+};
+use futures_util::{stream, StreamExt};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     follow::{Change, Watch},
+    initializers::access::{self, Caller},
     models::runs::Model,
     views::{api, markdown},
 };
 
 /// How many runs a list holds, unless it asks for fewer.
 pub const RUNS: u64 = 50;
+
+/// What a caller covers to read a run.
+const RESOURCE: &str = "runs";
+
+/// How often m8r asks the guard again whether a stream's caller may still have it.
+pub const RECHECK: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Deserialize)]
 pub struct Filter {
@@ -45,14 +56,34 @@ pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<
 /// - `started`: the run is in progress. Once: when a run that waited starts, or after the
 ///   first events of a run that had started before.
 /// - `over`: the run is over. The last event.
+///
+/// The guard let the caller in when the stream started. What it went by can end while the
+/// stream is open: a session does, and a token can be revoked. The stream then ends too,
+/// with no `over` (see `access::until_refused`). A guest's stream is the one that its link
+/// was for, and lasts as long as its run.
 #[debug_handler]
-pub async fn output(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+pub async fn output(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Result<Response> {
     let run = Model::find(&ctx.db, id).await?;
     let watch = Watch::new(&ctx, &run)?;
     let events = stream::unfold(watch, |mut watch| async move {
         let change = watch.next().await?;
         Some((Ok::<_, Infallible>(event(change)), watch))
     });
+    let refused = {
+        let ctx = ctx.clone();
+        async move {
+            if caller.is_guest() {
+                return future::pending().await;
+            }
+            access::until_refused(&ctx, &headers, RESOURCE, RECHECK).await;
+        }
+    };
+    let events = events.take_until(refused);
     // nginx holds an answer back until it has a lot of it, unless the answer says not to.
     let headers = [("x-accel-buffering", "no")];
     let events = Sse::new(events).keep_alive(KeepAlive::default());

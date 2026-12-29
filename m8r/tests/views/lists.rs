@@ -6,16 +6,20 @@ use std::{fs, path::Path};
 
 const VIEWS: &str = "assets/views";
 
-/// Each template that has a table, with the columns that its cards name. `None`: the table
-/// is no list, because its rows have headings of their own.
-const TABLES: [(&str, Option<&[&str]>); 10] = [
+/// Each table of the templates, in a page's order, with the columns that its cards name.
+/// `None`: the table is no list, because its rows have headings of their own.
+const TABLES: [(&str, Option<&[&str]>); 11] = [
     (
         "connections/index.html",
         Some(&["Scope", "Created at", "Last used at"]),
     ),
     ("errors/index.html", Some(&["Created at", "Cleared at"])),
     ("oauth/authorize.html", None),
-    ("passkeys/index.html", Some(&["Last used"])),
+    ("passkeys/index.html", Some(&["Created at", "Last used at"])),
+    (
+        "passkeys/index.html",
+        Some(&["Created at", "Last used at", "Expires at"]),
+    ),
     ("repos/index.html", Some(&["Watchlist items", "Tasks"])),
     ("runs/index.html", Some(&[])),
     ("tasks/form.html", Some(&[])),
@@ -37,12 +41,27 @@ fn templates(folder: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// The template's table: all of it, from its opening tag to its closing tag.
-fn table(name: &str) -> String {
-    let page = fs::read_to_string(Path::new(VIEWS).join(name)).unwrap();
-    assert_eq!(page.matches("<table").count(), 1, "{name}");
-    let (_, rest) = page.split_once("<table").unwrap();
-    rest.split_once("</table>").unwrap().0.to_string()
+/// The tables of `TABLES`, each with its line there: all of a table, from its opening tag to
+/// its closing tag.
+fn tables() -> Vec<(&'static str, Option<&'static [&'static str]>, String)> {
+    let mut found = Vec::new();
+    templates(Path::new(VIEWS), &mut found);
+    found.sort();
+    let mut tables = Vec::new();
+    for name in found {
+        let page = fs::read_to_string(Path::new(VIEWS).join(&name)).unwrap();
+        for rest in page.split("<table").skip(1) {
+            let table = rest.split_once("</table>").unwrap().0;
+            tables.push((name.clone(), table.to_string()));
+        }
+    }
+    // A new table gets a line in `TABLES`, which says what its cards name.
+    let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, TABLES.map(|(name, _)| name));
+    let lines = TABLES.into_iter().zip(tables);
+    lines
+        .map(|((name, labels), (_, table))| (name, labels, table))
+        .collect()
 }
 
 /// The opening tags of `tag` in `html`: what each has between its name and its `>`.
@@ -62,19 +81,8 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn every_table_of_the_pages_is_a_list_or_has_row_headings() {
-    let mut found = Vec::new();
-    templates(Path::new(VIEWS), &mut found);
-    found.retain(|name| {
-        let page = fs::read_to_string(Path::new(VIEWS).join(name)).unwrap();
-        page.contains("<table")
-    });
-    found.sort();
-    // A new table gets a line in `TABLES`, which says what its cards name.
-    assert_eq!(found, TABLES.map(|(name, _)| name));
-
     let styles = fs::read_to_string("assets/static/m8r.css").unwrap();
-    for (name, labels) in TABLES {
-        let table = table(name);
+    for (name, labels, table) in tables() {
         let row_headings = tags(&table, "th")
             .iter()
             .filter(|th| attribute(th, "scope") == Some("row"))
@@ -100,9 +108,8 @@ fn every_table_of_the_pages_is_a_list_or_has_row_headings() {
 
 #[test]
 fn a_card_names_the_columns_whose_values_need_it() {
-    for (name, labels) in TABLES {
+    for (name, labels, table) in tables() {
         let Some(labels) = labels else { continue };
-        let table = table(name);
         // The head row, and the row that the template writes for each item.
         let mut rows = table.split("<tr").skip(1);
         let heads: Vec<&str> = if table.contains("<th") {

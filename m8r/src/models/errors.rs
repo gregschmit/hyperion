@@ -46,6 +46,13 @@ pub fn repo(path: &str) -> String {
     format!("repo {path}")
 }
 
+/// The subject of passkey `id`, whose row m8r can't read. A sign-in that starts raises its
+/// error, and the passkey's removal clears it (see `passkeys::Model::readable`).
+#[must_use]
+pub fn passkey(id: i64) -> String {
+    format!("passkey {id}")
+}
+
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> std::result::Result<Self, DbErr>

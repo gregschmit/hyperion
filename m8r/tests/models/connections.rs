@@ -244,7 +244,7 @@ async fn a_code_gives_tokens_that_m8r_keeps_as_digests() {
     assert!(access <= ACCESS_LIFETIME && access > ACCESS_LIFETIME - Duration::seconds(10));
     let refresh = connection.refresh_expires_at.unwrap().to_utc() - now;
     assert!(refresh <= REFRESH_LIFETIME && refresh > REFRESH_LIFETIME - Duration::seconds(10));
-    assert_eq!(REFRESH_LIFETIME.num_days(), 30);
+    assert_eq!(REFRESH_LIFETIME.num_days(), 90);
     assert!(connection.last_used_at.is_none());
 
     // Now it's on the list, with its client.
@@ -478,7 +478,10 @@ async fn a_refresh_token_gives_the_next_pair_and_is_then_used_up() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let (client, first) = connect(db, &["watchlist_items", "repos"]).await;
-    let before = only(db).await;
+    // The connection has a day left when its client comes back.
+    let mut row = only(db).await.into_active_model();
+    row.refresh_expires_at = Set(Some((Utc::now() + Duration::days(1)).into()));
+    let before = row.update(db).await.unwrap();
 
     let request = Refresh {
         client_id: Some(&client.client_id),
@@ -500,7 +503,9 @@ async fn a_refresh_token_gives_the_next_pair_and_is_then_used_up() {
     assert_eq!(first.refresh_token[..37], second.refresh_token[..37]);
     assert_ne!(after.refresh_digest, before.refresh_digest);
     assert_ne!(after.access_digest, before.access_digest);
-    assert!(after.refresh_expires_at.unwrap() >= before.refresh_expires_at.unwrap());
+    // A refresh gives the connection its 90 days anew.
+    let left = after.refresh_expires_at.unwrap().to_utc() - Utc::now();
+    assert!(left <= REFRESH_LIFETIME && left > REFRESH_LIFETIME - Duration::seconds(10));
     // The first access token stopped with the first refresh token.
     let found = Model::of_access(db, RESOURCE, &first.access_token).await;
     assert!(found.unwrap().is_none());
@@ -741,7 +746,7 @@ async fn a_connection_ends_when_its_client_stays_away_or_the_owner_revokes_it() 
     assert_eq!(stale[0].0.scope, "runs");
     let stale = stale[1].0.clone();
 
-    // Thirty days with no refresh.
+    // Ninety days with no refresh.
     let mut row = stale.clone().into_active_model();
     row.refresh_expires_at = Set(Some((Utc::now() - Duration::seconds(1)).into()));
     row.update(db).await.unwrap();

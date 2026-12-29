@@ -67,8 +67,11 @@ enum Said {
 /// The guard let the page in. What it went by can end while the socket is open: a session
 /// does, and a token can be revoked. So m8r asks the guard again before it takes anything
 /// from the page, and every `RECHECK` at least, and ends the socket when the answer is no.
-/// A session that signs out loses its sockets at once, and its cookie opens no new one,
-/// though the guard still reads it as good (see `access::SignedOut`).
+/// It also asks at once when a session ends, so a sign-out ends that session's sockets with
+/// no wait (see `access::until_refused`).
+///
+/// What someone types is a use of the session that opened the socket, as a request is. A
+/// socket that's only open is none: a page that nobody types in doesn't keep its session.
 #[debug_handler]
 pub async fn socket(
     State(ctx): State<AppContext>,
@@ -78,14 +81,7 @@ pub async fn socket(
 ) -> Result<Response> {
     let terminal = Terminals::of(&ctx)?.find(&id).ok_or(Error::NotFound)?;
     let upgrade = upgrade.max_message_size(MESSAGE).max_frame_size(MESSAGE);
-    let page = Page {
-        signed_out: access::SignedOut::of(&ctx, &headers),
-        ctx,
-        headers,
-    };
-    if page.signed_out.yet() {
-        return unauthorized("This session signed out. Sign in again.");
-    }
+    let page = Page { ctx, headers };
     Ok(upgrade.on_upgrade(move |socket| attached(socket, terminal, page)))
 }
 
@@ -93,13 +89,17 @@ pub async fn socket(
 struct Page {
     ctx: AppContext,
     headers: HeaderMap,
-    signed_out: access::SignedOut,
 }
 
 impl Page {
     /// Whether the guard would let them in now.
     async fn allowed(&self) -> bool {
-        !self.signed_out.yet() && access::covers_now(&self.ctx, &self.headers, RESOURCE).await
+        access::covers_now(&self.ctx, &self.headers, RESOURCE).await
+    }
+
+    /// The same, for what someone typed: on a session, that's a use of it.
+    async fn typed(&self) -> bool {
+        access::uses_now(&self.ctx, &self.headers, RESOURCE).await
     }
 }
 
@@ -110,7 +110,6 @@ async fn attached(socket: WebSocket, terminal: Arc<Terminal>, page: Page) {
     let (mut sink, mut stream) = socket.split();
     let mut attachment = terminal.attach();
     let number = attachment.page();
-    let mut signed_out = page.signed_out.clone();
     let printed = async {
         let mut keepalive = interval_at(Instant::now() + KEEPALIVE, KEEPALIVE);
         loop {
@@ -133,7 +132,11 @@ async fn attached(socket: WebSocket, terminal: Arc<Terminal>, page: Page) {
                 Message::Ping(_) | Message::Pong(_) => continue,
                 said => said,
             };
-            if !page.allowed().await {
+            let allowed = match &said {
+                Message::Binary(_) => page.typed().await,
+                _ => page.allowed().await,
+            };
+            if !allowed {
                 break;
             }
             match said {
@@ -153,20 +156,11 @@ async fn attached(socket: WebSocket, terminal: Arc<Terminal>, page: Page) {
             }
         }
     };
-    let refused = async {
-        let mut again = interval_at(Instant::now() + RECHECK, RECHECK);
-        loop {
-            again.tick().await;
-            if !page.allowed().await {
-                break;
-            }
-        }
-    };
+    let refused = access::until_refused(&page.ctx, &page.headers, RESOURCE, RECHECK);
     tokio::select! {
         () = printed => {}
         () = typed => {}
         () = refused => {}
-        () = signed_out.wait() => {}
     }
     let _ = sink.close().await;
 }

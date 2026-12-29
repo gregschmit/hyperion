@@ -3,6 +3,9 @@
 //! files of the data directory say what the next start applies, and a save that changes one
 //! of those restarts m8r. Where it manages none, it leaves the home alone.
 //!
+//! The process's log is here too, so a test can see what it says of who got in, and that
+//! it holds no token of a share link and no sign-in code.
+//!
 //! Only the pages start here, never the scheduler.
 
 use std::{
@@ -22,6 +25,8 @@ use tokio::{
     net::TcpStream,
     process::{Child, Command},
 };
+
+use crate::support::queue;
 
 /// How long m8r gets to start or to end, on a machine that's busy with other work.
 const LIMIT: Duration = Duration::from_secs(120);
@@ -87,17 +92,12 @@ impl Install {
         )
     }
 
-    /// Start the pages with production's config, and wait until they listen. They get
-    /// nothing of this process's environment but the `PATH`.
-    async fn start(&self, managed: bool) -> Child {
+    /// m8r's command with production's config, for this install. It gets nothing of this
+    /// process's environment but the `PATH`.
+    fn command(&self, managed: bool) -> Command {
         let root = std::env::current_dir().unwrap();
-        let log = fs::File::options()
-            .create(true)
-            .append(true)
-            .open(self.log())
-            .unwrap();
-        let mut pages = Command::new(env!("CARGO_BIN_EXE_m8r-cli"))
-            .arg("start")
+        let mut command = Command::new(env!("CARGO_BIN_EXE_m8r-cli"));
+        command
             // The views and the stylesheet are from here.
             .current_dir(&root)
             .env_clear()
@@ -113,12 +113,40 @@ impl Install {
             .env("SHELL", "/bin/sh")
             .env("BINDING", "127.0.0.1")
             .env("PORT", self.port.to_string())
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Run `m8r-cli task` with these words, as someone at the machine does, at production's
+    /// log level. Gives whether it ended well, and what it printed and what it said was
+    /// wrong.
+    async fn task(&self, words: &[&str]) -> (bool, String, String) {
+        let ended = self.command(false).arg("task").args(words).output();
+        let ended = tokio::time::timeout(LIMIT, ended).await;
+        let ended = ended.expect("the task didn't end").unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            ended.status.success(),
+            text(&ended.stdout),
+            text(&ended.stderr),
+        )
+    }
+
+    /// Start the pages, and wait until they listen.
+    async fn start(&self, managed: bool) -> Child {
+        let log = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(self.log())
+            .unwrap();
+        let mut pages = self
+            .command(managed)
+            .arg("start")
             // All that m8r and the crates under it can say, with each query, so that a test
             // can see that no key is in it. `RUST_LOG` counts for every crate.
             .env("LOG_LEVEL", "trace")
             .env("RUST_LOG", "trace")
             .env("DB_LOGGING", "true")
-            .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .kill_on_drop(true)
@@ -143,6 +171,21 @@ impl Install {
         lines.into_iter().rev().collect::<Vec<_>>().join("\n")
     }
 
+    /// Wait until m8r has printed `what`, and give all that it printed.
+    async fn printed(&self, what: &str) -> String {
+        let printed = async {
+            loop {
+                let log = fs::read_to_string(self.log()).unwrap_or_default();
+                if log.contains(what) {
+                    return log;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let printed = tokio::time::timeout(LIMIT, printed).await;
+        printed.unwrap_or_else(|_| panic!("m8r didn't print {what}: {}", self.said()))
+    }
+
     /// A token for everything, put in the install's database.
     async fn token(&self) -> String {
         let db = Database::connect(self.database()).await.unwrap();
@@ -150,8 +193,8 @@ impl Install {
         made.unwrap().unwrap()
     }
 
-    /// Ask the pages as the holder of `token`, with a body of `kind`, or with none. Gives the
-    /// status and the answer's body.
+    /// Ask the pages as the holder of `token` (blank: with no token), with a body of `kind`,
+    /// or with none. Gives the status and the answer's body.
     async fn ask(
         &self,
         token: &str,
@@ -159,10 +202,26 @@ impl Install {
         path: &str,
         body: Option<(&str, &str)>,
     ) -> (u16, String) {
+        let proof = match token {
+            "" => String::new(),
+            token => format!("Authorization: Bearer {token}\r\n"),
+        };
+        self.send(method, path, &proof, body).await
+    }
+
+    /// Send a request with these header lines, and a body of `kind`, or with none. Gives the
+    /// status and the answer's body.
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: Option<(&str, &str)>,
+    ) -> (u16, String) {
         let (kind, body) = body.unwrap_or((FORM, ""));
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: m8r.example.com\r\n\
-             Authorization: Bearer {token}\r\nContent-Type: {kind}\r\n\
+             {headers}Content-Type: {kind}\r\n\
              Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
@@ -219,6 +278,17 @@ async fn ended_cleanly(install: &Install, pages: &mut Child) {
     assert!(TcpStream::connect(("127.0.0.1", install.port))
         .await
         .is_err());
+}
+
+/// What m8r printed, without the codes that color it.
+fn plain(log: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = log;
+    while let Some((before, after)) = rest.split_once("\x1b[") {
+        plain.push_str(before);
+        rest = after.split_once('m').map_or("", |(_, after)| after);
+    }
+    plain + rest
 }
 
 /// The name of the account that the tests run as.
@@ -637,4 +707,106 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
         "{written:?}"
     );
     assert_eq!(names(&install.dir), ["data", "home", "log"]);
+}
+
+#[tokio::test]
+async fn a_share_links_token_is_in_no_line_of_the_log() {
+    let install = Install::new("log-share-link", "https://m8r.example.com");
+    let mut pages = install.start(false).await;
+    let db = Database::connect(install.database()).await.unwrap();
+    queue(&db, "review", "/home/m8r/git/rxg", "claude -p").await;
+    let token = install.token().await;
+    let (status, page) = install.get(&token, "/runs/1").await;
+    assert_eq!(status, 200, "{page}");
+    let shown = page.split_once(r#"value="https://m8r.example.com"#);
+    let link = shown.unwrap().1.split_once('"').unwrap().0;
+    let share = link.strip_prefix("/runs/1?token=").unwrap();
+    assert_eq!(share.len(), 27, "the link's token has another length");
+
+    // A guest reads the run's page, with and without more in the address, and asks for an
+    // attachment that the run doesn't have, which m8r logs as an error.
+    let (status, page) = install.get("", link).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("<h1>Run 1: review in"), "{page}");
+    let kept = format!("/runs/1?remove=refused&token={share}");
+    assert_eq!(install.get("", &kept).await.0, 200);
+    let none = format!("/runs/1/artifacts/999?token={share}&after=it");
+    assert_eq!(install.get("", &none).await.0, 404);
+    let log = plain(&install.printed("/runs/1/artifacts/999").await);
+    pages.kill().await.unwrap();
+
+    // The log has each request at `trace`, by its address without the token. The rest of
+    // the address is as it was.
+    assert!(log.contains("TRACE"), "m8r logged nothing at trace");
+    for address in [
+        "/runs/1",
+        "/runs/1?remove=refused",
+        "/runs/1/artifacts/999?after=it",
+    ] {
+        let line = format!("http.uri={address} ");
+        assert!(log.contains(&line), "no line for {address}");
+    }
+    assert!(log.contains("ERROR"), "m8r logged no error");
+    assert!(!log.contains(share), "the log has the share link's token");
+}
+
+#[tokio::test]
+async fn a_sign_in_has_a_line_in_the_log_with_its_address_and_no_code() {
+    let install = Install::new("log-sign-in", "https://m8r.example.com");
+    let mut pages = install.start(false).await;
+    // The command prints the code first, and no line of a log with it.
+    let (made, printed, _) = install.task(&["code"]).await;
+    assert!(made, "the command made no code");
+    let code = printed.lines().next().unwrap_or_default();
+    let letters = code.replace('-', "");
+    assert_eq!((code.len(), letters.len()), (9, 8), "that's no code");
+    let wrong = if code == "bcdf-ghjk" {
+        "bcdf-ghjl"
+    } else {
+        "bcdf-ghjk"
+    };
+
+    // A wrong code and then the right one come as the sign-in page's form sends them,
+    // through a proxy that says where from.
+    let from = "Sec-Fetch-Site: same-origin\r\nX-Forwarded-For: 203.0.113.7\r\n";
+    let typed = |code: &str| format!("code={code}");
+    let use_code = "/sign_in_codes/use";
+    let (status, _) = install
+        .send("POST", use_code, from, Some((FORM, &typed(wrong))))
+        .await;
+    assert_eq!(status, 401);
+    let (status, _) = install
+        .send("POST", use_code, from, Some((FORM, &typed(code))))
+        .await;
+    assert_eq!(status, 303);
+    let log = plain(&install.printed("A sign-in code signed in").await);
+    pages.kill().await.unwrap();
+
+    // Each has its line, with the address. The sign-in's line says which session started,
+    // and who made the code. The request's own words come after those.
+    let line = |what: &str| log.lines().find(|line| line.contains(what));
+    let refused = line(": A sign-in code was refused from=203.0.113.7 http.method=");
+    assert!(refused.is_some_and(|line| line.contains(" WARN ")));
+    let signed_in = line(
+        ": A sign-in code signed in from=203.0.113.7 session_id=1 made_by=\"the command\" \
+         http.method=",
+    );
+    assert!(signed_in.is_some_and(|line| line.contains(" INFO ")));
+    // No line has a code, with its hyphen or without: at `trace`, with each query.
+    assert!(log.contains("TRACE"), "m8r logged nothing at trace");
+    for code in [code, &letters, wrong, &wrong.replace('-', "")] {
+        assert!(!log.contains(code), "the log has a sign-in code");
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_fails_says_why_in_plain_words() {
+    let install = Install::new("task-fails", "https://m8r.example.com");
+    let (made, printed, said) = install.task(&["token"]).await;
+    assert!(!made);
+    assert_eq!(printed, "");
+    assert_eq!(
+        said,
+        "m8r: say what will use the token, such as name:duet\n"
+    );
 }

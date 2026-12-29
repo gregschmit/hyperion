@@ -255,6 +255,8 @@ pub struct Saved {
     /// Whether the save changed `username`, `fqdn` or `memory_limit_gb`. A start of m8r
     /// applies those, so where m8r manages its account, the change needs a restart.
     pub needs_restart: bool,
+    /// The names of the columns that the save changed, for the log: it gets no value.
+    pub changed: Vec<&'static str>,
 }
 
 /// The record has the private key, so this prints none of it.
@@ -782,11 +784,28 @@ impl Model {
             }
         }
         let needs_restart = record.applied() != before.applied();
+        let changed: Vec<&str> = [
+            ("username", record.username != before.username),
+            (
+                "dotfiles_repo",
+                record.dotfiles_repo != before.dotfiles_repo,
+            ),
+            ("repos_dir", record.repos_dir != before.repos_dir),
+            ("fqdn", record.fqdn != before.fqdn),
+            (
+                "memory_limit_gb",
+                record.memory_limit_gb != before.memory_limit_gb,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect();
         let Some(managed) = managed else {
             txn.commit().await?;
             return Ok(Ok(Saved {
                 record,
                 needs_restart,
+                changed,
             }));
         };
         // The record and the files change together: the files are written before the
@@ -804,6 +823,7 @@ impl Model {
             return Ok(Ok(Saved {
                 record,
                 needs_restart,
+                changed,
             }));
         };
         // The record keeps what it had, so the files say that again. The file that couldn't

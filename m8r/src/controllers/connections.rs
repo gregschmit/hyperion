@@ -9,8 +9,11 @@ use serde_json::json;
 
 use super::oauth::Addresses;
 use crate::{
-    initializers::access::Caller,
-    models::connections::{self, Model},
+    initializers::access::{self, Caller},
+    models::{
+        connections::{self, Model},
+        sessions,
+    },
     views,
 };
 
@@ -53,8 +56,17 @@ pub async fn index(
 }
 
 #[debug_handler]
-pub async fn revoke(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+pub async fn revoke(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
+) -> Result<Response> {
     Model::revoke(&ctx.db, id).await?;
+    let from = access::address(remote);
+    let by = caller.who(session.as_ref().map(|session| &session.0));
+    tracing::info!(%from, by, connection_id = id, "A connection was revoked");
     format::redirect("/connections")
 }
 

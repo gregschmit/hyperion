@@ -107,6 +107,18 @@ CREATE TABLE "runs" (
 );
 CREATE INDEX "idx_runs_status" ON "runs" ("status");
 
+CREATE TABLE "sessions" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "digest" varchar NOT NULL UNIQUE,
+  "passkey_id" integer NULL,
+  "by_code" boolean NOT NULL DEFAULT FALSE,
+  "last_used_at" timestamp_with_timezone_text NOT NULL,
+  "expires_at" timestamp_with_timezone_text NOT NULL,
+  FOREIGN KEY ("passkey_id") REFERENCES "passkeys" ("id") ON DELETE CASCADE
+);
+
 CREATE TABLE "settings" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -120,6 +132,17 @@ CREATE TABLE "settings" (
   "memory_limit_gb" integer NULL,
   CHECK (id = 1),
   CHECK (memory_limit_gb > 0)
+);
+
+CREATE TABLE "sign_in_codes" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "digest" varchar NOT NULL UNIQUE,
+  "session_id" integer NULL,
+  "expires_at" timestamp_with_timezone_text NOT NULL,
+  "used_at" timestamp_with_timezone_text NULL,
+  FOREIGN KEY ("session_id") REFERENCES "sessions" ("id") ON DELETE CASCADE
 );
 
 CREATE TABLE "task_repos" (
@@ -151,14 +174,6 @@ CREATE TABLE "tokens" (
   "name" varchar NOT NULL UNIQUE,
   "digest" varchar NOT NULL UNIQUE,
   "scope" varchar NOT NULL
-);
-
-CREATE TABLE "used_links" (
-  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
-  "token_id" varchar NOT NULL UNIQUE,
-  "expires_at" timestamp_with_timezone_text NOT NULL
 );
 
 CREATE TABLE "watchlist_items" (

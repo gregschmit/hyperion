@@ -16,8 +16,12 @@ use webauthn_rs::{
 };
 
 use crate::{
-    initializers::access::{self, Caller, USER},
-    models::passkeys::{Challenge, Model, INVALID},
+    initializers::access::{self, Caller},
+    models::{
+        passkeys::{Challenge, Model, INVALID},
+        sessions, sign_in_codes, Checked,
+    },
+    settings::Settings,
     views,
 };
 
@@ -64,13 +68,12 @@ impl Prompts {
         let mut pending = self.0.lock().map_err(|_| Error::InternalServerError)?;
         pending.retain(|p| p.started.elapsed() < DEFAULT_AUTHENTICATOR_TIMEOUT);
         if pending.len() >= LIMIT {
-            return Ok((
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(
-                    json!({"description": "Too many passkey prompts. Try again in a few minutes."}),
-                ),
-            )
-                .into_response());
+            // Anyone can start a prompt. So a full list takes the new one and ends its
+            // oldest: a flood of them keeps nobody's sign-in out.
+            let oldest = (0..pending.len()).min_by_key(|index| pending[*index].started);
+            if let Some(oldest) = oldest {
+                pending.swap_remove(oldest);
+            }
         }
         pending.push(Pending {
             id,
@@ -99,23 +102,66 @@ async fn index(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
+    Extension(session): Extension<sessions::Model>,
+) -> Result<Response> {
+    page(&v, &ctx, &caller, &session, None).await
+}
+
+/// The Passkeys page, for the browser of `session`: the passkeys, the sessions, and how a
+/// device with no passkey gets in. `made`: a sign-in code that was asked for just now, to
+/// show this one time, or why there's none.
+pub(crate) async fn page(
+    v: &TeraView,
+    ctx: &AppContext,
+    caller: &Caller,
+    session: &sessions::Model,
+    made: Option<Checked<String>>,
 ) -> Result<Response> {
     let keys = Model::list(&ctx.db).await?;
     let passkeys = keys.iter().map(|key| json!({
         "id": key.id,
         "name": key.name,
-        "added": views::time(&key.created_at),
-        "last_used": key.last_used_at.as_ref().map(views::time).unwrap_or_else(|| "Never".into()),
+        "created_at": views::time(&key.created_at),
+        "last_used_at": key.last_used_at.as_ref().map_or_else(|| "Never".into(), views::time),
     })).collect::<Vec<_>>();
-    views::settings_page(
-        &v,
-        &ctx,
-        &caller,
-        "passkeys/index.html",
-        "/passkeys",
-        json!({ "passkeys": passkeys }),
-    )
-    .await
+    let live = sessions::Model::list(&ctx.db).await?;
+    let sessions = live
+        .iter()
+        .map(|(row, passkey)| {
+            json!({
+                "id": row.id,
+                "passkey": passkey.as_ref().map(|passkey| &passkey.name),
+                "by_code": row.by_code,
+                "created_at": views::time(&row.created_at),
+                "last_used_at": views::time(&row.last_used_at),
+                "expires_at": views::time(&row.expires_at),
+                "current": row.id == session.id,
+            })
+        })
+        .collect::<Vec<_>>();
+    let (code, problem) = match made {
+        Some(Ok(code)) => (Some(code), None),
+        Some(Err(problem)) => (None, Some(problem)),
+        None => (None, None),
+    };
+    let data = json!({
+        "passkeys": passkeys,
+        "sessions": sessions,
+        // A sign-in code is there to add a passkey. The page says so until the session has
+        // one.
+        "add_passkey_now": session.passkey_id.is_none(),
+        "expires_at": views::time(&session.expires_at),
+        "code": code,
+        "problem": problem,
+        // A code of the command line shows nowhere else.
+        "live_codes": sign_in_codes::Model::live(&ctx.db).await?,
+        "url": Settings::from_context(ctx)?.url,
+        "code_minutes": sign_in_codes::LIFETIME.num_minutes(),
+        "idle_days": sessions::IDLE.num_days(),
+        "lifetime_days": sessions::LIFETIME.num_days(),
+        "code_lifetime_hours": sessions::CODE_LIFETIME.num_hours(),
+    });
+    views::settings_page(v, ctx, caller, "passkeys/index.html", "/passkeys", data).await
 }
 
 #[derive(Deserialize)]
@@ -135,18 +181,28 @@ async fn register(
         .start(cookies, Challenge::register(&ctx, &form.name).await?)
 }
 
+/// Keep the passkey that a device made. A session that a sign-in code started is that
+/// passkey's from now on: whoever removes the passkey of a lost device ends this session
+/// too.
 #[debug_handler]
 async fn enroll(
     State(ctx): State<AppContext>,
     SharedStore(pending): SharedStore<Challenges>,
     cookies: SignedCookies,
+    Extension(caller): Extension<Caller>,
+    Extension(session): Extension<sessions::Model>,
+    remote: RemoteIP,
     Json(response): Json<RegisterPublicKeyCredential>,
 ) -> Result<Response> {
-    pending
+    let passkey_id = pending
         .registration
         .take(&cookies)?
         .enroll(&ctx, response)
         .await?;
+    let from = access::address(remote);
+    let by = caller.who(Some(&session));
+    tracing::info!(%from, by, passkey_id, "A passkey was added");
+    session.adopt(&ctx.db, passkey_id).await?;
     Ok((cookies.remove(COOKIE), format::empty_json()?).into_response())
 }
 
@@ -164,39 +220,62 @@ async fn verify(
     State(ctx): State<AppContext>,
     SharedStore(pending): SharedStore<Challenges>,
     cookies: SignedCookies,
-    session: Session,
+    headers: HeaderMap,
+    remote: RemoteIP,
     Json(response): Json<PublicKeyCredential>,
 ) -> Result<Response> {
     let challenge = pending.login.take(&cookies)?;
-    challenge
+    let passkey_id = challenge
         .verify(&ctx, response)
         .await
         .map_err(|err| match err {
             Error::Unauthorized(_) => refused(INVALID),
             other => other,
         })?;
-    let session = session
-        .renew()
-        .set_user_id(USER)
-        .map_jar(|jar| jar.remove(COOKIE));
+    let started = match sessions::Model::start(&ctx.db, Some(passkey_id)).await {
+        Ok(started) => started,
+        // Someone removed the passkey a moment ago.
+        Err(ModelError::EntityNotFound) => return Err(refused(INVALID)),
+        Err(err) => return Err(err.into()),
+    };
+    let from = access::address(remote);
+    let session_id = started.1.id;
+    tracing::info!(%from, session_id, passkey_id, "A passkey signed in");
+    let session = access::session_started(&ctx, &headers, started).await?;
+    let session = session.map_jar(|jar| jar.remove(COOKIE));
     Ok((session, format::empty_json()?).into_response())
 }
 
+/// Remove a passkey. Its sessions end with it: their rows go with its row.
 #[debug_handler]
-async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+async fn remove(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    Extension(caller): Extension<Caller>,
+    Extension(session): Extension<sessions::Model>,
+    remote: RemoteIP,
+) -> Result<Response> {
     Model::remove(&ctx.db, id).await?;
+    let from = access::address(remote);
+    let by = caller.who(Some(&session));
+    tracing::info!(%from, by, passkey_id = id, "A passkey was removed, and its sessions ended");
+    access::session_ended(&ctx);
     format::redirect("/passkeys")
 }
 
+/// End the session of this browser.
 #[debug_handler]
 async fn sign_out(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
-    session: Session,
+    Extension(session): Extension<sessions::Model>,
+    remote: RemoteIP,
 ) -> Result<Response> {
-    // A terminal's WebSocket ends with the session.
-    access::signed_out(&ctx, &headers);
-    let session = session.clear().map_jar(|jar| jar.remove(COOKIE));
+    let from = access::address(remote);
+    let session_id = session.id;
+    let session = access::end_session(&ctx, &headers).await?;
+    tracing::info!(%from, session_id, "A session ended: it signed out");
+    let session = session.map_jar(|jar| jar.remove(COOKIE));
     Ok((session, format::redirect("/")?).into_response())
 }
 

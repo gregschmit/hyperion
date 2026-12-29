@@ -1,6 +1,7 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use axum::http::{HeaderValue, Method};
 use loco_rs::{
-    prelude::IntoActiveModel,
+    app::Hooks,
+    prelude::{EntityTrait, IntoActiveModel, RemoteIP},
     testing::{
         prelude::*,
         request::{request_with_config, RequestConfigBuilder},
@@ -9,7 +10,7 @@ use loco_rs::{
 use m8r::{app::App, initializers::access, models::runs};
 use serial_test::serial;
 
-use crate::support::{link_path, location, queue, signed_in, start, token};
+use crate::support::{location, queue, share_path, signed_in, start, token};
 
 fn keeps_cookies() -> loco_rs::testing::request::RequestConfig {
     RequestConfigBuilder::new().save_cookies(true).build()
@@ -29,7 +30,11 @@ async fn nothing_answers_without_a_session() {
         ] {
             let res = request.get(path).await;
             assert_eq!(res.status_code(), 401, "{path}");
-            assert!(res.text().contains("m8r task link"), "{path}");
+            // The page says how to sign in: with a passkey, or with a sign-in code.
+            let page = res.text();
+            assert!(page.contains("Sign in with a passkey"), "{path}");
+            assert!(page.contains("Sign in with a code"), "{path}");
+            assert!(page.contains("<pre>m8r code</pre>"), "{path}");
         }
         let res = request.post("/watchlist").form(&[("url", "x")]).await;
         assert_eq!(res.status_code(), 401);
@@ -39,28 +44,118 @@ async fn nothing_answers_without_a_session() {
 
 #[tokio::test]
 #[serial]
-async fn an_access_link_starts_a_session_any_number_of_times() {
-    request_with_config::<App, _, _>(keeps_cookies(), |request, ctx| async move {
-        let link = link_path(&ctx, 60, false);
-        // The token is short enough to read: 39 characters that an address takes as they are.
-        let token = link.strip_prefix("/?token=").unwrap();
-        assert_eq!(token.len(), 39, "{link}");
-        assert!(
-            token
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-            "{link}"
-        );
+async fn only_these_requests_get_past_the_guard_with_no_session_and_no_token() {
+    request::<App, _, _>(|request, ctx| async move {
+        let ask = |method: Method, path: String| {
+            let request = &request;
+            async move {
+                // As a browser says of a form on one of m8r's own pages: the sign-in's own
+                // requests need that much, and nothing else gets more by it.
+                let own = request.method(method, &path);
+                let res = own.add_header("sec-fetch-site", "same-origin").await;
+                res.status_code().as_u16()
+            }
+        };
 
-        let res = request.get(&link).await;
-        assert_eq!(res.status_code(), 303);
-        // The token leaves the address bar.
-        assert_eq!(location(&res), "/");
-        let cookie = res.header("set-cookie").to_str().unwrap().to_string();
-        assert!(cookie.contains("HttpOnly"), "{cookie}");
-        assert!(cookie.contains("SameSite=Lax"), "{cookie}");
-        assert!(cookie.contains("Max-Age=28800"), "{cookie}");
+        // What's public (see the head of `initializers/access.rs`). Each gets the answer
+        // of what it asks, which is never the guard's. These send nothing, so a sign-in
+        // has no passkey, no prompt or no form, and the token endpoint has no request.
+        let public = [
+            (Method::POST, "/passkeys/login/start", 400),
+            (Method::POST, "/passkeys/login/finish", 400),
+            (Method::POST, "/sign_in_codes/use", 415),
+            (Method::POST, "/oauth/token", 400),
+            (Method::GET, "/.well-known/oauth-protected-resource", 200),
+            (
+                Method::GET,
+                "/.well-known/oauth-protected-resource/mcp",
+                200,
+            ),
+            (Method::GET, "/.well-known/oauth-authorization-server", 200),
+            (Method::HEAD, "/.well-known/oauth-authorization-server", 200),
+            (Method::GET, "/static/brand/m8r-logo-light.svg", 200),
+            (Method::GET, "/static/brand/site.webmanifest", 200),
+            (Method::GET, "/favicon.ico", 307),
+        ];
+        for (method, path, answer) in &public {
+            let status = ask(method.clone(), (*path).to_string()).await;
+            assert_eq!(status, *answer, "{method} {path}");
+        }
 
+        // Every route of the app, with each method that it takes, gets the guard's answer
+        // unless it's one of those. A part of a path that names a row gets a number.
+        let mut walked = 0;
+        for route in App::routes(&ctx).collect() {
+            let parts = route
+                .uri
+                .split('/')
+                .map(|part| if part.starts_with('{') { "1" } else { part });
+            let path = parts.collect::<Vec<_>>().join("/");
+            for method in &route.actions {
+                let open = public
+                    .iter()
+                    .any(|(open, at, _)| open == method && *at == route.uri);
+                let status = ask(method.clone(), path.clone()).await;
+                assert_eq!(status != 401, open, "{method} {path}: {status}");
+                walked += 1;
+            }
+        }
+        assert!(walked > 60, "the app's routes: {walked}");
+
+        // Nothing beside them: the same paths another way, what's near them, and the rest.
+        for (method, path) in [
+            (Method::GET, "/passkeys/login/start"),
+            (Method::GET, "/passkeys/login/finish"),
+            (Method::GET, "/sign_in_codes/use"),
+            (Method::PUT, "/sign_in_codes/use"),
+            (Method::DELETE, "/sign_in_codes/use"),
+            (Method::POST, "/sign_in_codes/use/"),
+            (Method::POST, "/sign_in_codes/use/x"),
+            (Method::POST, "/sign_in_codes"),
+            (Method::GET, "/sign_in_codes"),
+            (Method::POST, "/api/sign_in_codes/use"),
+            (Method::POST, "/sessions/end"),
+            (Method::POST, "/sessions/1/end"),
+            (Method::GET, "/sessions"),
+            (Method::GET, "/passkeys"),
+            (Method::POST, "/passkeys/register/start"),
+            (Method::POST, "/passkeys/register/finish"),
+            (Method::POST, "/passkeys/1/remove"),
+            (Method::POST, "/passkeys/sign-out"),
+            (Method::GET, "/oauth/token"),
+            (Method::GET, "/oauth/authorize"),
+            (Method::POST, "/oauth/authorize"),
+            (Method::POST, "/.well-known/oauth-authorization-server"),
+            (Method::GET, "/.well-known/nope"),
+            (Method::GET, "/static/m8r.css"),
+            (Method::GET, "/static/passkeys.js"),
+            (Method::GET, "/static/404.html"),
+            (Method::POST, "/static/brand/m8r-logo-light.svg"),
+            (Method::GET, "/static/brand/../m8r.css"),
+            (Method::GET, "/"),
+            (Method::GET, "/runs"),
+            (Method::GET, "/runs/1"),
+            (Method::GET, "/api/runs/1/output"),
+            (Method::GET, "/settings"),
+            (Method::GET, "/connections"),
+            (Method::GET, "/terminals"),
+            (Method::GET, "/api/settings"),
+            (Method::GET, "/api/terminals/abcd1234/socket"),
+            (Method::GET, "/mcp"),
+            (Method::POST, "/mcp"),
+            (Method::GET, "/nope"),
+        ] {
+            let status = ask(method.clone(), path.to_string()).await;
+            assert_eq!(status, 401, "{method} {path}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_session_opens_the_pages_and_the_stylesheet_that_they_name() {
+    signed_in(|request, _ctx| async move {
         let res = request.get("/").await;
         assert_eq!(res.status_code(), 200);
         // A page asks for the stylesheet at an address that changes when the stylesheet does,
@@ -79,67 +174,50 @@ async fn an_access_link_starts_a_session_any_number_of_times() {
         let res = request.get(stylesheet).await;
         assert_eq!(res.status_code(), 200);
         assert!(res.text().contains(".tabbed"), "{stylesheet}");
-        // The same link works again, and keeps the rest of the address.
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_token_in_an_address_starts_no_session() {
+    request_with_config::<App, _, _>(keeps_cookies(), |request, ctx| async move {
+        let run = queue(&ctx.db, "review", "/a", "cat").await;
+        let run = start(&ctx.db, run, "p").await;
+        let share = share_path(&ctx, run.id, 60);
+        let share = share.split_once("token=").unwrap().1.to_string();
+        let all = token(&ctx, "all", "all").await;
+        let of_run = access::run_token(&ctx, run.id, 60).unwrap();
+        let code = crate::support::code(&ctx).await;
+
+        // Whatever the token is: a share link's, one of `tokens`, a run's own, a sign-in
+        // code, or none of m8r's. Only a run's share link takes a token there, and that
+        // opens its run.
+        for token in [&*share, &*all, &*of_run, &*code, "nonsense", ""] {
+            for path in ["/", "/runs", "/passkeys", "/api/runs", "/static/m8r.css"] {
+                let res = request.get(&format!("{path}?token={token}")).await;
+                assert_eq!(res.status_code(), 401, "{path}");
+                assert!(res.maybe_header("set-cookie").is_none(), "{path}");
+            }
+        }
+        // The sign-in code's own address takes none either: it reads its form.
         let res = request
-            .get(&format!("/runs{}&x=1", link.replacen('/', "", 1)))
+            .post(&format!("/sign_in_codes/use?token={share}&code={code}"))
+            .add_header("sec-fetch-site", "same-origin")
+            .form(&[("code", "")])
             .await;
-        assert_eq!(res.status_code(), 303);
-        assert_eq!(location(&res), "/runs?x=1");
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn a_single_use_link_works_one_time() {
-    request::<App, _, _>(|request, ctx| async move {
-        let link = link_path(&ctx, 60, true);
-
-        assert_eq!(request.get(&link).await.status_code(), 303);
-        let again = request.get(&link).await;
-        assert_eq!(again.status_code(), 401);
-        assert!(again.text().contains("works one time"), "{}", again.text());
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn a_link_that_expired_or_was_never_good_is_refused() {
-    request::<App, _, _>(|request, ctx| async move {
-        // A link's time is in whole seconds, so wait one out.
-        let expired = link_path(&ctx, 0, false);
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        for link in [expired.as_str(), "/?token=nonsense", "/?token="] {
-            let res = request.get(link).await;
-            assert_eq!(res.status_code(), 401, "{link}");
-            assert!(res.maybe_header("set-cookie").is_none(), "{link}");
-        }
-
-        // A token that m8r's secret didn't seal.
-        let good = link_path(&ctx, 60, true);
-        let forged = format!("{}x", &good[..good.len() - 1]);
-        assert_eq!(request.get(&forged).await.status_code(), 401);
-        // A token that someone changed, to work more than once or for longer: its first byte
-        // says whether it works one time, and the next four say until when. The seal no
-        // longer fits what it says.
-        let token = good.strip_prefix("/?token=").unwrap();
-        let sealed = URL_SAFE_NO_PAD.decode(token).unwrap();
-        assert_eq!((sealed.len(), sealed[0]), (29, 1));
-        for (at, value) in [(0, 0), (1, 0xff), (28, sealed[28] ^ 1)] {
-            let mut changed = sealed.clone();
-            changed[at] = value;
-            let forged = format!("/?token={}", URL_SAFE_NO_PAD.encode(&changed));
-            assert_eq!(request.get(&forged).await.status_code(), 401, "byte {at}");
-        }
-        // Too short and too long are no tokens either.
-        for cut in [&sealed[..28], &[sealed.as_slice(), &[0]].concat()[..]] {
-            let forged = format!("/?token={}", URL_SAFE_NO_PAD.encode(cut));
-            assert_eq!(request.get(&forged).await.status_code(), 401);
-        }
-        // The one that m8r made still works, one time.
-        assert_eq!(request.get(&good).await.status_code(), 303);
-        assert_eq!(request.get(&good).await.status_code(), 401);
+        assert_eq!(res.status_code(), 401);
+        assert!(res.maybe_header("set-cookie").is_none());
+        // A page says that the link is no good, and how to sign in.
+        let page = request.get("/?token=nonsense").await.text();
+        assert!(page.contains("<p>That link isn't good. Sign in, or ask for a new one.</p>"));
+        assert!(page.contains("Sign in with a passkey"), "{page}");
+        assert_eq!(request.get("/").await.status_code(), 401);
+        assert!(m8r::models::sessions::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
     })
     .await;
 }
@@ -198,25 +276,59 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
                 .await;
             assert_eq!(refusal(&res), (403, from_elsewhere.to_string()), "{site}");
         }
-        // A browser that doesn't say that says where the page is: not here, or here.
+        // A browser that doesn't say that says where the page is. That must be m8r's own
+        // origin whole: the scheme, the host and the port of its public address, which is
+        // `http://localhost:5150` here (`settings.url` in `config/test.yaml`).
         for (origin, status) in [
+            // The same host with the other scheme, and with another port.
+            ("https://localhost:5150", 403),
+            ("http://localhost:5151", 403),
+            ("http://localhost", 403),
+            // A host under m8r's, and other sites.
+            ("http://m8r.localhost:5150", 403),
+            ("http://localhost:5150.evil.example", 403),
             ("https://evil.example", 403),
-            ("https://unifi.schmit.net", 403),
-            ("http://m8r.schmit.net.evil.example", 403),
-            ("https://m8r.schmit.net", 303),
+            // A page that hides where it is, and what's no origin as a browser writes one.
+            ("null", 403),
+            ("http://localhost:5150/", 403),
+            ("", 403),
+            ("http://localhost:5150", 303),
         ] {
             let res = request
                 .post("/watchlist")
-                .add_header("host", "m8r.schmit.net")
                 .add_header("origin", origin)
                 .form(&item)
                 .await;
             assert_eq!(res.status_code(), status, "{origin}");
         }
+        // What the request says of itself is no measure: a page elsewhere whose address is
+        // the `Host` that the request names isn't m8r's.
+        for (host, origin) in [
+            ("m8r.schmit.net", "https://m8r.schmit.net"),
+            ("evil.example", "http://evil.example"),
+            ("localhost:5151", "http://localhost:5151"),
+        ] {
+            let res = request
+                .post("/watchlist")
+                .add_header("host", host)
+                .add_header("origin", origin)
+                .form(&item)
+                .await;
+            assert_eq!(res.status_code(), 403, "{origin}");
+        }
         // What says neither is no page of m8r's.
         let res = request.post("/watchlist").form(&item).await;
         assert_eq!(res.status_code(), 403);
         let res = request.delete("/api/watchlist_items/1").await;
+        assert_eq!(res.status_code(), 403);
+        // A `Sec-Fetch-Site` that's no text is still the browser's word, and it isn't
+        // `same-origin`: m8r's own `Origin` beside it changes nothing.
+        let res = request
+            .post("/watchlist")
+            .add_header("sec-fetch-site", HeaderValue::from_bytes(b"\xff").unwrap())
+            .add_header("origin", "http://localhost:5150")
+            .form(&item)
+            .await;
         assert_eq!(res.status_code(), 403);
         // From m8r's own page, it goes through. And a look changes nothing, so it needs none
         // of this.
@@ -520,10 +632,10 @@ async fn a_runs_token_works_while_the_run_does_and_covers_the_watchlist() {
             .unwrap();
         assert_eq!(items(token).await.status_code(), 401);
 
-        // A token for a run that isn't there, one that expired, and an access link's.
+        // A token for a run that isn't there, and a share link's.
         let nowhere = access::run_token(&ctx, 999, 60).unwrap();
         assert_eq!(items(nowhere).await.status_code(), 401);
-        let link = link_path(&ctx, 60, false);
+        let link = share_path(&ctx, 1, 60);
         let link = link.split_once("token=").unwrap().1.to_string();
         assert_eq!(
             refusal(&items(link).await),
@@ -547,4 +659,14 @@ async fn a_runs_token_starts_no_session() {
         assert_eq!(request.get("/").await.status_code(), 401);
     })
     .await;
+}
+
+#[test]
+fn a_line_of_the_log_gets_the_callers_address_alone() {
+    let address = "203.0.113.7".parse().unwrap();
+    // Whether the proxy said it, or it's the connection's own.
+    assert_eq!(access::address(RemoteIP::Forwarded(address)), "203.0.113.7");
+    assert_eq!(access::address(RemoteIP::Socket(address)), "203.0.113.7");
+    // One word for a request that has none.
+    assert_eq!(access::address(RemoteIP::None), "unknown");
 }

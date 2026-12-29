@@ -171,9 +171,9 @@ install_sudoers() {
 
 # m8r runs in a container (see m8r/README.md, "On hyperion"), which the units in
 # /etc/containers/systemd describe. Build its image, make the directories that it keeps on the
-# host, and start it. A new m8r is up with nothing to do: it runs nothing until someone opens an
-# access link (`m8r link`) and adds a task. An m8r that runs something older than what is here
-# starts again, unless a run is in progress or waits.
+# host, and start it. A new m8r is up with nothing to do: it runs nothing until someone signs in
+# with a sign-in code (`m8r code`) and adds a task. An m8r that runs something older than what
+# is here starts again, unless a run is in progress or waits.
 install_m8r() {
   local defaults=/etc/default/m8r
   local image=localhost/m8r

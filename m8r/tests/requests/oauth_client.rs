@@ -8,7 +8,6 @@ use chrono::{Duration, Utc};
 use loco_rs::{app::Hooks, boot::StartMode, environment::Environment, prelude::*};
 use m8r::{
     app::App,
-    initializers::access,
     models::{connections, oauth_clients},
 };
 use rmcp::{
@@ -97,9 +96,12 @@ impl Browser {
         request.send().await.unwrap()
     }
 
-    /// Open an access link, and keep the session that it gives.
-    async fn sign_in(&mut self, ctx: &AppContext) {
-        let res = self.get(&access::link(ctx, 60, false).unwrap()).await;
+    /// Sign in with a sign-in code at m8r's address `url`, and keep the session that it
+    /// gives.
+    async fn sign_in(&mut self, ctx: &AppContext, url: &str) {
+        let code = support::code(ctx).await;
+        let address = format!("{url}/sign_in_codes/use");
+        let res = self.post(&address, &[("code", &code)]).await;
         assert_eq!(res.status(), 303);
         let cookies = res.headers().get_all("set-cookie");
         let kept: Vec<&str> = cookies
@@ -197,7 +199,7 @@ async fn a_client_that_knows_nothing_of_m8r_signs_in_and_calls_a_tool() {
     assert!(clients.is_empty());
     assert_eq!(site.connections(), 0);
 
-    browser.sign_in(&m8r.ctx).await;
+    browser.sign_in(&m8r.ctx, &m8r.url).await;
     let res = browser.get(&address).await;
     assert_eq!(res.status(), 200);
     let page = res.text().await.unwrap();

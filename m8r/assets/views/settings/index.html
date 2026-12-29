@@ -35,9 +35,9 @@
   <input type="text" id="repos_dir" name="repos_dir" class="mono" value="{{ form.repos_dir }}" placeholder="~/git" autocomplete="off" autocapitalize="none" spellcheck="false" required>
 
   <label for="fqdn">FQDN <small>the name that people and MCP clients reach m8r at. Passkeys and
-    connections belong to a name: after a change, sign in with a link from <code>m8r link</code>,
-    and add a passkey again. The proxy in front of m8r and its certificate must answer for the
-    name.</small></label>
+    connections belong to a name: after a change, sign in with a sign-in code from
+    <code>m8r code</code>, and add a passkey again. The proxy in front of m8r and its certificate
+    must answer for the name.</small></label>
   <input type="text" id="fqdn" name="fqdn" class="wide mono" value="{{ form.fqdn }}" placeholder="m8r.example.com" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">
   {% if settings.url_differs %}
   <p class="muted" id="fqdn-now">In use now: <code>{{ settings.url }}</code>{% if not settings.fqdn

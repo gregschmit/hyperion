@@ -17,9 +17,10 @@ use m8r::{
         terminals::{XTERM, XTERM_FIT},
     },
     initializers::access,
-    models::tokens,
+    models::{sessions, tokens},
     terminals::{Output, Terminal, Terminals, MAX},
 };
+use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 use serde_json::{json, Value};
 use serial_test::serial;
 use sha2::{Digest, Sha256};
@@ -27,7 +28,7 @@ use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, Message};
 
 use super::oauth::{connect, site, tools};
 use crate::{
-    support::{link_path, location, queue, share_path, signed_in, start, token, Sandbox},
+    support::{code, location, queue, share_path, signed_in, start, token, Sandbox},
     terminals::{shell, Logged},
 };
 
@@ -39,6 +40,11 @@ const POLICY: &str = "script-src 'self' 'unsafe-inline'; object-src 'none'; base
                       form-action 'self'; frame-ancestors 'none'";
 
 const FROM_ELSEWHERE: &str = "On a session, a WebSocket must come from one of m8r's own pages.";
+
+/// m8r's own origin in the tests: the scheme, the host and the port of its public address
+/// (`settings.url` in `config/test.yaml`). The served app listens somewhere else, as m8r
+/// does behind its proxy.
+const OWN: &str = "http://localhost:5150";
 
 /// The app on a port of its own, since a WebSocket needs a connection. The server keeps
 /// cookies.
@@ -72,9 +78,15 @@ fn place(server: &TestServer) -> String {
     )
 }
 
-/// Sign in, and give the session's cookie as a request's `Cookie` header carries it.
+/// Sign in as a new browser does, and give the session's cookie as a request's `Cookie`
+/// header carries it. The server keeps that cookie in place of the one that it had.
 async fn session_cookie(server: &TestServer, ctx: &AppContext) -> String {
-    let res = server.get(&link_path(ctx, 60, false)).await;
+    let res = server
+        .post("/sign_in_codes/use")
+        .clear_cookies()
+        .add_header("sec-fetch-site", "same-origin")
+        .form(&[("code", code(ctx).await)])
+        .await;
     assert_eq!(res.status_code(), 303);
     let cookie = res.header("set-cookie").to_str().unwrap().to_string();
     cookie.split(';').next().unwrap().to_string()
@@ -389,13 +401,36 @@ async fn on_a_session_a_websocket_must_come_from_one_of_m8rs_own_pages() {
                 .await;
             refused(res, site);
         }
+        // Chrome says only where the page is when it asks for a WebSocket. That must be
+        // m8r's own origin whole: its scheme, its host and its port.
         for origin in [
+            // The same host with the other scheme, and with another port.
+            "https://localhost:5150",
+            "http://localhost:5151",
+            "http://localhost",
+            // A host under m8r's, and other sites.
+            "http://m8r.localhost:5150",
+            "http://localhost:5150.evil.example",
             "https://evil.example",
-            "https://unifi.schmit.net",
-            "http://m8r.schmit.net.evil.example",
+            // A page that hides where it is, and what's no origin as a browser writes one.
+            "null",
+            "http://localhost:5150/",
+            "",
+        ] {
+            refused(
+                handshake("websocket").add_header("origin", origin).await,
+                origin,
+            );
+        }
+        // What the request says of itself is no measure: a page elsewhere whose address is
+        // the `Host` that the request names isn't m8r's.
+        for (host, origin) in [
+            ("m8r.schmit.net", "https://m8r.schmit.net"),
+            ("m8r.schmit.net", "http://m8r.schmit.net"),
+            ("evil.example", "http://evil.example"),
         ] {
             let res = handshake("websocket")
-                .add_header("host", "m8r.schmit.net")
+                .add_header("host", host)
                 .add_header("origin", origin)
                 .await;
             refused(res, origin);
@@ -428,10 +463,7 @@ async fn on_a_session_a_websocket_must_come_from_one_of_m8rs_own_pages() {
             .add_header("sec-fetch-site", "same-origin")
             .await;
         assert_eq!(res.status_code(), 101);
-        let res = handshake("websocket")
-            .add_header("host", "m8r.schmit.net")
-            .add_header("origin", "https://m8r.schmit.net")
-            .await;
+        let res = handshake("websocket").add_header("origin", OWN).await;
         assert_eq!(res.status_code(), 101);
         // A look from another site's link is no WebSocket, and needs none of this.
         let res = request
@@ -458,7 +490,7 @@ async fn a_handshake_from_another_site_gets_no_socket() {
     let terminals = Terminals::of(&ctx).unwrap();
     let terminal = terminals.open(&shell(&sandbox), "kept", "cat").unwrap();
     let cookie = session_cookie(&server, &ctx).await;
-    let own = format!("http://{}", place(&server));
+    let own = OWN.to_string();
     let status = |headers: Vec<(&'static str, String)>| {
         let (server, id) = (&server, &terminal.id);
         async move {
@@ -480,6 +512,13 @@ async fn a_handshake_from_another_site_gets_no_socket() {
     ];
     assert_eq!(status(headers).await, Some(403));
     assert_eq!(status(vec![("cookie", cookie.clone())]).await, Some(403));
+    // The address that the request went to is no measure, and neither is m8r's own host
+    // with the other scheme or with another port.
+    let listens = format!("http://{}", place(&server));
+    for origin in [&*listens, "https://localhost:5150", "http://localhost:5151"] {
+        let headers = vec![("cookie", cookie.clone()), ("origin", origin.to_string())];
+        assert_eq!(status(headers).await, Some(403), "{origin}");
+    }
     // From m8r's own page, as a browser says it one way or the other.
     let headers = vec![("cookie", cookie.clone()), ("origin", own)];
     assert_eq!(status(headers).await, None);
@@ -503,6 +542,79 @@ async fn a_handshake_from_another_site_gets_no_socket() {
 
 #[tokio::test]
 #[serial]
+async fn m8rs_own_origin_is_the_one_of_its_public_address() {
+    let sandbox = Sandbox::new("terminals-own-origin");
+    // The public address, m8r's own origin as a browser writes it, and what isn't that.
+    let addresses: [(&str, Option<&str>, &[&str]); 5] = [
+        // Behind a proxy: HTTPS, and no port.
+        (
+            "https://m8r.example.com",
+            Some("https://m8r.example.com"),
+            &[
+                "http://m8r.example.com",
+                "https://m8r.example.com:443",
+                "https://m8r.example.com:8443",
+                "https://a.m8r.example.com",
+                "https://example.com",
+                "http://localhost:5150",
+                "null",
+            ],
+        ),
+        // Capitals, the scheme's own port and a path make no other origin.
+        (
+            "https://M8R.Example.com:443/pages/",
+            Some("https://m8r.example.com"),
+            &[
+                "https://M8R.Example.com:443",
+                "https://m8r.example.com:443",
+                "https://m8r.example.com/pages/",
+            ],
+        ),
+        // A host that's a number.
+        (
+            "http://[::1]:5150",
+            Some("http://[::1]:5150"),
+            &["http://[::1]", "http://localhost:5150"],
+        ),
+        // What's no address of a site has no origin, so no `Origin` is m8r's own.
+        (
+            "localhost:5150",
+            None,
+            &["localhost:5150", "http://localhost:5150", "null", ""],
+        ),
+        ("file:///srv/m8r", None, &["file://", "null", ""]),
+    ];
+    for (address, own, others) in addresses {
+        let (server, ctx) = served_with(|config| {
+            config.settings.as_mut().unwrap()["url"] = json!(address);
+        })
+        .await;
+        let terminals = Terminals::of(&ctx).unwrap();
+        let terminal = terminals.open(&shell(&sandbox), "kept", "cat").unwrap();
+        let cookie = session_cookie(&server, &ctx).await;
+        let status = |name: &'static str, said: &'static str| {
+            let (server, id, cookie) = (&server, &terminal.id, &cookie);
+            async move {
+                let headers = [("cookie", &**cookie), (name, said)];
+                Page::open(server, id, &headers).await.map(|_| ()).err()
+            }
+        };
+        for origin in others {
+            let refused = status("origin", origin).await;
+            assert_eq!(refused, Some(403), "{address}: {origin}");
+        }
+        if let Some(own) = own {
+            assert_eq!(status("origin", own).await, None, "{address}");
+        }
+        // What the browser says of the page's origin itself needs no address.
+        let same = status("sec-fetch-site", "same-origin").await;
+        assert_eq!(same, None, "{address}");
+        assert!(terminals.close(&terminal.id).await);
+    }
+}
+
+#[tokio::test]
+#[serial]
 async fn a_page_types_and_reads_over_the_socket() {
     let logged = Logged::start();
     let (server, ctx) = served().await;
@@ -510,7 +622,7 @@ async fn a_page_types_and_reads_over_the_socket() {
     let terminals = Terminals::of(&ctx).unwrap();
     let terminal = terminals.open(&shell(&sandbox), "login shell", "").unwrap();
     let cookie = session_cookie(&server, &ctx).await;
-    let own = format!("http://{}", place(&server));
+    let own = OWN.to_string();
     let headers = [("cookie", &*cookie), ("origin", &*own)];
 
     let start = json!({ "event": "start", "at": 0 });
@@ -613,13 +725,6 @@ async fn every_page_types_and_a_question_gets_one_answer() {
     assert!(terminals.close(&terminal.id).await);
 }
 
-/// Wait until the clock shows the next second. A session's cookie says who signed in and
-/// the second at which the session ends, so two sign-ins in one second give one cookie.
-async fn next_second() {
-    let into = u64::from(chrono::Utc::now().timestamp_subsec_millis());
-    tokio::time::sleep(Duration::from_millis(1010_u64.saturating_sub(into))).await;
-}
-
 #[tokio::test]
 #[serial]
 async fn a_socket_ends_when_its_session_signs_out() {
@@ -628,12 +733,11 @@ async fn a_socket_ends_when_its_session_signs_out() {
     let terminals = Terminals::of(&ctx).unwrap();
     let command = "stty -echo; echo ready; cat";
     let terminal = terminals.open(&shell(&sandbox), "kept", command).unwrap();
-    let own = format!("http://{}", place(&server));
+    let own = OWN.to_string();
     let all = token(&ctx, "all", "all").await;
     let with_token = [("authorization", &*format!("Bearer {all}"))];
     // Two browsers sign in. The test's server keeps the cookie of the second.
     let elsewhere = session_cookie(&server, &ctx).await;
-    next_second().await;
     let cookie = session_cookie(&server, &ctx).await;
     assert_ne!(cookie, elsewhere);
     let elsewhere = [("cookie", &*elsewhere), ("origin", &*own)];
@@ -654,20 +758,21 @@ async fn a_socket_ends_when_its_session_signs_out() {
     let out = out.add_header("sec-fetch-site", "same-origin").await;
     assert_eq!(out.status_code(), 303);
 
-    // The browser forgets the cookie. A copy of it still reads as good, and m8r takes nothing
-    // more from a page that has it. It ends each socket that the session opened, and waits
-    // for no check.
+    // The browser forgets the cookie, and the session's row is gone. m8r takes nothing more
+    // from a page that has a copy of the cookie. It ends each socket that the session
+    // opened, and waits for no check.
     page.type_in("after\n").await;
     page.until_end().await;
     let read = tokio::time::timeout(RECHECK / 2, quiet.until_end()).await;
     assert!(read.is_ok(), "m8r kept a socket after the sign-out");
-    // The cookie opens no socket any more, whenever the handshake comes.
+    // The cookie opens nothing any more, whoever has a copy of it and whenever it comes:
+    // no page, and no socket.
     assert_eq!(server.get("/terminals").await.status_code(), 401);
     let copy = server
         .get("/terminals")
         .add_header("cookie", &*cookie)
         .await;
-    assert_eq!(copy.status_code(), 200);
+    assert_eq!(copy.status_code(), 401);
     assert_eq!(
         Page::open(&server, &terminal.id, &headers).await.err(),
         Some(401)
@@ -687,7 +792,6 @@ async fn a_socket_ends_when_its_session_signs_out() {
     assert!(!typed.contains("after"), "{typed}");
 
     // Whoever signs in again has the terminal again.
-    next_second().await;
     let cookie = session_cookie(&server, &ctx).await;
     let headers = [("cookie", &*cookie), ("origin", &*own)];
     let mut page = Page::open(&server, &terminal.id, &headers).await.unwrap();
@@ -733,23 +837,88 @@ async fn a_socket_ends_when_its_token_is_revoked() {
     assert!(terminals.close(&terminal.id).await);
 }
 
+/// The one session that there is.
+async fn session(ctx: &AppContext) -> sessions::Model {
+    let mut all = sessions::Entity::find().all(&ctx.db).await.unwrap();
+    assert_eq!(all.len(), 1);
+    all.remove(0)
+}
+
+/// Make it a while since the session was last used, so the next use of it is written down.
+async fn idle(ctx: &AppContext, session: &sessions::Model) -> sessions::Model {
+    let mut row = session.clone().into_active_model();
+    let before = chrono::Utc::now() - chrono::Duration::minutes(10);
+    row.last_used_at = Set(before.into());
+    row.update(&ctx.db).await.unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_socket_ends_when_someone_else_ends_its_session() {
+    let (server, ctx) = served().await;
+    let sandbox = Sandbox::new("terminals-session-ended");
+    let terminals = Terminals::of(&ctx).unwrap();
+    let command = "stty -echo; echo ready; cat";
+    let terminal = terminals.open(&shell(&sandbox), "kept", command).unwrap();
+    let own = OWN.to_string();
+    // A phone has a terminal open. Its session is the one to end.
+    let phone = session_cookie(&server, &ctx).await;
+    let ended = session(&ctx).await;
+    let headers = [("cookie", &*phone), ("origin", &*own)];
+    let mut page = Page::open(&server, &terminal.id, &headers).await.unwrap();
+    let mut quiet = Page::open(&server, &terminal.id, &headers).await.unwrap();
+    // The laptop signs in, and has a socket of its own.
+    let laptop = session_cookie(&server, &ctx).await;
+    let kept = [("cookie", &*laptop), ("origin", &*own)];
+    let mut other = Page::open(&server, &terminal.id, &kept).await.unwrap();
+    page.until("ready").await;
+    page.type_in("before\n").await;
+    for page in [&mut page, &mut quiet, &mut other] {
+        page.until("before").await;
+    }
+
+    // The laptop ends the phone's session, on the Passkeys page.
+    let end = server.post(&format!("/sessions/{}/end", ended.id));
+    let end = end.add_header("sec-fetch-site", "same-origin").await;
+    assert_eq!(end.status_code(), 303);
+
+    // m8r takes nothing more from the phone's pages, and ends their sockets at once, the
+    // one that says nothing too.
+    page.type_in("after\n").await;
+    page.until_end().await;
+    let read = tokio::time::timeout(RECHECK / 2, quiet.until_end()).await;
+    assert!(read.is_ok(), "m8r kept a socket after its session ended");
+    assert_eq!(
+        Page::open(&server, &terminal.id, &headers).await.err(),
+        Some(401)
+    );
+    // The laptop's socket stays, and the terminal goes on.
+    other.type_in("the laptop types\n").await;
+    other.until("the laptop types").await;
+    assert_eq!(terminal.ended(), None);
+    let typed = given_back(&terminal).await;
+    assert_eq!(typed, "ready\r\nbefore\r\nthe laptop types\r\n");
+
+    // Sign out everywhere ends that one too.
+    let end = server.post("/sessions/end");
+    let end = end.add_header("sec-fetch-site", "same-origin").await;
+    assert_eq!(end.status_code(), 303);
+    let read = tokio::time::timeout(RECHECK / 2, other.until_end()).await;
+    assert!(read.is_ok(), "m8r kept a socket after every session ended");
+
+    assert!(terminals.close(&terminal.id).await);
+}
+
 #[tokio::test]
 #[serial]
 async fn a_socket_ends_when_its_session_does() {
-    // A session of a few seconds: long enough to open the sockets on a machine that's busy.
-    let lasts = Duration::from_secs(5);
-    let (server, ctx) = served_with(|config| {
-        let session = config.auth.as_mut().and_then(|auth| auth.session.as_mut());
-        session.unwrap().max_age = Some(lasts.as_secs());
-    })
-    .await;
+    let (server, ctx) = served().await;
     let sandbox = Sandbox::new("terminals-session-end");
     let terminals = Terminals::of(&ctx).unwrap();
     let command = "stty -echo; echo ready; cat";
     let terminal = terminals.open(&shell(&sandbox), "kept", command).unwrap();
     let cookie = session_cookie(&server, &ctx).await;
-    let signed_in_at = tokio::time::Instant::now();
-    let own = format!("http://{}", place(&server));
+    let own = OWN.to_string();
     let headers = [("cookie", &*cookie), ("origin", &*own)];
     let mut page = Page::open(&server, &terminal.id, &headers).await.unwrap();
     let mut quiet = Page::open(&server, &terminal.id, &headers).await.unwrap();
@@ -758,10 +927,13 @@ async fn a_socket_ends_when_its_session_does() {
     page.until("before").await;
     quiet.until("before").await;
 
-    tokio::time::sleep_until(signed_in_at + lasts + Duration::from_secs(1)).await;
+    // The session's time is over, as its row says. Nothing tells m8r: no request ended it.
+    let mut row = session(&ctx).await.into_active_model();
+    row.expires_at = Set((chrono::Utc::now() - chrono::Duration::seconds(1)).into());
+    row.update(&ctx.db).await.unwrap();
 
-    // The session is over. m8r takes nothing more from the page, and ends its socket. It
-    // ends the socket of a page that says nothing too, when it next asks.
+    // m8r takes nothing more from the page, and ends its socket. It ends the socket of a
+    // page that says nothing too, when it next asks.
     page.type_in("after\n").await;
     page.until_end().await;
     let read = tokio::time::timeout(RECHECK * 3, quiet.until_end()).await;
@@ -772,6 +944,52 @@ async fn a_socket_ends_when_its_session_does() {
         Page::open(&server, &terminal.id, &headers).await.err(),
         Some(401)
     );
+
+    assert!(terminals.close(&terminal.id).await);
+}
+
+#[tokio::test]
+#[serial]
+async fn what_someone_types_is_a_use_of_the_session_and_an_open_socket_is_none() {
+    let (server, ctx) = served().await;
+    let sandbox = Sandbox::new("terminals-session-use");
+    let terminals = Terminals::of(&ctx).unwrap();
+    let command = "stty -echo; echo ready; cat";
+    let terminal = terminals.open(&shell(&sandbox), "kept", command).unwrap();
+    let cookie = session_cookie(&server, &ctx).await;
+    let own = OWN.to_string();
+    let headers = [("cookie", &*cookie), ("origin", &*own)];
+    let mut page = Page::open(&server, &terminal.id, &headers).await.unwrap();
+    page.until("ready").await;
+    let started = session(&ctx).await;
+
+    // The socket is open, the terminal prints, and the page says how big it is. m8r asks
+    // the guard again all the while. None of that is a use.
+    let before = idle(&ctx, &started).await;
+    page.resize(30, 100).await;
+    assert!(terminal.write(b"the terminal prints\n".to_vec()).await);
+    page.until("the terminal prints").await;
+    tokio::time::sleep(RECHECK + Duration::from_secs(1)).await;
+    assert_eq!(session(&ctx).await.last_used_at, before.last_used_at);
+
+    // Someone types: that's a use, as a request is. It moves no other time of the session.
+    page.type_in("typed\n").await;
+    page.until("typed").await;
+    let used = session(&ctx).await;
+    let since = chrono::Utc::now() - used.last_used_at.to_utc();
+    assert!(since < chrono::Duration::seconds(30), "{since}");
+    assert_eq!(used.expires_at, started.expires_at);
+
+    // A token's holder types with no session, so that's a use of none.
+    let before = idle(&ctx, &started).await;
+    let all = token(&ctx, "all", "all").await;
+    let with_token = [("authorization", &*format!("Bearer {all}"))];
+    let mut script = Page::open(&server, &terminal.id, &with_token)
+        .await
+        .unwrap();
+    script.type_in("a token types\n").await;
+    script.until("a token types").await;
+    assert_eq!(session(&ctx).await.last_used_at, before.last_used_at);
 
     assert!(terminals.close(&terminal.id).await);
 }

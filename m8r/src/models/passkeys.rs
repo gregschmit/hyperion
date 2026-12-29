@@ -8,6 +8,7 @@ use webauthn_rs::prelude::{
     WebauthnBuilder, WebauthnError,
 };
 
+use super::errors;
 use crate::settings::Settings;
 
 pub type Passkeys = Entity;
@@ -75,17 +76,41 @@ impl Model {
         Ok(Entity::find().order_by_desc(Column::Id).all(db).await?)
     }
 
+    /// Remove a passkey. Its sessions go with it (see `sessions`).
+    ///
     /// # Errors
     /// When the query fails or there's no passkey with this id.
     pub async fn remove(db: &DatabaseConnection, id: i64) -> ModelResult<()> {
         if Entity::delete_by_id(id).exec(db).await?.rows_affected == 0 {
             return Err(ModelError::EntityNotFound);
         }
-        Ok(())
+        // An error about its row is over with it.
+        errors::Model::clear(db, &errors::passkey(id)).await
     }
 
     fn key(&self) -> Result<Passkey> {
         Ok(serde_json::from_str(&self.credential)?)
+    }
+
+    /// The passkeys whose rows m8r can read, each with its key. A row that it can't read
+    /// signs nobody in, and keeps no other passkey out: it's an error, which names the
+    /// passkey, until someone removes it.
+    async fn readable(db: &DatabaseConnection) -> ModelResult<Vec<(Self, Passkey)>> {
+        let mut readable = Vec::new();
+        for row in Self::list(db).await? {
+            if let Ok(key) = row.key() {
+                readable.push((row, key));
+                continue;
+            }
+            // Why the row doesn't read stays out: it could say what the row holds.
+            let message = format!(
+                "m8r can't read the passkey {}, so it signs nobody in. Remove it on the \
+                 Passkeys page, and add a passkey again from its device.",
+                row.name
+            );
+            errors::Model::raise(db, &errors::passkey(row.id), &message, None).await?;
+        }
+        Ok(readable)
     }
 }
 
@@ -104,11 +129,8 @@ impl Challenge {
         if name.is_empty() || name.chars().count() > 80 {
             return bad_request("Give the passkey a name of 1 to 80 characters.");
         }
-        let keys = Model::list(&ctx.db).await?;
-        let exclude = keys
-            .iter()
-            .map(|row| Ok(row.key()?.cred_id().clone()))
-            .collect::<Result<_>>()?;
+        let keys = Model::readable(&ctx.db).await?;
+        let exclude = keys.iter().map(|(_, key)| key.cred_id().clone()).collect();
         let (mut options, state) = site(ctx)?
             .start_passkey_registration(ACCOUNT, "m8r", "m8r", Some(exclude))
             .or_err("Couldn't start passkey registration")?;
@@ -121,11 +143,12 @@ impl Challenge {
         Ok((options, Self::Registration(state, name.to_string())))
     }
 
+    /// Check what a device made, keep its passkey, and give the passkey's id.
     pub async fn enroll(
         self,
         ctx: &AppContext,
         response: RegisterPublicKeyCredential,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         let Self::Registration(state, name) = self else {
             return unauthorized(INVALID);
         };
@@ -136,28 +159,28 @@ impl Challenge {
         row.name = Set(name);
         row.credential_id = Set(URL_SAFE_NO_PAD.encode(key.cred_id()));
         row.credential = Set(serde_json::to_string(&key)?);
-        if let Err(err) = row.insert(&ctx.db).await {
-            if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
-                return bad_request(ALREADY_REGISTERED);
+        match row.insert(&ctx.db).await {
+            Ok(row) => Ok(row.id),
+            Err(err) if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+                bad_request(ALREADY_REGISTERED)
             }
-            return Err(err.into());
+            Err(err) => Err(err.into()),
         }
-        Ok(())
     }
 
     pub async fn login(ctx: &AppContext) -> Result<(RequestChallengeResponse, Self)> {
-        let rows = Model::list(&ctx.db).await?;
+        let (rows, keys): (Vec<_>, Vec<_>) = Model::readable(&ctx.db).await?.into_iter().unzip();
         if rows.is_empty() {
-            return bad_request("No passkeys yet. Use an access link first.");
+            return bad_request("No passkeys yet. Use a sign-in code first.");
         }
-        let keys = rows.iter().map(Model::key).collect::<Result<Vec<_>>>()?;
         let (options, state) = site(ctx)?
             .start_passkey_authentication(&keys)
             .or_err("Couldn't start passkey sign-in")?;
         Ok((options, Self::Login(state, rows)))
     }
 
-    pub async fn verify(self, ctx: &AppContext, response: PublicKeyCredential) -> Result<()> {
+    /// Check what a device signed, and give the id of the passkey that signed it.
+    pub async fn verify(self, ctx: &AppContext, response: PublicKeyCredential) -> Result<i64> {
         let Self::Login(state, rows) = self else {
             return unauthorized(INVALID);
         };
@@ -193,6 +216,6 @@ impl Challenge {
         if updated.rows_affected != 1 {
             return unauthorized(INVALID);
         }
-        Ok(())
+        Ok(row.id)
     }
 }

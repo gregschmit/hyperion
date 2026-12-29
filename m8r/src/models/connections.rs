@@ -51,7 +51,7 @@ pub const ACCESS_LIFETIME: chrono::Duration = chrono::Duration::hours(1);
 
 /// How long a refresh token works. Each use gives a new one, so a connection ends when its
 /// client stays away this long.
-pub const REFRESH_LIFETIME: chrono::Duration = chrono::Duration::days(30);
+pub const REFRESH_LIFETIME: chrono::Duration = chrono::Duration::days(90);
 
 /// How many bytes of its seal a refresh token carries.
 const SEAL: usize = 16;
@@ -74,6 +74,8 @@ const NO_CLIENT: &str = "That client_id isn't the HTTPS address of a client's me
 pub struct Problem {
     pub error: &'static str,
     pub description: String,
+    /// The connection that ended with this refusal, for the log.
+    pub ended: Option<i64>,
 }
 
 impl Problem {
@@ -81,6 +83,7 @@ impl Problem {
         Self {
             error,
             description: description.into(),
+            ended: None,
         }
     }
 }
@@ -351,8 +354,8 @@ impl Model {
         if !first {
             // Whoever has a used code may have taken it, so the tokens that it gave end with
             // it (OAuth 2.1, section 4.1.3).
-            connection.delete(db).await?;
-            return refused(GRANT, "That code was used before, so its connection ended.");
+            let why = "That code was used before, so its connection ended.";
+            return connection.end(db, why).await;
         }
         Ok(Ok(tokens))
     }
@@ -404,23 +407,20 @@ impl Model {
             }
             // A used token that comes back is in a second pair of hands: the client's or a
             // thief's, and m8r can't tell which (OAuth 2.1, section 4.3.1).
-            connection.delete(db).await?;
-            return refused(GRANT, used);
+            return connection.end(db, used).await;
         }
         if !sealed {
             // The connection's own token, with the seal of a secret that m8r had before. Once
             // it was used, m8r couldn't tell it from other text when it came back. So it gets
             // no next token, and the client asks the owner again.
-            connection.delete(db).await?;
             let why = "m8r's secret changed after that refresh token, so its connection ended.";
-            return refused(GRANT, why);
+            return connection.end(db, why).await;
         }
         if connection
             .refresh_expires_at
             .is_none_or(|at| at < Utc::now())
         {
-            connection.delete(db).await?;
-            return refused(GRANT, "That refresh token has expired.");
+            return connection.end(db, "That refresh token has expired.").await;
         }
         let asked = request.resource.unwrap_or(resource);
         if !is_resource(resource, &connection.resource) || !is_resource(resource, asked) {
@@ -440,10 +440,20 @@ impl Model {
             .await?;
         if !first {
             // Another request used the token in the meantime, so this one came back.
-            connection.delete(db).await?;
-            return refused(GRANT, used);
+            return connection.end(db, used).await;
         }
         Ok(Ok(tokens))
+    }
+
+    /// End the connection, and refuse the request that ended it with `why`. The refusal
+    /// says which connection that was.
+    async fn end(self, db: &DatabaseConnection, why: &str) -> ModelResult<Result<Tokens, Problem>> {
+        let ended = Some(self.id);
+        self.delete(db).await?;
+        Ok(Err(Problem {
+            ended,
+            ..Problem::new(GRANT, why)
+        }))
     }
 
     /// Put the digests of `tokens` in the connection's row, if the row is still as `unused`

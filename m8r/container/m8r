@@ -4,6 +4,7 @@
 # in this repo) runs it here, and the account can run it in a shell of its own.
 #
 #   m8r shell                 a login shell as the account, in its home
+#   m8r code                  print a sign-in code: `m8r task code`
 #   m8r <command> [args]      m8r-cli, with the settings that m8r runs with: see `m8r --help`
 
 set -eu
@@ -36,6 +37,12 @@ if [ "${1:-}" = shell ]; then
   cd "$HOME"
   exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" PATH="$PATH" \
     TERM="$term" ${LANG:+"LANG=$LANG"} ${LC_ALL:+"LC_ALL=$LC_ALL"} ${TZ:+"TZ=$TZ"} "$SHELL" -l
+fi
+
+# The pages say `m8r code`, and someone may read that in a terminal of the pages.
+if [ "${1:-}" = code ]; then
+  shift
+  set -- task code "$@"
 fi
 
 # The app reads config/ and assets/ from its working directory.

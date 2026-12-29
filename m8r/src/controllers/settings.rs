@@ -4,8 +4,11 @@ use loco_rs::prelude::*;
 use serde_json::json;
 
 use crate::{
-    initializers::access::Caller,
-    models::settings::{Changes, Limit, Managed, Model},
+    initializers::access::{self, Caller},
+    models::{
+        sessions,
+        settings::{Changes, Limit, Managed, Model},
+    },
     restart::{Pending, Restart},
     settings::Settings,
     views,
@@ -66,6 +69,8 @@ pub async fn update(
     ViewEngine(v): ViewEngine<TeraView>,
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
     SharedStore(restart): SharedStore<Restart>,
     Form(changes): Form<Changes>,
 ) -> Result<Response> {
@@ -74,6 +79,10 @@ pub async fn update(
         Ok(saved) => saved,
         Err(problem) => return page(&v, &ctx, &caller, changes, Some(problem)).await,
     };
+    let from = access::address(remote);
+    let by = caller.who(session.as_ref().map(|session| &session.0));
+    let changed = saved.changed.join(",");
+    tracing::info!(%from, by, changed, "The settings were saved");
     match restart.after_save(&ctx, &saved).await? {
         Pending::Now => restarting(&v, &ctx, &caller).await,
         Pending::No | Pending::Waits => format::redirect("/settings"),

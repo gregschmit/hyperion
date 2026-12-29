@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use loco_rs::schema::{
-    add_column, drop_table, remove_column, rename_column, table_auto_tz, ColType,
+    add_column, create_table, drop_table, remove_column, rename_column, table_auto_tz, ColType,
 };
 use sea_orm_migration::{prelude::*, schema::*};
 
@@ -45,10 +45,12 @@ impl MigrationTrait for Migration {
         write_paths(m, &from_repos_dir).await?;
         run_prompts(m).await?;
         oauth(m).await?;
+        sign_in(m).await?;
         Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        no_sign_in(m).await?;
         drop_oauth(m).await?;
         no_run_prompts(m).await?;
         // The record says where the clones are, so it goes after the paths are back.
@@ -505,4 +507,67 @@ async fn oauth(m: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn drop_oauth(m: &SchemaManager<'_>) -> Result<(), DbErr> {
     drop_table(m, "connections").await?;
     drop_table(m, "oauth_clients").await
+}
+
+/// How a person gets in. A session is a row: its cookie carries a random id, and the row
+/// keeps the id's digest, so m8r can end a session. A passkey that goes takes its sessions
+/// with it: those that it started, and one that a sign-in code started (`by_code`) and that
+/// added it. A sign-in code is for a device with no passkey yet: it's short, it works one
+/// time, and m8r keeps its digest. A session that goes takes the codes that it made with
+/// it. No link signs anyone in, so the table of the links that were used goes.
+async fn sign_in(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    m.create_table(
+        table_auto_tz(Alias::new("sessions"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(string_uniq(Alias::new("digest")))
+            .col(big_integer_null(Alias::new("passkey_id")))
+            .col(boolean(Alias::new("by_code")).default(false))
+            .col(timestamp_with_time_zone(Alias::new("last_used_at")))
+            .col(timestamp_with_time_zone(Alias::new("expires_at")))
+            .foreign_key(
+                ForeignKey::create()
+                    .from(Alias::new("sessions"), Alias::new("passkey_id"))
+                    .to(Alias::new("passkeys"), Alias::new("id"))
+                    .on_delete(ForeignKeyAction::Cascade),
+            )
+            .to_owned(),
+    )
+    .await?;
+
+    m.create_table(
+        table_auto_tz(Alias::new("sign_in_codes"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(string_uniq(Alias::new("digest")))
+            .col(big_integer_null(Alias::new("session_id")))
+            .col(timestamp_with_time_zone(Alias::new("expires_at")))
+            .col(timestamp_with_time_zone_null(Alias::new("used_at")))
+            .foreign_key(
+                ForeignKey::create()
+                    .from(Alias::new("sign_in_codes"), Alias::new("session_id"))
+                    .to(Alias::new("sessions"), Alias::new("id"))
+                    .on_delete(ForeignKeyAction::Cascade),
+            )
+            .to_owned(),
+    )
+    .await?;
+
+    drop_table(m, "used_links").await
+}
+
+/// The sessions and the codes go, so everyone signs in anew. The table of used links is
+/// back as the first migration made it, with no rows: the links that it knew are long over.
+async fn no_sign_in(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    drop_table(m, "sign_in_codes").await?;
+    drop_table(m, "sessions").await?;
+    create_table(
+        m,
+        "used_links",
+        &[
+            ("id", ColType::PkAuto),
+            ("token_id", ColType::StringUniq),
+            ("expires_at", ColType::TimestampWithTimeZone),
+        ],
+        &[],
+    )
+    .await
 }

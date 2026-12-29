@@ -3,6 +3,11 @@
 </form>
 <p id="passkey-status" role="status"></p>
 <noscript>Enable JavaScript to sign in with a passkey.</noscript>
-<p>For first access or recovery, open a link from the server.</p>
-<pre>m8r task link</pre>
-<p>After you sign in, open Settings and then Passkeys to add this device.</p>
+<form id="sign-in-code" action="/sign_in_codes/use" method="post">
+  <label for="code">A device with no passkey yet signs in with a sign-in code.</label>
+  <input id="code" name="code" type="text" required maxlength="32" placeholder="xxxx-xxxx" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false">
+  <button type="submit">Sign in with a code</button>
+</form>
+<p>To get a code, run this on the server. A browser that's signed in makes one too: open Settings and then Passkeys.</p>
+<pre>m8r code</pre>
+<p>After you sign in with a code, add a passkey on this device.</p>

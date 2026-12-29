@@ -1,10 +1,14 @@
 #![allow(clippy::missing_errors_doc)]
-use axum::http::StatusCode;
+use axum::{http::StatusCode, Extension};
 use loco_rs::{controller::ErrorDetail, prelude::*};
 use serde_json::{Map, Value};
 
 use crate::{
-    models::settings::{Changes, Managed, Model},
+    initializers::access::{self, Caller},
+    models::{
+        sessions,
+        settings::{Changes, Managed, Model},
+    },
     restart::Restart,
     views::api::settings,
 };
@@ -33,6 +37,9 @@ fn unreadable(why: &str) -> Error {
 #[debug_handler]
 pub async fn update(
     State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
     SharedStore(restart): SharedStore<Restart>,
     Json(body): Json<Map<String, Value>>,
 ) -> Result<Response> {
@@ -50,6 +57,10 @@ pub async fn update(
         Ok(saved) => saved,
         Err(problem) => return bad_request(problem),
     };
+    let from = access::address(remote);
+    let by = caller.who(session.as_ref().map(|session| &session.0));
+    let changed = saved.changed.join(",");
+    tracing::info!(%from, by, changed, "The settings were saved");
     let restart = restart.after_save(&ctx, &saved).await?;
     format::json(settings(&saved.record, restart))
 }

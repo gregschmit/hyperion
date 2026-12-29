@@ -18,6 +18,11 @@ server:
   # The public URL, e.g. https://m8r.example.com. With https, cookies are Secure.
   host: <%= get_env(name="HOST") %>
   middlewares:
+    # The address that a request comes from, for the limit on wrong sign-in codes. The
+    # reverse proxy says it in `X-Forwarded-For`, and m8r takes the last address there: the
+    # proxy's own word. So only the proxy must reach m8r.
+    remote_ip:
+      enable: true
     static:
       enable: true
       must_exist: true
@@ -43,15 +48,16 @@ database:
   dangerously_truncate: false
   dangerously_recreate: false
 
-# One secret signs the access links and the runs' tokens (JWTs) and the session cookies:
-# `openssl rand -base64 64`. A new secret ends them all. A link and a session last 8 hours.
+# One secret signs the share links, the runs' tokens (JWTs) and the session cookies, and
+# seals the sign-in codes: `openssl rand -base64 64`. A new secret ends them all. How long a
+# session lasts is not here: its row says (see `models::sessions`), and its cookie lives as
+# long as the row can.
 auth:
   jwt:
     secret: '<%= get_env(name="M8R_SECRET") %>'
     expiration: 28800
   session:
     secret: '<%= get_env(name="M8R_SECRET") %>'
-    max_age: 28800
 
 # m8r's tasks are rows, so this is the scheduler's only job: `tick` reads them.
 scheduler:
@@ -62,8 +68,9 @@ scheduler:
       schedule: run every minute
 
 settings:
-  # Where the app is reached, for the links that `task link` prints and for the addresses
-  # that an OAuth client reads. A client connects to this address with `/mcp` after it.
+  # Where the app is reached, for the share links, for what `task code` prints and for the
+  # addresses that an OAuth client reads. A client connects to this address with `/mcp`
+  # after it.
   url: '<%= get_env(name="HOST") %>'
   # The shell that starts the tools, as a login shell, so they get the environment you set up.
   shell: '<%= get_env(name="SHELL", default="/bin/sh") %>'

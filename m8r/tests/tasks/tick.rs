@@ -3,7 +3,10 @@ use std::fs::{self, File};
 use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
-    models::{errors, repos, runs, settings as record, task_repos, tasks, watchlist_items},
+    models::{
+        errors, repos, runs, sessions, settings as record, sign_in_codes, task_repos, tasks,
+        watchlist_items,
+    },
     settings::Settings,
 };
 use serial_test::serial;
@@ -1206,4 +1209,37 @@ async fn a_tick_says_when_a_repos_clone_is_not_there() {
     fs::create_dir_all(&gone).unwrap();
     tick(&ctx).await;
     assert!(!errors(&ctx).await.iter().any(|it| it.starts_with("repo ")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_tick_drops_the_sessions_and_the_sign_in_codes_that_are_over() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-sessions");
+    let ctx = sandbox.context(&boot.app_context, "cat");
+    let secret = &ctx.config.get_jwt_config().unwrap().secret;
+    let past = chrono::Utc::now() - chrono::Duration::seconds(1);
+
+    // A session that's live and one whose end has come.
+    let (_, live) = sessions::Model::start(&ctx.db, None).await.unwrap();
+    let (_, over) = sessions::Model::start(&ctx.db, None).await.unwrap();
+    let mut over = over.into_active_model();
+    over.expires_at = Set(past.into());
+    over.update(&ctx.db).await.unwrap();
+    // A code that works and one whose time is over.
+    for _ in 0..2 {
+        let made = sign_in_codes::Model::create(&ctx.db, secret, None).await;
+        made.unwrap();
+    }
+    let codes = sign_in_codes::Entity::find().all(&ctx.db).await.unwrap();
+    let mut old = codes[0].clone().into_active_model();
+    old.expires_at = Set(past.into());
+    old.update(&ctx.db).await.unwrap();
+
+    tick(&ctx).await;
+
+    let left = sessions::Entity::find().all(&ctx.db).await.unwrap();
+    assert_eq!(left, [live]);
+    let left = sign_in_codes::Entity::find().all(&ctx.db).await.unwrap();
+    assert_eq!(left, [codes[1].clone()]);
 }

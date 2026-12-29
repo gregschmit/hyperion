@@ -2,9 +2,12 @@
 {% block title %}Passkeys · m8r{% endblock title %}
 {% block content %}
 {% include "settings/tabs.html" %}
+{% if add_passkey_now %}
+<div class="caution">Add a passkey on this device now. You signed in with a sign-in code, which is
+  spent, and this session ends at {{ expires_at }}. After that, the passkey signs you in.</div>
+{% endif %}
 <p>Follow the prompts on your device or in your password manager to verify your identity.
-  When registration succeeds, the passkey appears below.
-  You can always get a new access link with <code>m8r task link</code>.</p>
+  When registration succeeds, the passkey appears below.</p>
 
 <form class="row" id="passkey" action="/passkeys/register" method="post">
   <input type="text" name="name" aria-label="Passkey name" maxlength="80" placeholder="Passkey name, e.g. Laptop" autocomplete="off" required>
@@ -16,26 +19,68 @@
 
 {% if passkeys %}
 <table>
-  <tr><th>Passkey</th><th>Last used</th><th></th></tr>
+  <tr><th>Passkey</th><th>Created at</th><th>Last used at</th><th></th></tr>
   {% for key in passkeys %}
   <tr>
-    <td class="message">{{ key.name }}<br><small>Added {{ key.added }}</small></td>
-    <td data-label="Last used">{{ key.last_used }}</td>
+    <td class="message">{{ key.name }}</td>
+    <td class="nowrap" data-label="Created at">{{ key.created_at }}</td>
+    <td class="nowrap" data-label="Last used at">{{ key.last_used_at }}</td>
     <td class="actions">
-      <form method="post" action="/passkeys/{{ key.id }}/remove" onsubmit="return confirm('Remove this passkey from m8r?')">
+      <form method="post" action="/passkeys/{{ key.id }}/remove" onsubmit="return confirm('Remove this passkey from m8r? Its sessions end.')">
         <button class="danger">Remove</button>
       </form>
     </td>
   </tr>
   {% endfor %}
 </table>
-<p class="muted">Removing a passkey prevents future sign-ins with it. Current sessions stay open.</p>
+<p class="muted">Removing a passkey prevents future sign-ins with it, and ends its sessions.</p>
 {% else %}
 <p class="muted">You haven't added a passkey yet.</p>
 {% endif %}
 
-<h2>This browser</h2>
-<form method="post" action="/passkeys/sign-out">
+<h2>Sessions</h2>
+<p class="muted">The browsers that are signed in, each with its passkey: the one that started the
+  session, or the one that it added after a sign-in code started it. A session ends {{ idle_days }} days after its last use, and
+  when it expires at the latest: {{ lifetime_days }} days after a passkey started it, or
+  {{ code_lifetime_hours }} hours after a sign-in code did.</p>
+<table>
+  <thead>
+  <tr><th>Passkey</th><th>Created at</th><th>Last used at</th><th>Expires at</th><th></th></tr>
+  </thead>
+  {% for session in sessions %}
+  <tr>
+    <td>{% if session.passkey %}{{ session.passkey }}{% if session.by_code %}<br><small>started with a sign-in code</small>{% endif %}{% else %}<span class="muted">none yet: a sign-in code</span>{% endif %}{% if session.current %}<br><small>this browser</small>{% endif %}</td>
+    <td class="nowrap" data-label="Created at">{{ session.created_at }}</td>
+    <td class="nowrap" data-label="Last used at">{{ session.last_used_at }}</td>
+    <td class="nowrap" data-label="Expires at">{{ session.expires_at }}</td>
+    <td class="actions">
+      <form method="post" action="/sessions/{{ session.id }}/end"><button class="danger">End</button></form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<form class="row" method="post" action="/passkeys/sign-out">
   <button>Sign out</button>
+  <button class="danger" formaction="/sessions/end" onclick="return confirm('End every session, this one too, and every sign-in code that works now?')">Sign out everywhere</button>
 </form>
+
+<h2>Another device</h2>
+<p>A device with no passkey yet signs in with a sign-in code, and then adds a passkey of its own.
+  A code works one time, for {{ code_minutes }} minutes, and ends with the session that made it.
+  <code>m8r code</code> on the server makes one too.</p>
+{% if live_codes %}<p class="muted">Sign-in codes that work now: {{ live_codes }}. Sign out everywhere ends them all.</p>{% endif %}
+{% if problem %}<div class="problem">{{ problem }}</div>{% endif %}
+{% if code %}
+<div class="accepted">
+  <p>The sign-in code, which shows this one time: <strong><code>{{ code }}</code></strong></p>
+  <p>On the other device, open <code>{{ url }}</code> and type it under the passkey button.</p>
+</div>
+{% endif %}
+{% if add_passkey_now %}
+<p class="muted">This session makes no sign-in code until it has a passkey.</p>
+{% else %}
+<form method="post" action="/sign_in_codes">
+  <button>New sign-in code</button>
+</form>
+{% endif %}
 {% endblock content %}

@@ -24,7 +24,7 @@ use crate::support::{self, location, sign_in, signed_in, site::Site, token};
 /// Where the tests' settings say that m8r is, and its MCP endpoint.
 const ISSUER: &str = "http://localhost:5150";
 const RESOURCE: &str = "http://localhost:5150/mcp";
-const REDIRECT_URI: &str = "https://app.example.com/callback";
+pub(super) const REDIRECT_URI: &str = "https://app.example.com/callback";
 
 /// A PKCE verifier and its challenge: the example of RFC 7636, appendix B.
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -40,7 +40,7 @@ pub(super) fn keeps_cookies() -> loco_rs::testing::request::RequestConfig {
 
 /// The address that the client `client_id` sends the browser to. `changes`: a parameter to
 /// set, or to leave out.
-fn authorize(client_id: &str, changes: &[(&str, Option<&str>)]) -> String {
+pub(super) fn authorize(client_id: &str, changes: &[(&str, Option<&str>)]) -> String {
     let mut params = vec![
         ("response_type", "code"),
         ("client_id", client_id),

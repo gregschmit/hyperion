@@ -12,7 +12,10 @@ use tokio::task::JoinSet;
 
 use crate::{
     initializers::access,
-    models::{errors, repos, runs, settings as record, tasks, watchlist_items, Checked},
+    models::{
+        errors, repos, runs, sessions, settings as record, sign_in_codes, tasks, watchlist_items,
+        Checked,
+    },
     prompts,
     settings::{self, Settings},
     stream::Printed,
@@ -52,6 +55,8 @@ impl Task for Tick {
         watchlist_items::Model::clean_up(&ctx.db, &now).await?;
         errors::Model::check_setup(&ctx.db).await?;
         errors::Model::forget(&ctx.db).await?;
+        sessions::Model::forget(&ctx.db).await?;
+        sign_in_codes::Model::forget(&ctx.db).await?;
         repos::Model::check(&ctx.db, &settings.shell).await?;
 
         queue_due(ctx, &now).await?;

@@ -5,9 +5,8 @@
 #
 #   m8r shell                 a login shell in the container, as the account, in its home
 #   m8r shell root            ... as the container's root
-#   m8r link                  print an access link, which works for 8 hours
-#   m8r link hours:72         ... for 72 hours
-#   m8r link once:true        ... one time only
+#   m8r code                  print a sign-in code, for a device that has no passkey yet: it
+#                             works one time, for 10 minutes
 #   m8r status                the container and its processes, its memory limit, and the runs
 #                             that aren't over
 #   m8r logs [options]        what m8r logged, with journalctl's options, such as -f
@@ -232,9 +231,9 @@ case "${1:-}" in
       *) usage >&2; exit 2 ;;
     esac
     ;;
-  link)
+  code)
     shift
-    inside m8r task link "$@" </dev/null
+    inside m8r task code "$@" </dev/null
     ;;
   status)
     systemctl status "$UNIT" --no-pager --lines 0 || true

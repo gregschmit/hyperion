@@ -18,7 +18,7 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
 
 ```
  you, in a browser                      Duet, or any program
-      │ an access link or a passkey          │ a token, or OAuth
+      │ a passkey, or a sign-in code         │ a token, or OAuth
       ▼                                      ▼
  nginx          m8r.schmit.net, TLS
       │
@@ -53,9 +53,10 @@ nobody on the host.
   what you say about it: your priority, your note, and the next action. The
   link says which repo it's in, and whether it's an issue or a PR/MR. m8r asks the forge for
   the rest.
-- **Access.** A person signs in with a link or a passkey. A program uses a token, or signs in
-  with OAuth and gets the connection that you approve.
-  A share link shows one run and its attached artifacts to a guest.
+- **Access.** A person signs in with a passkey. A device that has none yet gets in one time
+  with a sign-in code, to add its passkey. A program uses a token, or signs in with OAuth and
+  gets the connection that you approve. A share link shows one run and its attached artifacts
+  to a guest.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
 - **Idle until it has a task.** m8r installs up, like any other service. It runs nothing
@@ -87,14 +88,16 @@ nothing to do: it runs nothing until it has a task. Your part, in this order:
    sudo nginx -t && sudo systemctl reload nginx
    ```
 
-3. Get an access link, and open it in a browser. It starts an 8-hour session.
+3. Get a sign-in code, open m8r in a browser, and type the code on the sign-in page. The
+   code works one time, for 10 minutes.
 
    ```sh
-   m8r link
+   m8r code
    ```
 
-   To sign in next time without a link, open **Settings** and then **Passkeys**, name this
-   device and select **Add passkey**. Follow the browser prompt.
+   m8r then shows **Passkeys**, a tab under **Settings**. Name this device and select **Add
+   passkey**, and follow the browser prompt. The passkey signs the device in from then on:
+   the code is spent, and its session ends after 8 hours.
 
 4. Set up the environment. m8r installs no tools, dotfiles or logins. Get a shell in the
    container, as the account, and set its home up as you would a new computer:
@@ -470,9 +473,9 @@ changes it, and so does the API. **Passkeys** and **Connections** are tabs of th
 - **FQDN** is the name that people and MCP clients reach m8r at: a host name and nothing more,
   such as `m8r.example.com`, with no scheme, no port and no path. m8r keeps it lowercase. With
   no FQDN, m8r's address is the one that its environment says (`HOST`). Passkeys and
-  connections belong to a name. So after a change, sign in with a link from `m8r link`, and add
-  a passkey again. The proxy in front of m8r and its certificate must answer for the name: m8r
-  changes neither.
+  connections belong to a name. So after a change, sign in with a sign-in code from
+  `m8r code`, and add a passkey again. The proxy in front of m8r and its certificate must
+  answer for the name: m8r changes neither.
 - **Memory limit GB** is the most memory that m8r and its runs get: a whole number of GB from 1
   to 99999, where 1 GB is 1024³ bytes. With no value, the limit is 62.5% of the system's
   memory. Where m8r can read the limit that's in force (`/sys/fs/cgroup/memory.max`), the page
@@ -540,66 +543,124 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`account`:** where m8r manages its account, a start of the pages couldn't write a file for
   what starts m8r, or couldn't read or write its SSH key (see [Settings](#settings)). A start
   that can clears it.
+- **`passkey <id>`:** m8r can't read the passkey's row, so that passkey signs nobody in. The
+  other passkeys work. A passkey prompt that starts raises it, and it clears when you remove
+  the passkey on the Passkeys page.
 - **`gh`, `glab`:** the tool is missing, or it failed for a host, when m8r asked a forge about
   the watchlist. It clears when the tool works, or when no item needs it.
 
 ### Access
 
-A browser session, a token, a connection or a share link opens m8r. Anyone else gets the
-sign-in page, the two steps of passkey sign-in, m8r's own icons, logo and web manifest, and
-what an OAuth client needs before it has a token (see [Security](#security)).
+Each kind of caller has one way in:
 
-- **Passkeys** let you sign in again after a session ends. Start with a link. In **Settings**,
-  under **Passkeys**, name a device or password manager and click **Add passkey**. Next time,
-  choose **Sign in with a passkey** and follow the device prompt. You return to the page you
-  asked for with a new 8-hour session. Use a recent browser at the configured HTTPS address, or
-  `http://localhost:5150` in development. Prompts expire after five minutes or a web service
-  restart. nginx limits how often one address can start a sign-in.
+| Caller | Way in | How long it lasts |
+| :-- | :-- | :-- |
+| Your device | a passkey, which starts a session | The passkey: until you remove it. Its session: 7 days after its last use, 30 days at most |
+| A device with no passkey yet | a sign-in code, which starts a session to add its passkey in | The code: 10 minutes, one use. Its session: 8 hours |
+| An agent in a run | the run's own token | Until the run is over |
+| An MCP client, such as Claude | a connection, which you approve | Until you revoke it, or the client stays away for 90 days |
+| Another program | a token that you make for it | Until you revoke it |
+| A guest | a share link, for one run | 72 hours |
+
+Anyone else gets the sign-in page, the three requests that sign someone in, m8r's own icons,
+logo and web manifest, and what an OAuth client needs before it has a token (see
+[Security](#security)).
+
+- **A passkey** signs your device in. In **Settings**, under **Passkeys**, name a device or
+  password manager and click **Add passkey**. Next time, choose **Sign in with a passkey** and
+  follow the device prompt. You return to the page you asked for. Use a recent browser at the
+  configured HTTPS address, or `http://localhost:5150` in development. Prompts expire after
+  five minutes or a web service restart. nginx limits how often one address can start a
+  sign-in.
 - **User verification** is required when adding and using a passkey. If m8r says the provider
   didn't confirm your identity, enable user verification for passkeys in your password manager
   or use your device's screen lock. Check **Passkeys** under **Settings** to confirm that
   registration succeeded. A password manager can save its copy before m8r accepts the
   registration.
-- **Removing a passkey** prevents future sign-ins with it. **Sign out** ends the session
-  in this browser. Only a signed-in browser can manage passkeys. This excludes tokens with
-  scope `all`. If you lose a device, get a new link, remove its passkey and rotate the
-  signing secret to end existing sessions.
+- **A session** covers everything: the pages, and the API. One that a passkey started ends 7
+  days after its last use, and 30 days after its start at the latest. Sign in again then. A
+  use is a request of yours that m8r lets through, or what you type in a terminal. A page
+  that's only open is none, whatever it shows: a terminal that nobody types in, or what a run
+  prints. Such a page makes a request, and so a use, only when it lost its connection and
+  connects again. What another site's page loads from m8r is none either. m8r writes a use
+  down once a minute at most, so the 7 days can be a minute short. A session that a sign-in
+  code started ends 8 hours after its start.
+- **The Passkeys page lists the sessions** that are live, this browser's among them: each
+  with its passkey, and when it was created, when it was last used, and when it expires at
+  the latest. A session's passkey is the one that started it, or the first one that it
+  added: a sign-in code's session has none until then, and the list goes on saying that a
+  sign-in code started it. **End** ends one. **Sign out** ends
+  this browser's. **Sign out everywhere** ends them all, and every sign-in code that's out. A
+  session that ends opens nothing from then on, whoever has its cookie: no page, nothing of
+  the API, and no static file. Each terminal and each run's output that it has open ends with
+  it, and so does each sign-in code that it made.
+- **Removing a passkey** prevents future sign-ins with it, and ends its sessions, with the
+  sign-in codes that they made. If you lose a device, sign in on another one and remove its
+  passkey. Then remove each passkey that you don't know, whatever its name: whoever has the
+  device can add one. Look at the list of sessions, and end one that you don't know. Look
+  at **Connections** too, and revoke one that you don't know: a session can approve a
+  connection, and the end of a session ends no connection. A share link that the session
+  made is good for its 72 hours, and only a new secret ends it before that. Only a signed-in
+  browser manages the passkeys, the sessions and the sign-in codes: m8r refuses such a
+  request from a token, whatever its scope.
+- **A sign-in code** is for a device that has no passkey yet: your first one, a new one, or
+  one whose passkey is gone. `m8r code` prints one on the server, and so does **New sign-in
+  code** on the Passkeys page of a signed-in browser. A code is eight letters, as `kfmt-wrpx`.
+  Type it on the sign-in page, under the passkey button. Capitals, spaces and the hyphen don't
+  matter, and an `i` or a `1` is read as `l`. It works one time, for 10 minutes. m8r then
+  shows the Passkeys page: add a passkey for the device there, since the code is spent and its
+  session ends after 8 hours. The session is that passkey's from then on, and ends when it
+  did before. Until it has a passkey, its Passkeys page makes no sign-in code. A new code
+  doesn't end one that was made before, and 10 can work at one time: one more ends the
+  oldest of them, so whoever asks always gets a code. A code that a session
+  made ends with that session, so use it before you sign that browser out. The Passkeys
+  page says how many codes work now, those of `m8r code` too. `m8r code` also prints an
+  address with the code after a `#`. That address types the code for you, and you select
+  **Sign in with a code**. m8r checks few wrong codes (see [Security](#security)).
 - **A phone's home screen** can hold m8r: choose **Add to Home Screen** in the phone's
-  browser. m8r then opens in a window of its own, with its icon and its colors. That window
-  has no address bar to open an access link in, so add a passkey first, and sign in there
-  with it.
-- **An access link** starts a session: `m8r link` prints one. It works any number of
-  times for 8 hours. `hours:72` changes that, and `once:true` makes a link that works one time.
-  A session lasts 8 hours and covers everything: the pages, and the API.
-- **A token** is for a program (see below). It covers its scope: the API's part of each
-  resource that the scope names, and that resource's pages too. `/tasks` and
-  `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
-  part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
-  scope names them. A run's own token and a share link never open them. Only `all` covers
-  the terminals as well: a terminal is a shell of the account that m8r runs as.
+  browser. m8r then opens in a window of its own, with its icon and its colors. Sign in there
+  with a passkey, or type a sign-in code.
+- **A run's own token** is the agents' way in. m8r gives each run one, with the API's
+  address: `$M8R_TOKEN` and `$M8R_URL`. It covers the watchlist (scope `watchlist_items`),
+  lets the run publish artifacts, and works while the run is in progress.
 - **A connection** is what you approve for an OAuth client, such as Claude (see below). Its
   token covers the connection's scope at the MCP endpoint, and nothing else: the pages and the
   API refuse it. **Connections**, a tab under **Settings** (`/connections`), lists each
   connection with its client's name, its scope, and when it was created and last used.
   **Revoke** ends one at once. Only a session or a token with scope `all` gets that page.
+- **A token** is for another program (see below). You make it on purpose, for a scope, and it
+  works until you revoke it. A program that speaks MCP uses a connection, so nothing needs a
+  token until you write a program of your own. A token covers its scope: the API's part of
+  each resource that the scope names, and that resource's pages too. `/tasks` and
+  `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
+  part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
+  scope names them. A run's own token and a share link never open them. Only `all` covers
+  the terminals as well: a terminal is a shell of the account that m8r runs as.
 - **A share link** gives whoever opens it 72 hours to read one run's command, prompt, input,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
   until the same link expires. The link starts no session, grants no access to dashboards
   or other runs, and allows no changes. Hosted links keep the provider's access rules.
 - **A change on a session must come from m8r's own pages.** A browser sends a session's
   cookie with every request to m8r, whichever site's page makes the request. So m8r looks at
-  where a request comes from, as the browser says it (`Sec-Fetch-Site`, or `Origin`), before
-  a session changes anything. A token needs none of this: it's in a header, which no other
-  site can make a browser send. With `curl` and a session's cookie, send
-  `-H 'Sec-Fetch-Site: same-origin'`. A WebSocket on a session must come from m8r's own pages
-  too. A terminal's page talks to its terminal over one, and a browser opens one to any site,
-  with the cookie.
-- **Rotating the secret** ends all signed links and sessions. Delete
-  `/var/lib/m8r/data/secret` and run `m8r restart`: the container makes a new one as it
-  starts. If `M8R_SECRET` is in `/etc/default/m8r`, that one counts and not the file: change
-  it there. Enrolled passkeys and API tokens remain. A connection ends at its next refresh,
-  within the hour for a client in use: the secret seals each refresh token. Connect each
-  client again.
+  where a request comes from, as the browser says it, before a session changes anything. The
+  browser's `Sec-Fetch-Site` must say `same-origin`. Where a browser sends no such header,
+  its `Origin` must be m8r's own address whole: the scheme, the host and the port. That
+  address is `https://` and the FQDN of the Settings page, where a change restarts m8r (see
+  [Settings](#settings)), or `HOST` while the page has no FQDN. In development it's
+  `http://localhost:5150`. A request that has neither header changes nothing. A token needs
+  none of this: it's in a header, which no other site can make a browser send. With `curl`
+  and a session's cookie, send `-H 'Sec-Fetch-Site: same-origin'`. A WebSocket on a session
+  must come from m8r's own pages too, by the same rule. A terminal's page talks to its
+  terminal over one, and a browser opens one to any site, with the cookie. The requests that
+  sign someone in must come from m8r's own page as well.
+- **Rotating the secret** ends every session, share link and sign-in code, and the token of
+  each run in progress. Delete `/var/lib/m8r/data/secret` and run `m8r restart`: the
+  container makes a new one as it starts. If `M8R_SECRET` is in `/etc/default/m8r`, that one
+  counts and not the file: change it there. Enrolled passkeys and API tokens remain. A
+  connection ends at its next refresh, within the hour for a client in use: the secret seals
+  each refresh token. Connect each client again. Only a secret that someone else may have
+  needs this. A lost device doesn't: do what **Removing a passkey** says above. The one
+  thing that only a new secret ends is a share link before its 72 hours.
 
 ## The API and Duet
 
@@ -659,8 +720,10 @@ m8r task revoke name:duet                                   # ends one
   until the run is over: `start`, then `raw` (more of the text) and
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
   once, when the run is in progress (at the start of a run that waited, or after the first
-  events of a run that had started before), and `over`. What can't be saved comes back as a
-  400 with the reason in `description`.
+  events of a run that had started before), and `over`. The stream ends with no `over` when
+  the session that opened it ends, or its token is revoked: m8r asks again every 5 seconds. A
+  guest's stream lasts as long as its run. What can't be saved comes back as a 400 with the
+  reason in `description`.
 - **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
   gives `username`, `dotfiles_repo`, `repos_dir`, `ssh_public_key`, `fqdn`, `memory_limit_gb`
   and `restart`. `PATCH` changes `username`, `dotfiles_repo`, `repos_dir`, `fqdn` and
@@ -705,8 +768,8 @@ m8r task revoke name:duet                                   # ends one
   gives a question the same place, and m8r takes the first answer to a question. m8r sends
   a ping every 20 seconds. Before it takes a message, and every 5 seconds, it asks again
   whether the session or the token that opened the socket still covers the terminals, and
-  ends the socket when it doesn't. When a session signs out, m8r ends its sockets and opens
-  no new one for its cookie. The terminals themselves have no API: the pages open and close
+  ends the socket when it doesn't. When a session ends, m8r ends its sockets at once, and
+  its cookie opens no new one. The terminals themselves have no API: the pages open and close
   them.
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
@@ -728,8 +791,8 @@ m8r task revoke name:duet                                   # ends one
 
   1. The client reads at m8r where to sign in. It sends your browser to m8r's consent page,
      with the address of its document.
-  2. Sign in, if m8r asks. After a passkey, the consent page loads by itself. An access link
-     opens m8r's first page: open it in the same browser, then load the client's page again.
+  2. Sign in, if m8r asks. After a passkey, the consent page loads by itself. A sign-in code
+     opens the Passkeys page: add the passkey there, then start the client's sign-in again.
   3. m8r reads the client's document. The page says who asks: the host of the document in
      its headline, then the client's name as the document gives it, and the redirect URI
      that your browser goes back to. Check them, and approve only what you started yourself.
@@ -738,7 +801,7 @@ m8r task revoke name:duet                                   # ends one
      browser back with a no.
 
   The client then has a connection. It works until you revoke it on the **Connections** page,
-  or until the client stays away for 30 days.
+  or until the client stays away for 90 days.
 - **A connection** covers the MCP tools of its scope, and nothing else of m8r. With
   `watchlist_items` a client keeps the watchlist, with `repos` it reads the repos, and with
   `runs` it reads the runs: each one's own prompt, its input (what its command got) and its
@@ -764,7 +827,8 @@ m8r task revoke name:duet                                   # ends one
   `--header "Authorization: Bearer $TOKEN"` for Claude Code. Make it a token for
   `watchlist_items,repos,runs`, or for less.
 
-- **A run needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`.
+- **A run needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`
+  (see [Access](#access)).
 
 ## Updating
 
@@ -840,8 +904,8 @@ then has the wrong owner).
    files a second. So 80 GB of clones takes seconds there, and minutes on a slow disk. To
    count the files before you start: `sudo find /home/m8r | wc -l`.
 
-4. Keep the secret, so that the sessions and the links that are open stay good. Without this
-   step, the container makes a new secret, and you sign in again.
+4. Keep the secret, so that the share links that are out stay good. Without this step, the
+   container makes a new secret. Every session ends at this update either way (see below).
 
    ```sh
    sudo grep -q "^M8R_SECRET=." m8r/.env &&
@@ -866,7 +930,8 @@ then has the wrong owner).
    The new m8r migrates the database as it starts. From here on, an enabled task starts at
    its time, with the tools that the account's home has.
 
-7. Check. `m8r status` shows the container, and the pages show your tasks and runs. In
+7. Check. `m8r status` shows the container. Sign in with a passkey, or with a sign-in code
+   from `m8r code` on a device that has none: the pages show your tasks and runs. In
    `m8r shell`, you are `gns` in `/home/gns`, with your clones (`git worktree list` in one
    shows its worktrees at their old paths), and each tool is there and logged in:
    `gh auth status`, `glab auth status`, `claude --version`. A tool that was a Debian package
@@ -1014,6 +1079,37 @@ revoke its token: `m8r task revoke name:duet`. For a consent page, m8r now reads
 document at the client's host, over HTTPS, on port 443 unless the document's address names
 another. Rolling the migration back drops both tables, and each client then signs in anew.
 
+The way to sign in changed too. A passkey signs a device in, and a sign-in code takes the
+place of the access link:
+
+- **Every session ends at the update.** Sign in again with a passkey. On a device that has
+  none, use a sign-in code: `m8r code`.
+- **The access link is gone,** and `m8r task link` with it. A token in a page's address is a
+  share link now, and nothing else: an access link that's still out opens nothing.
+  `m8r code` prints a sign-in code (see [Access](#access)).
+- **A session has a new life:** 7 days after its last use and 30 days at most for a passkey's,
+  where it had 8 hours. A sign-in code's has 8 hours. The Passkeys page lists the sessions,
+  and ends them.
+- **The database:** the same migration adds the tables `sessions` and `sign_in_codes`, with no
+  rows, and drops `used_links`. Rolling it back drops the two, which ends every session and
+  code, and makes `used_links` again with no rows. The release before then takes its access
+  links and its sessions again, and no longer knows which one-time links were used. If you
+  go back, rotate the secret first (see [Access](#access)): that ends them all.
+- **`auth.session.max_age` is gone** from `config/*.yaml`: a session's life is in
+  `models::sessions`, and each cookie lasts as long as its session can.
+- **m8r reads `X-Forwarded-For`** to count the wrong sign-in codes of one address
+  (`remote_ip` in `config/*.yaml`). The nginx site sends that header, and now limits how
+  often one address sends a code. Behind another proxy, make sure that the proxy writes the
+  header's last entry itself.
+- **m8r's address must be the one in the browser's bar,** with its scheme, and its port if
+  it shows one: `https://` and the FQDN of the Settings page, or `HOST` while the page has
+  no FQDN. Where a browser sends no `Sec-Fetch-Site`, m8r compares the request's `Origin`
+  with that address, and no longer with the request's own host: Chrome's WebSocket to a
+  terminal is such a request. On hyperion the first start takes `m8r.schmit.net` from
+  `HOST`, which is right as it is.
+- **A run's output stream** (`GET /api/runs/<id>/output`) ends when the session that opened
+  it ends, or its token is revoked.
+
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
 start with a blank action. Update API and MCP callers to send `action`. Rolling the
@@ -1081,9 +1177,9 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`, which m8r writes. m8r takes
   the name from a `HOST` that is `https://` and a name, and no more. A `HOST` with a port
   or a path stays m8r's address until the Settings page has an FQDN.
-- **The secret** signs the links, the sessions and the runs' tokens. The entrypoint makes it
-  at the first start, in `/var/lib/m8r/data/secret`. `M8R_SECRET` in the container's
-  environment takes its place.
+- **The secret** signs the sessions' cookies, the share links and the runs' tokens, and seals
+  the sign-in codes and the refresh tokens. The entrypoint makes it at the first start, in
+  `/var/lib/m8r/data/secret`. `M8R_SECRET` in the container's environment takes its place.
 - **Limits.** The container's memory limit is the one on m8r's Settings page (Memory limit
   GB), or else 62.5% of the router's memory. m8r writes it to
   `/var/lib/m8r/data/memory_limit_gb`, and the unit reads it before each start of the
@@ -1099,17 +1195,21 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   `systemctl show m8r -p MemoryPeak`. The container also gets 16384 processes and threads,
   and 2 GiB of `/dev/shm`.
 - **The `m8r` command** (`src/usr/bin/m8r`) is for root, and runs itself with `sudo`:
-  `m8r shell` (a login shell as the account), `m8r shell root`, `m8r link`, `m8r status`,
-  `m8r logs`, `m8r restart` and `m8r backup`. Any other command is `m8r-cli`'s, in the
-  container, as the account: `m8r task tick`, `m8r doctor`.
+  `m8r shell` (a login shell as the account), `m8r shell root`, `m8r code` (which is
+  `m8r task code`), `m8r status`, `m8r logs`, `m8r restart` and `m8r backup`. Any other
+  command is `m8r-cli`'s, in the container, as the account: `m8r task tick`, `m8r doctor`.
+  The account has an `m8r` command in the container too, so `m8r code` and `m8r-cli`'s
+  commands work in a terminal of the pages.
 - **The network.** The container is on a bridge of its own, `m8r0`, at `10.51.50.2`, with
   IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
   bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
   full name: `nas.home.arpa`, and not `nas`.
 - **nginx** serves `m8r.schmit.net` with a Let's Encrypt certificate, and passes requests to
-  the container at `10.51.50.2:5150`. It keeps requests that carry a link's token out of its
-  log. It passes a WebSocket on, and it leaves a connection on which m8r says nothing open
-  for a day. The name and its certificate are in
+  the container at `10.51.50.2:5150`. It keeps requests that carry a share link's token out
+  of its log, and tells m8r the caller's address (`X-Forwarded-For`). It limits how often one
+  address starts a passkey's sign-in or sends a sign-in code. It passes a WebSocket on, and
+  it leaves a connection on which m8r says nothing open for a day. The name and its
+  certificate are in
   [the site's file](../src/etc/nginx/conf.d/m8r.schmit.net.conf) by themselves: after a
   change of the FQDN on the Settings page, change them there by hand, and add the name to
   public DNS.
@@ -1155,6 +1255,13 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   and gid 1001000's, and so must the account's home and all in it. "there's no database": an
   m8r that had a database doesn't start without it, so that it doesn't start with nothing. Go
   back to a copy, as below.
+- **The FQDN is wrong,** so m8r's address is a name that nginx doesn't serve. A session from
+  before the change still opens Settings at the name that nginx serves: put the FQDN right
+  there. With no session, run `m8r code` and type the code on the sign-in page at that name:
+  the address that the command prints is the wrong one. With no browser, make a token of
+  scope `all` (`m8r task token`), and send `PATCH /api/settings` with the right `fqdn` (see
+  [The API and Duet](#the-api-and-duet)). Until the FQDN is right, a passkey doesn't sign in
+  and a terminal doesn't connect.
 - To stop one task's runs, disable the task. To stop them all, and the pages with them:
   `sudo systemctl stop m8r`. To take back one run that waits, use "Remove" on its page.
 - **To go back to a copy of the database,** stop m8r, keep a copy of the database that you
@@ -1230,13 +1337,92 @@ reaches the LAN and the router's own services, Redis among them.
   account. Give the key the least rights on each forge. m8r itself shows the private key
   nowhere: no page, API answer, MCP tool, error or log line has it. The settings are for a
   session or a token with scope `all`.
-- **A session is the keys.** Whoever holds a live link or session can change the prompts and
-  the tasks' commands, and so run anything as the account. So can a token whose scope has
-  `tasks`. Keep links short-lived, and give a token the least that its holder needs.
+- **A session is the keys.** Whoever holds a live session can change the prompts and the
+  tasks' commands, and so run anything as the account. So can a token whose scope has
+  `tasks`, or is `all`: a task's command is any command, so such a token is as good as a
+  shell as the account. Give
+  a token the least that its holder needs, and end a session that you don't know on the
+  Passkeys page: the sign-in codes that it made end with it. When you doubt more than one,
+  select **Sign out everywhere**, which also ends every sign-in code that's out. Then remove
+  each passkey that you don't know, and revoke each connection that you don't know: a
+  session can add a passkey and approve a connection, and neither ends with it. A share
+  link that it made stays good for its 72 hours, unless you rotate the secret.
+- **A session is a row.** The browser's cookie has an id of 256 random bits, under m8r's
+  signature, and the table `sessions` has the id's SHA-256 digest. m8r takes a cookie only
+  while its row is live: the row says when the session was last used and when it expires. So
+  a session that ended opens nothing, from any copy of its cookie, after a restart too. The
+  cookie by itself proves nothing: its row decides. That id is in the cookie and nowhere
+  else: no page, answer or log line has it.
+- **Only a session says who gets in.** The passkeys, the sessions and the sign-in codes are
+  for a signed-in browser, from m8r's own pages. No request with a token makes a code, ends a
+  session or adds a passkey, a token with scope `all` included. That's no wall against
+  whoever runs commands as the account, who can run `m8r task code`: an agent, and the holder
+  of a token that opens a terminal (`all`) or writes a task's command (`tasks`). See the
+  first point.
+  On the Passkeys page, a session that a sign-in code started makes no code until it has a
+  passkey, so the page's codes make no chain of 8-hour sessions. That's no wall either: a
+  code's session is a session, which adds a passkey and opens a terminal.
+- **Anyone can send the three requests that sign someone in:** `POST /passkeys/login/start`,
+  `POST /passkeys/login/finish` and `POST /sign_in_codes/use`. Each gives a session only for
+  a passkey's answer or a code that's good, and each must come from m8r's own sign-in page:
+  another site's page can't make your browser sign in, or use up the tries.
+- **A sign-in code is short, so m8r checks few of them.** A code is 8 of 21 letters: one of
+  37.8 billion (35 bits). In any 10 minutes, m8r checks 5 wrong codes from one address (an
+  IPv4 address, or the /64 of an IPv6 address, which is what one home or one host has) and
+  50 wrong codes in all, and refuses the tries after those
+  with no check. A right code is no try. So whoever guesses at one code that's out has 1
+  chance in 756 million before it expires, and 1 in 76 million when 10 codes are out, which
+  is the most. The counts are in m8r's memory. A restart forgets them, and so gives 50 more
+  tries at most. A wrong try ends no code. The address is the last one in `X-Forwarded-For`,
+  which nginx writes: what a caller puts in that header comes before it, and counts for
+  nothing. Only the router reaches the container, so nginx's word is what m8r gets. What
+  doesn't come through nginx can say any address: a program on the router, or an agent in
+  the container. For those only the 50 hold.
+- **A stranger can keep the sign-in codes out.** Whoever sends wrong codes from 10 addresses
+  uses up the 50, and can go on for as long as they like. No code gets in while that lasts,
+  and a code expires after its 10 minutes. The passkeys work as before, so this stops a
+  device with no passkey, and nobody else. The log names each address that a refused code
+  came from: block the senders in nginx or the firewall, then make a new code. The limit is
+  the price of a code that's short enough to type.
+  A flood can't keep a passkey out. Anyone can start a passkey's prompt, and m8r keeps 64
+  that wait, each for 5 minutes. One more ends the oldest of them and is taken. So a flood
+  ends only a prompt that waited while 64 newer ones came, and whoever was at it selects
+  the button again.
+- **m8r keeps a code's seal, not the code.** The table `sign_in_codes` has an HMAC-SHA256 of
+  each code under m8r's secret: a plain digest of 35 bits can be searched, so a copy of the
+  database gives no code without the secret. m8r compares in constant time, and one message
+  answers a code that's wrong, spent or expired. Two requests with one code get one session.
+  m8r spends a code and starts its session in one transaction, so a code that someone types
+  while you select **Sign out everywhere** leaves no session behind.
+  A code is in no request's address: one `POST` takes it, in its body. In the address that
+  `m8r code` prints, the code is after a `#`, which a browser sends to no server, and m8r's
+  page takes it out of the address bar. The log says that a page made a code, and
+  that one was used or refused, with the address that sent it: never the code.
+- **The log says who got in, and what changed who gets in.** Each of these has a line at
+  `info`, which `m8r logs` shows: a sign-in with a passkey or with a code, the end of a
+  session, a passkey added or removed, a sign-in code made on the Passkeys page, a
+  connection made, revoked or ended by a code or a refresh token that came a second time, a
+  terminal opened or closed, and a save of the settings, with the names of the columns
+  that changed. A line has the caller's address (`from`), who did it (`by`: a session by
+  its row's id, or a token by its name) and the ids of the rows. No line has a code, a
+  token, a cookie or a key, and a share link's address is there without its token. `m8r
+  code` writes no line, since what it prints goes to whoever runs it: the line of the
+  sign-in says that the command made the code.
 - **Another site can't use your session.** Its cookie is `SameSite=Lax`, and m8r also refuses
   a change on a session unless the request comes from one of m8r's own pages. It refuses a
   WebSocket the same way. The second rule covers the other hosts of `schmit.net`, which a
-  browser counts as the same site.
+  browser counts as the same site, and a page that this host serves at another port or over
+  plain HTTP. What such a page loads from m8r is no use of your session either, so it keeps
+  no session from its end.
+- **m8r takes the browser's word for where a request comes from.** `Sec-Fetch-Site` must say
+  `same-origin`, which a browser says only when the page's scheme, host and port are the
+  request's. The browser writes that header: no page's script can set or change a header
+  whose name starts with `Sec-`. Where a browser sends none, as Chrome does when it opens a
+  WebSocket, `Origin` must be m8r's public address to the letter: its scheme, its host and
+  its port. Passkeys and OAuth go by the same address, which is `https://` and the FQDN of
+  the Settings page. What a request says of its own host is no measure, since nginx passes
+  every request to m8r over plain HTTP. A program that isn't a browser can send any header,
+  but it has no session's cookie to send with it.
 - **A terminal is the whole account.** It's a shell as the account, with every login in its
   home and with m8r's database and secret within reach: all that an agent has, with someone at
   the keys.
@@ -1246,11 +1432,9 @@ reaches the LAN and the router's own services, Redis among them.
   not to its database. A terminal's page loads no script from another site, and no other page
   can show it in a frame. A terminal's WebSocket ends with what opened it: m8r takes nothing
   from a page whose session has ended or whose token was revoked, and ends its socket within 5
-  seconds. A sign-out ends that session's sockets at once, and m8r opens no terminal's socket
-  for its cookie after that. A session is a cookie that the browser keeps, and a copy of the
-  cookie reads as good for the rest of the session's 8 hours. So m8r remembers which sessions
-  signed out, in memory and for the terminals' sockets alone: the other pages take such a copy
-  as before, and so does a socket once the pages have started again.
+  seconds. The end of a session ends its sockets at once: a sign-out, **End** on the Passkeys
+  page, or the removal of its passkey. m8r opens no terminal's socket for its cookie after
+  that. An open socket keeps no session alive: only what you type in it is a use.
 - **OAuth opens four requests to anyone.** A client has no token when it starts. So anyone
   can read the three documents that say where and how to sign in
   (`/.well-known/oauth-protected-resource`, the same with `/mcp` after it, and
@@ -1282,7 +1466,7 @@ reaches the LAN and the router's own services, Redis among them.
   pair, one time. A used one that comes back ends the connection, and so does a code that's
   used twice: two parties then hold it, and m8r can't tell which is the client. Each refresh
   token ends with a seal under m8r's secret, so one that was cut short or changed on its way
-  ends nothing. A connection ends by itself after 30 days with no refresh, at its next
+  ends nothing. A connection ends by itself after 90 days with no refresh, at its next
   refresh when m8r's secret changed, and at once when you revoke it.
 - **A stranger chooses the address of a client's document.** m8r reads it only for a
   signed-in browser, and m8r's own check is the only guard. It asks over HTTPS only, and
@@ -1343,8 +1527,12 @@ alias in [.cargo/config.toml](.cargo/config.toml) runs it with `cargo run --`.
 ```sh
 cargo build --locked
 cargo run --locked -- start --scheduler   # http://localhost:5150
-cargo run --locked -- task link           # an access link, in another terminal
+cargo run --locked -- task code           # a sign-in code, in another terminal
 ```
+
+Open m8r at `http://localhost:5150`, as it's written here: that's m8r's address in
+development, and a passkey and a terminal's page work at no other. `http://127.0.0.1:5150`
+is another address to them.
 
 In development a new task's command is `cat`, which prints the prompt back, so a run costs
 nothing. For a real agent, write its command on the task, or start with
@@ -1379,7 +1567,7 @@ profile and keeps no history. New models, controllers and command-line tasks sta
 project. Building, running and testing m8r need no separate CLI installation.
 
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
-  (Tera), tasks, scheduler, JWTs and cookie sessions. Loco calls its command-line jobs tasks
+  (Tera), tasks, scheduler, JWTs and signed cookies. Loco calls its command-line jobs tasks
   too (`src/tasks/`, `m8r-cli task tick`). They aren't m8r's tasks, which are rows. A run
   happens inside the tick, so there are no background workers.
 - **SQLite**, one file: WAL, a busy timeout, and foreign keys on.
@@ -1519,7 +1707,12 @@ connections      oauth_client → oauth_clients ON DELETE CASCADE, scope, resour
                  access_digest and family_digest (blank, or one connection's),
                  access_expires_at, refresh_digest, refresh_expires_at, last_used_at
 
-used_links       token_id (unique), expires_at
+sessions         digest (unique), passkey → passkeys ON DELETE CASCADE (optional: none
+                 until a sign-in code's session adds one), by_code, last_used_at,
+                 expires_at
+
+sign_in_codes    digest (unique), session → sessions ON DELETE CASCADE (optional: none
+                 for a code of the command line), expires_at, used_at (optional)
 ```
 
 ## Not built

@@ -10,6 +10,9 @@ server:
   port: 5150
   host: http://localhost
   middlewares:
+    # As in production. A test says where a request comes from in `X-Forwarded-For`.
+    remote_ip:
+      enable: true
     static:
       enable: true
       must_exist: true
@@ -39,7 +42,6 @@ auth:
     expiration: 28800
   session:
     secret: bThyLXRlc3Qtc2VjcmV0LW5vdC1mb3ItcHJvZHVjdGlvbi11c2UtMDAwMDAwMDAwMDAw
-    max_age: 28800
 
 settings:
   url: http://localhost:5150

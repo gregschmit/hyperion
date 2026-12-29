@@ -7,11 +7,12 @@ pub mod oauth_clients;
 pub mod passkeys;
 pub mod repos;
 pub mod runs;
+pub mod sessions;
 pub mod settings;
+pub mod sign_in_codes;
 pub mod task_repos;
 pub mod tasks;
 pub mod tokens;
-pub mod used_links;
 pub mod watchlist_items;
 
 /// What a change gives back: the thing as it's saved, or why it can't be saved. That's for

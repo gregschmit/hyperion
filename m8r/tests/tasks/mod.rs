@@ -1,4 +1,4 @@
-mod link;
+mod code;
 mod output;
 mod runs;
 mod tick;
