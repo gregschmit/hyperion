@@ -109,7 +109,7 @@ limactl shell hyperion-test sudo test/run
 
 After a fresh install or a dist upgrade, check that:
 
-- `/etc/ssh/sshd_config` has `PasswordAuthentication no`.
+- `sudo sshd -T` prints `passwordauthentication no` (see `/etc/ssh/sshd_config.d/hyperion.conf`).
 - `/etc/nftables.conf` links into the repo, and `nftables.service` is enabled and active.
 
 `gns` runs sudo without a password (see `src/etc/sudoers.d/gns`), so `gns`'s SSH key is the key to
