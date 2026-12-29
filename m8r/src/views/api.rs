@@ -29,6 +29,8 @@ pub fn settings(record: &record::Model, restart: Pending) -> Value {
         "ssh_public_key": record.ssh_public_key,
         "fqdn": record.fqdn,
         "memory_limit_gb": record.memory_limit_gb,
+        // When the last update of the tools ended. m8r sets it, and nobody else does.
+        "tools_updated_at": time(record.tools_updated_at.as_ref()),
         "restart": restart.as_str(),
     })
 }

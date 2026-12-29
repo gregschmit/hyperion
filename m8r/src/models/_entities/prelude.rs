@@ -14,4 +14,5 @@ pub use super::sign_in_codes::Entity as SignInCodes;
 pub use super::task_repos::Entity as TaskRepos;
 pub use super::tasks::Entity as Tasks;
 pub use super::tokens::Entity as Tokens;
+pub use super::tools::Entity as Tools;
 pub use super::watchlist_items::Entity as WatchlistItems;

@@ -1217,6 +1217,53 @@ async fn the_page_says_when_m8r_keeps_no_more_terminals() {
     .await;
 }
 
+#[tokio::test]
+#[serial]
+async fn an_address_with_no_terminal_shows_the_list_which_says_that_the_terminal_is_gone() {
+    signed_in(|request, ctx| async move {
+        let sandbox = Sandbox::new("terminals-gone");
+        let terminals = Terminals::of(&ctx).unwrap();
+        let shell = shell(&sandbox);
+        let gone = "<div class=\"problem\" id=\"gone\">That terminal is gone, and m8r keeps \
+                    nothing of it: someone closed it, a new terminal took its place, or m8r \
+                    started again.</div>";
+        let words = |page: String| page.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The list by itself says nothing of it.
+        let page = words(request.get("/terminals").await.text());
+        assert!(!page.contains(r#"id="gone""#), "{page}");
+
+        // A terminal that someone closed, and an address that has none, as every terminal's
+        // address after a restart: a page that's left from before, or a bookmark.
+        let terminal = terminals.open(&shell, "login shell", "").unwrap();
+        let path = terminal.path();
+        assert_eq!(request.get(&path).await.status_code(), 200);
+        assert!(terminals.close(&terminal.id).await);
+        for path in [path.as_str(), "/terminals/nope1234"] {
+            let res = request.get(path).await;
+            // A terminal's page asks for its own address when it lost its terminal, and
+            // reads this status as "gone".
+            assert_eq!(res.status_code(), 404, "{path}");
+            assert_eq!(request.method(Method::HEAD, path).await.status_code(), 404);
+            assert_eq!(res.header("content-security-policy"), POLICY);
+            // The answer is the list, as a page, with one line more.
+            let page = words(res.text());
+            assert!(page.contains("<title>Terminals · m8r</title>"), "{page}");
+            assert!(page.contains(gone), "{page}");
+            assert!(page.contains("No terminals."), "{page}");
+            assert!(!page.contains("not_found"), "{page}");
+        }
+
+        // The line is there with every place taken too.
+        for _ in 0..MAX {
+            terminals.open(&shell, "one of many", "cat").unwrap();
+        }
+        let page = words(request.get("/terminals/nope1234").await.text());
+        assert!(page.contains(gone), "{page}");
+        assert!(page.contains("8 terminals are open"), "{page}");
+    })
+    .await;
+}
+
 #[test]
 fn the_xterm_files_are_the_ones_that_their_readme_names() {
     let dir = std::path::Path::new("assets/static/vendor/xterm");

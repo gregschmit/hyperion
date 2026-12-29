@@ -654,6 +654,55 @@ async fn a_terminal_gets_what_a_run_gets_of_m8rs_environment() {
     assert_eq!(lines.last(), Some(&&*home.to_string_lossy()), "{printed}");
 }
 
+#[tokio::test]
+#[serial]
+async fn a_terminal_for_m8rs_own_program_starts_it_as_the_pages_started() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("terminals-own");
+    let ctx = sandbox.context(&boot.app_context, "cat");
+    // This process runs the tests and not m8r, so a script stands in for the program. It's
+    // no command of the login shell's: that shell isn't there.
+    sandbox.tool(
+        "m8r",
+        "echo \"asked: $*\"\necho \"in $(pwd)\"\necho \"cargo: ${CARGO_MANIFEST_DIR:+set}\"\n\
+         echo \"term: $TERM\"\nexit 3",
+    );
+    let own = Terminals::default().with_program(sandbox.path("bin/m8r"));
+    ctx.shared_store.insert(own);
+    fs::remove_file(sandbox.path("bin/shell")).unwrap();
+
+    let terminal = terminals::open_own(&ctx, "update", &["task", "update"])
+        .unwrap()
+        .unwrap();
+
+    // The pages show what a person would type for it.
+    assert_eq!(
+        (&*terminal.name, &*terminal.command),
+        ("update", "m8r task update")
+    );
+    let (printed, exit_status) = Page::of(&terminal).until_end().await;
+    assert_eq!(exit_status, Some(3));
+    let lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(lines[0], "asked: task update", "{printed}");
+    // In m8r's own directory and with its own environment, where its config and its
+    // database are. What it starts gets the login shell's.
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(lines[1], format!("in {}", here.display()), "{printed}");
+    assert_eq!(lines[2], "cargo: set", "{printed}");
+    assert_eq!(lines[3], "term: xterm-256color", "{printed}");
+
+    // A program that isn't there gives no terminal, and says so.
+    let missing = Terminals::default().with_program(sandbox.path("bin/nope"));
+    ctx.shared_store.insert(missing);
+    let refused = terminals::open_own(&ctx, "update", &["task", "update"]);
+    let refused = refused.unwrap().unwrap_err();
+    assert!(
+        refused.starts_with("m8r couldn't start a terminal with "),
+        "{refused}"
+    );
+    assert!(Terminals::of(&ctx).unwrap().list().is_empty());
+}
+
 /// What m8r logs while a test has this, at every level: the events on the test's thread, and
 /// the records of the crates that use `log`.
 pub struct Logged {

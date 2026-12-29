@@ -407,6 +407,7 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
         "ssh_public_key": key,
         "fqdn": "m8r.example.com",
         "memory_limit_gb": null,
+        "tools_updated_at": null,
         "restart": "",
     });
     assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), settings);
@@ -495,8 +496,8 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
     assert_eq!(status, 200);
     assert!(
         page.contains(
-            "A run is in progress, and a restart would end it. Restart m8r when no run is in \
-             progress."
+            "A run or an update of the tools is in progress, and a restart would end it. \
+             Restart m8r when nothing is in progress."
         ),
         "{page}"
     );
@@ -641,6 +642,7 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
         "ssh_public_key": "",
         "fqdn": "",
         "memory_limit_gb": null,
+        "tools_updated_at": null,
         "restart": "",
     });
     assert_eq!(install.settings(&token).await, as_new);
@@ -671,6 +673,7 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
         "ssh_public_key": "",
         "fqdn": "other.example.com",
         "memory_limit_gb": 8,
+        "tools_updated_at": null,
         "restart": "",
     });
     let (status, answer) = install

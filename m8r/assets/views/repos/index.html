@@ -5,8 +5,11 @@
 <p class="muted">The repos that m8r works in. A repo is a clone, at its path, and the project on
   its forge, at its URL. A task runs in repos, and a watchlist item is in the repo whose
   project its own URL names.</p>
-<p class="muted">Clone a repo as the account that m8r runs as, and then add it here by its
-  path. A path is from the repos dir, <a href="/settings"><span class="mono">{{ repos_dir }}</span></a>,
+<p class="muted">Add a repo by the path of its clone.{% if can_clone %} If the clone isn't
+  there yet, give the path that it gets and the URL to clone from, as <code>git clone</code>
+  takes it, and choose Clone: m8r opens a terminal that clones it, and adds the repo when the
+  clone is there.{% else %} Clone it first, as the account that m8r runs as.{% endif %} A
+  path is from the repos dir, <a href="/settings"><span class="mono">{{ repos_dir }}</span></a>,
   unless it starts with <code>/</code> or <code>~</code>: <code>group/project</code>, or
   <code>/srv/project</code>. Leave the URL blank, and m8r reads it from the clone's
   <code>origin</code>. A repo with no URL takes no watchlist items.</p>
@@ -16,6 +19,7 @@
   <input type="text" name="path" class="mono" value="{{ form.path }}" placeholder="group/project" aria-label="Path" required>
   <input type="text" name="url" value="{{ form.url }}" placeholder="https://git.example.com/group/project, or blank" aria-label="URL">
   <button class="primary">Add</button>
+  {% if can_clone %}<button formaction="/terminals/clone">Clone</button>{% endif %}
 </form>
 
 <table>
@@ -27,7 +31,8 @@
     <td class="nowrap" data-label="Watchlist items"><a href="/watchlist?repo_id={{ repo.id }}">{{ repo.items }} {% if repo.items == 1 %}item{% else %}items{% endif %}</a></td>
     <td class="nowrap" data-label="Tasks">{{ repo.tasks }}</td>
     <td class="actions">
-      <form id="repo-{{ repo.id }}" method="post" action="/repos/{{ repo.id }}"><button>Save</button></form>
+      <form id="repo-{{ repo.id }}" method="post" action="/repos/{{ repo.id }}"><button>Save</button>{% if can_clone and repo.missing %}
+        <button formaction="/terminals/clone?repo_id={{ repo.id }}">Clone</button>{% endif %}</form>
       <form method="post" action="/repos/{{ repo.id }}/remove"><button class="danger">Remove</button></form>
     </td>
   </tr>

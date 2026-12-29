@@ -24,6 +24,19 @@ pub const API: &str = "API";
 /// start that goes well clears it (see `settings::start`).
 pub const ACCOUNT: &str = "account";
 
+/// The dotfiles repo can't be cloned or pulled, or it isn't cloned yet. An update of the
+/// tools raises and clears it, and so does a tick (see `crate::dotfiles`).
+pub const DOTFILES: &str = "dotfiles";
+/// The dotfiles repo's `m8r.toml` can't be read. Whatever reads the file raises and clears
+/// it.
+pub const FILE: &str = "m8r.toml";
+/// The file's `install` command failed at an update of the tools, and one that goes well
+/// clears it.
+pub const INSTALL: &str = "install";
+/// An update of the tools, or a tool's command in a terminal, has been in progress for a
+/// long time. A look raises and clears it (see `crate::dotfiles::look`).
+pub const UPDATE: &str = "update";
+
 /// How long the list keeps an error that was cleared.
 const KEPT: Duration = Duration::days(30);
 
@@ -52,6 +65,16 @@ pub fn repo(path: &str) -> String {
 pub fn passkey(id: i64) -> String {
     format!("passkey {id}")
 }
+
+/// The subject of the tool `name`, which the dotfiles repo declares. Its error says that
+/// it isn't installed, that it's signed out, or that its command failed at an update.
+#[must_use]
+pub fn tool(name: &str) -> String {
+    format!("{TOOL_START}{name}")
+}
+
+/// How the subjects of the tools start.
+const TOOL_START: &str = "tool ";
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
@@ -105,7 +128,7 @@ impl Model {
     /// # Errors
     /// When a query fails.
     pub async fn raise(
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         subject: &str,
         message: &str,
         run_id: Option<i64>,
@@ -142,7 +165,7 @@ impl Model {
     ///
     /// # Errors
     /// When the query fails.
-    pub async fn clear(db: &DatabaseConnection, subject: &str) -> ModelResult<()> {
+    pub async fn clear(db: &impl ConnectionTrait, subject: &str) -> ModelResult<()> {
         Entity::update_many()
             .col_expr(Column::ClearedAt, Expr::value(Utc::now()))
             .filter(Column::Subject.eq(subject))
@@ -190,13 +213,42 @@ impl Model {
         Ok(())
     }
 
+    /// The dotfiles repo declares the tools with these `names` now, or with none, there's
+    /// no dotfiles repo. The open errors of other tools are over.
+    ///
+    /// # Errors
+    /// When a query fails.
+    pub async fn clear_tools(db: &DatabaseConnection, names: &[&str]) -> ModelResult<()> {
+        let kept: Vec<String> = names.iter().map(|name| tool(name)).collect();
+        Entity::update_many()
+            .col_expr(Column::ClearedAt, Expr::value(Utc::now()))
+            .filter(Column::Subject.starts_with(TOOL_START))
+            .filter(Column::Subject.is_not_in(kept))
+            .filter(Column::ClearedAt.is_null())
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    /// The open error of `subject`.
+    ///
+    /// # Errors
+    /// When the query fails.
+    pub async fn open_of(db: &DatabaseConnection, subject: &str) -> ModelResult<Option<Self>> {
+        Ok(Entity::find()
+            .filter(Column::Subject.eq(subject))
+            .filter(Column::ClearedAt.is_null())
+            .one(db)
+            .await?)
+    }
+
     /// Raise `subject`'s error if there's a `problem`, and clear it if there's none. For a
     /// check that knows both.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn set(
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         subject: &str,
         problem: Option<&str>,
     ) -> ModelResult<()> {

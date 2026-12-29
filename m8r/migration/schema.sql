@@ -130,6 +130,7 @@ CREATE TABLE "settings" (
   "ssh_private_key" text NOT NULL DEFAULT '',
   "fqdn" varchar NOT NULL DEFAULT '',
   "memory_limit_gb" integer NULL,
+  "tools_updated_at" timestamp_with_timezone_text NULL,
   CHECK (id = 1),
   CHECK (memory_limit_gb > 0)
 );
@@ -174,6 +175,19 @@ CREATE TABLE "tokens" (
   "name" varchar NOT NULL UNIQUE,
   "digest" varchar NOT NULL UNIQUE,
   "scope" varchar NOT NULL
+);
+
+CREATE TABLE "tools" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL UNIQUE,
+  "version" varchar NOT NULL DEFAULT '',
+  "installed" boolean NULL,
+  "status" text NOT NULL DEFAULT '',
+  "signed_in" boolean NULL,
+  "error" text NOT NULL DEFAULT '',
+  "checked_at" timestamp_with_timezone_text NULL
 );
 
 CREATE TABLE "watchlist_items" (

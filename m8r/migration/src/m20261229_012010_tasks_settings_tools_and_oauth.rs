@@ -46,10 +46,12 @@ impl MigrationTrait for Migration {
         run_prompts(m).await?;
         oauth(m).await?;
         sign_in(m).await?;
+        tools(m).await?;
         Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        no_tools(m).await?;
         no_sign_in(m).await?;
         drop_oauth(m).await?;
         no_run_prompts(m).await?;
@@ -570,4 +572,39 @@ async fn no_sign_in(m: &SchemaManager<'_>) -> Result<(), DbErr> {
         &[],
     )
     .await
+}
+
+/// The tools that the dotfiles repo's `m8r.toml` declares: a row for each, by its name, with
+/// what its commands last said. `version` is the first line of what its `version` command
+/// printed, and `installed` says whether that command succeeded. `status` is what its
+/// `status` command printed, and `signed_in` says whether that one succeeded. Each of the
+/// two has no value while m8r hasn't asked, or the tool has no such command. `error` says
+/// why the tool's `install` or `update` failed when m8r last ran one of them. The settings
+/// record says when the last update of them all ended.
+async fn tools(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    m.create_table(
+        table_auto_tz(Alias::new("tools"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(string_uniq(Alias::new("name")))
+            .col(string(Alias::new("version")).default(""))
+            .col(boolean_null(Alias::new("installed")))
+            .col(text(Alias::new("status")).default(""))
+            .col(boolean_null(Alias::new("signed_in")))
+            .col(text(Alias::new("error")).default(""))
+            .col(timestamp_with_time_zone_null(Alias::new("checked_at")))
+            .to_owned(),
+    )
+    .await?;
+    add_column(
+        m,
+        "settings",
+        "tools_updated_at",
+        ColType::TimestampWithTimeZoneNull,
+    )
+    .await
+}
+
+async fn no_tools(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    remove_column(m, "settings", "tools_updated_at").await?;
+    drop_table(m, "tools").await
 }

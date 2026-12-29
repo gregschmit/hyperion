@@ -9,7 +9,7 @@ use loco_rs::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{errors, settings, task_repos, watchlist_items, Checked};
-use crate::tools;
+use crate::{dotfiles, tools};
 
 pub type Repos = Entity;
 
@@ -32,10 +32,34 @@ pub struct Changes {
     pub url: Option<String>,
 }
 
-/// `dir` as the system knows it, so that two ways to write one directory are the same. A
-/// directory that isn't there stays as it's written.
-fn real(dir: &Path) -> PathBuf {
-    dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
+/// `dir` as the system knows it, so that two ways to write one directory are the same. Of a
+/// directory that isn't there yet, the part that is there counts: a clone can go to one
+/// place by two names.
+pub(crate) fn real(dir: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut there = dir;
+    loop {
+        if let Ok(real) = there.canonicalize() {
+            return missing.iter().rev().fold(real, |dir, name| dir.join(name));
+        }
+        let (Some(parent), Some(name)) = (there.parent(), there.file_name()) else {
+            return dir.to_path_buf();
+        };
+        missing.push(name);
+        there = parent;
+    }
+}
+
+/// What a repo gets whose clone would be the checkout of the dotfiles repo.
+const DOTFILES: &str = "That's the checkout of the dotfiles repo, which m8r keeps itself. It's \
+                        no repo for a task.";
+
+/// Whether `dir` is where the checkout of the record's dotfiles repo goes. m8r keeps that
+/// one itself (see `crate::dotfiles`): it pulls it and runs what it says, and a run that
+/// worked there would change it under that.
+fn is_dotfiles(record: &settings::Model, dir: &Path) -> bool {
+    let checkout = dotfiles::Checkout::of(record, &settings::home()).and_then(Result::ok);
+    checkout.is_some_and(|checkout| real(&checkout.dir) == real(dir))
 }
 
 /// A project's URL as m8r keeps it, `https://<host>/<group>/<project>`. `text` is that URL
@@ -69,6 +93,66 @@ pub fn project_url(text: &str) -> Option<String> {
     Some(format!("https://{host}/{}", parts.join("/")))
 }
 
+/// How the name of a directory ends while git clones into it (see `clone_to`). No repo has a
+/// directory with such a name, so no run starts in half a clone.
+const CLONING: &str = ".cloning";
+
+/// Where git clones to before the clone moves to `dir`: beside it, so that the move is one
+/// step. None: `dir` has no name, or a name that's for such a place itself.
+pub(crate) fn cloning(dir: &Path) -> Option<PathBuf> {
+    let mut name = dir.file_name()?.to_os_string();
+    if name.to_string_lossy().ends_with(CLONING) {
+        return None;
+    }
+    name.push(CLONING);
+    Some(dir.with_file_name(name))
+}
+
+/// What a path gets whose directory has no name that a clone can have.
+fn no_name(dir: &Path) -> String {
+    format!(
+        "{} is no place for a repo's clone: m8r keeps the names that end with {CLONING} for \
+         the clones that are in progress, and a directory must have a name. Give the repo \
+         another path.",
+        dir.display()
+    )
+}
+
+/// What a clone to `dir` gets while `part` is there: git is cloning to it, or a clone that
+/// was cut off left it.
+pub(crate) fn in_progress(part: &Path, dir: &Path) -> String {
+    format!(
+        "{} is there: git clones to it, and the clone moves to {} when it's whole. So a clone \
+         to this place is in progress, or one was cut off. If no terminal has one (see \
+         Terminals), remove what it left, and clone again: rm -rf -- {}",
+        part.display(),
+        dir.display(),
+        tools::quote(&part.to_string_lossy())
+    )
+}
+
+/// The line that clones `source` to `dir`, for the shell. git makes its directory at the
+/// start and fills it for as long as the clone takes. So git clones to `part`, beside
+/// `dir` (see `cloning`), and the clone moves to `dir` when it's whole: a directory at `dir`
+/// is never half a clone.
+pub(crate) fn clone_to(source: &str, part: &Path, dir: &Path) -> String {
+    let source = tools::quote(source);
+    let part = tools::quote(&part.to_string_lossy());
+    let dir = tools::quote(&dir.to_string_lossy());
+    // `mv` would put the clone inside a directory that came to `dir` meanwhile.
+    format!("git clone -- {source} {part} && test ! -e {dir} && mv -- {part} {dir}")
+}
+
+/// The project of an address that `git clone` takes, as `project_url` gives it. Blank: the
+/// address names no project on a forge. A path of this machine never does, and one such as
+/// `mirrors/group/project` would else read as a host with a project.
+fn cloned_project(address: &str) -> String {
+    if dotfiles::path_of(address).is_some() {
+        return String::new();
+    }
+    project_url(address).unwrap_or_default()
+}
+
 impl Params {
     /// The repo as it is, with `changes`.
     #[must_use]
@@ -77,6 +161,87 @@ impl Params {
             path: changes.path.unwrap_or_else(|| repo.path.clone()),
             url: changes.url.unwrap_or_else(|| repo.url.clone()),
         }
+    }
+
+    /// The line that clones this repo, for a terminal, and the directory that it clones to:
+    /// `git clone` with the URL as it's typed here, which can be any address that git
+    /// takes, and the directory of the path (see `clone_to`). Or why there's nothing to
+    /// clone. The clone must not be there yet, nor one in progress, and the repo must be
+    /// one that m8r can save when it is: `id` is the repo that gets the clone (none: a new
+    /// one).
+    ///
+    /// # Errors
+    /// When the query fails.
+    pub async fn clone_line(
+        &self,
+        db: &DatabaseConnection,
+        id: Option<i64>,
+    ) -> ModelResult<Checked<(String, PathBuf)>> {
+        let record = settings::Model::get(db).await?;
+        let (path, url) = (self.path.trim(), self.url.trim());
+        if path.is_empty() {
+            return Ok(Err(format!(
+                "Give the repo a path: where its clone goes in {}, such as group/project. A \
+                 path that starts with / or ~ says its whole place.",
+                record.repos_dir
+            )));
+        }
+        // One word, which git can't take for an option.
+        let one_word = !url
+            .chars()
+            .any(|letter| letter.is_whitespace() || letter.is_control());
+        if url.is_empty() || url.starts_with('-') || !one_word {
+            return Ok(Err(
+                "Give the URL to clone from, as `git clone` takes it, such as \
+                 git@git.example.com:group/project.git: one word, which doesn't start with -."
+                    .to_string(),
+            ));
+        }
+        let dir = record.dir_of(path);
+        if is_dotfiles(&record, &dir) {
+            return Ok(Err(DOTFILES.to_string()));
+        }
+        let Some(part) = cloning(&dir) else {
+            return Ok(Err(no_name(&dir)));
+        };
+        if dir.exists() {
+            return Ok(Err(format!(
+                "{} is there already, so there's nothing to clone. Add the repo by its path.",
+                dir.display()
+            )));
+        }
+        if is_dotfiles(&record, &part) {
+            // m8r keeps that one, and it's nothing to remove.
+            return Ok(Err(format!(
+                "git clones to {} first, and that's the checkout of the dotfiles repo. Give \
+                 the repo another path.",
+                part.display()
+            )));
+        }
+        if part.exists() {
+            return Ok(Err(in_progress(&part, &dir)));
+        }
+        // What a save refuses after the clone, this refuses before it.
+        let others: Vec<Model> = Model::list(db)
+            .await?
+            .into_iter()
+            .filter(|other| Some(other.id) != id)
+            .collect();
+        if let Some(other) = others.iter().find(|other| other.is_at(&record, path)) {
+            return Ok(Err(format!(
+                "m8r already has a repo at that path: {}. Use its own Clone.",
+                other.path
+            )));
+        }
+        let project = cloned_project(url);
+        if let Some(other) = others.iter().find(|other| other.is(&project)) {
+            return Ok(Err(format!(
+                "{project} is the project of the repo {}, and a project has one repo.",
+                other.path
+            )));
+        }
+        let line = clone_to(&dotfiles::for_git(url, &settings::home()), &part, &dir);
+        Ok(Ok((line, dir)))
     }
 
     /// The path and the project's URL to save for repo `id` (none: a new one), and the
@@ -98,6 +263,9 @@ impl Params {
             )));
         }
         let dir = record.dir_of(path);
+        if is_dotfiles(&record, &dir) {
+            return Ok(Err(DOTFILES.to_string()));
+        }
         if !dir.is_dir() {
             return Ok(Err(format!(
                 "A repo is a clone that's there, and {} isn't a directory. A path such as \
@@ -106,6 +274,10 @@ impl Params {
                 dir.display(),
                 record.repos_dir
             )));
+        }
+        // By its real name: a link to half a clone is half a clone.
+        if cloning(&real(&dir)).is_none() {
+            return Ok(Err(no_name(&dir)));
         }
         let others: Vec<Model> = Model::list(db)
             .await?
@@ -139,7 +311,7 @@ impl Params {
 }
 
 /// The project that the clone in `dir` came from: its `origin`, if it has one that m8r can
-/// read.
+/// read and that names a project (see `cloned_project`).
 async fn origin(shell: &str, dir: &Path) -> Option<String> {
     // git would look in the directories above too, and answer for a clone that holds this one.
     if !dir.join(".git").exists() {
@@ -154,12 +326,12 @@ async fn origin(shell: &str, dir: &Path) -> Option<String> {
         return None;
     }
     // A login shell may print something of its own first.
-    project_url(
-        output
-            .stdout
-            .lines()
-            .rfind(|line| !line.trim().is_empty())?,
-    )
+    let address = output
+        .stdout
+        .lines()
+        .rfind(|line| !line.trim().is_empty())?;
+    let project = cloned_project(address);
+    (!project.is_empty()).then_some(project)
 }
 
 #[async_trait::async_trait]
@@ -259,6 +431,74 @@ impl Model {
         Ok(Ok(repo))
     }
 
+    /// The repo whose clone is the checkout of the record's dotfiles repo, if there's one.
+    /// No form saves such a repo, and a change of the settings could make one.
+    ///
+    /// # Errors
+    /// When the query fails.
+    pub async fn at_dotfiles(
+        db: &impl ConnectionTrait,
+        record: &settings::Model,
+    ) -> ModelResult<Option<Self>> {
+        let repos = Self::list(db).await?;
+        Ok(repos
+            .into_iter()
+            .find(|repo| is_dotfiles(record, &repo.dir(record))))
+    }
+
+    /// A terminal ran the line that clones the repo of `params` to `dir` (see
+    /// `Params::clone_line`), and git said that it went well. If the clone is there, this
+    /// saves its repo: the one that got the clone with what `params` say, or a new one.
+    /// `was` is the repo that got the clone, as it was when the clone started (none: a new
+    /// one). Its URL is the project's address on its forge, as for every repo: what
+    /// `params` have, if that names a project, and else what the clone's `origin` says.
+    /// None: there's no clone.
+    ///
+    /// # Errors
+    /// When a query fails.
+    pub async fn cloned(
+        db: &DatabaseConnection,
+        shell: &str,
+        params: &Params,
+        was: Option<&Self>,
+        dir: &Path,
+    ) -> ModelResult<Checked<Option<Self>>> {
+        if !dir.join(".git").exists() {
+            return Ok(Ok(None));
+        }
+        // git can wait for a person, and the repos dir can change under it. Then the path
+        // names another directory by now, and the clone isn't the one to save there.
+        let record = settings::Model::get(db).await?;
+        if record.dir_of(params.path.trim()) != dir {
+            return Ok(Err(format!(
+                "The repos dir changed while git cloned to {}. The clone is there: add the \
+                 repo by its path.",
+                dir.display()
+            )));
+        }
+        let params = Params {
+            path: params.path.clone(),
+            url: cloned_project(&params.url),
+        };
+        let Some(was) = was else {
+            return Ok(Self::create(db, shell, &params).await?.map(Some));
+        };
+        // So can the repo: someone changed it or removed it, and what they said stays. A
+        // URL that someone gave a repo which had none is such a change too. No tick gives
+        // it one meanwhile: the clone's directory isn't there until the clone is whole.
+        let now = Entity::find_by_id(was.id).one(db).await?;
+        let same = |now: &Self| now.path == was.path && now.url == was.url;
+        let Some(repo) = now.filter(same) else {
+            return Ok(Err(format!(
+                "The repo {} was changed or removed while git cloned to {}. The clone is \
+                 there: add the repo by its path.",
+                was.path,
+                dir.display()
+            )));
+        };
+        Ok(repo.revised(db, shell, &params).await?.map(Some))
+    }
+
     /// Why this repo, which was just written, can't stay. `checked` looked at the clone in
     /// `dir` before git read the origin, and a save of `repos_dir` or of another repo could
     /// come after that. Then the path is another directory by now, which nothing looked at,
@@ -271,6 +511,9 @@ impl Model {
                 "The repos dir changed while m8r looked at {}. Save the repo again.",
                 dir.display()
             )));
+        }
+        if is_dotfiles(&record, dir) {
+            return Ok(Some(DOTFILES.to_string()));
         }
         let dir = real(dir);
         let repos = Self::list(db).await?;
@@ -391,6 +634,15 @@ impl Model {
         let record = settings::Model::get(db).await?;
         for repo in Self::list(db).await? {
             let (subject, dir) = (errors::repo(&repo.path), repo.dir(&record));
+            if is_dotfiles(&record, &dir) {
+                // No form saves such a repo, and the data can have one.
+                let message = "Its clone is the checkout of the dotfiles repo, which m8r keeps \
+                               itself: it pulls it and runs what it says, and a run there \
+                               changes it under that. Remove this repo, or change its path to \
+                               another clone.";
+                errors::Model::raise(db, &subject, message, None).await?;
+                continue;
+            }
             if !dir.is_dir() {
                 let message = format!(
                     "The clone isn't there: {} isn't a directory. A run there fails, until you \

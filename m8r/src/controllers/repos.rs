@@ -10,26 +10,31 @@ use crate::{
         settings as record, Checked,
     },
     settings::Settings,
-    views,
+    terminals, views,
 };
 
 /// The repos' page, with `form` in its form for a new repo, and what's wrong, if something
 /// is.
-async fn page(
+pub(crate) async fn page(
     v: &TeraView,
     ctx: &AppContext,
     caller: &Caller,
     form: &Params,
     problem: Option<String>,
 ) -> Result<Response> {
+    let record = record::Model::get(&ctx.db).await?;
     let mut repos = Vec::new();
     for repo in Model::list(&ctx.db).await? {
         let uses = repo.uses(&ctx.db).await?;
-        repos.push(views::repo(&repo, uses));
+        repos.push(views::repo(&repo, uses, &record));
     }
+    // "Clone" opens a terminal, so it's for who covers the terminals, where m8r manages
+    // the account.
+    let managed = Settings::from_context(ctx)?.managed;
     let data = json!({
         "repos": repos,
-        "repos_dir": record::Model::get(&ctx.db).await?.repos_dir,
+        "repos_dir": record.repos_dir,
+        "can_clone": managed && caller.covers(terminals::RESOURCE),
         "form": form,
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),

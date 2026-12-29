@@ -43,10 +43,23 @@ impl Settings {
         self.data.join(format!("run-{run_id}.out"))
     }
 
-    /// The file that the tick that has a run in progress keeps locked.
+    /// The file that the tick that has a run in progress keeps locked. An update of the
+    /// tools keeps it locked too, so that no run starts under it.
     #[must_use]
     pub fn lock_file(&self) -> PathBuf {
         self.data.join("run.lock")
+    }
+
+    /// The file that an update of the tools keeps locked, so that one runs at a time.
+    #[must_use]
+    pub fn update_lock_file(&self) -> PathBuf {
+        self.data.join("update.lock")
+    }
+
+    /// The file that gets what the last update of the tools printed.
+    #[must_use]
+    pub fn update_file(&self) -> PathBuf {
+        self.data.join("update.out")
     }
 
     /// The file that every tick touches, so the pages can tell that the scheduler runs.

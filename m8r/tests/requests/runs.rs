@@ -45,11 +45,14 @@ async fn a_new_install_says_how_to_set_it_up() {
         let page = res.text();
         assert!(page.contains("<h1>Runs</h1>"), "{page}");
         assert!(page.contains("has nothing to do yet"), "{page}");
+        // Here m8r manages no account, so its home is set up by hand.
+        assert!(page.contains("It installs none of them."), "{page}");
         assert!(page.contains("<code>m8r shell</code>"), "{page}");
         assert!(
             page.contains(r#"<a href="/repos">add the repos</a>"#),
             "{page}"
         );
+        assert!(!page.contains("Update now"), "{page}");
         assert!(page.contains("No runs yet."), "{page}");
 
         // With a task, m8r is set up, and its first run is yours to queue.

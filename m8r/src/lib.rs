@@ -1,5 +1,6 @@
 pub mod app;
 pub mod controllers;
+pub mod dotfiles;
 pub mod fetch;
 pub mod follow;
 pub mod initializers;

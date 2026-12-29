@@ -14,11 +14,8 @@ use tokio::time::{interval_at, Instant};
 
 use crate::{
     initializers::access,
-    terminals::{Output, Size, Terminal, Terminals},
+    terminals::{Output, Size, Terminal, Terminals, RESOURCE},
 };
-
-/// What a caller must cover to have a terminal (see `tokens::covers`).
-const RESOURCE: &str = "terminals";
 
 /// How often m8r sends a ping. A terminal can say nothing for hours, and a proxy ends a
 /// connection that says nothing for long enough: nginx after a minute, where its site

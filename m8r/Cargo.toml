@@ -73,6 +73,9 @@ webpki-roots = "1"
 # A terminal is a pseudo-terminal with a process under it. std and tokio open none, and only
 # `unsafe` code can make one a process's controlling terminal. This small crate does both.
 pty-process = { version = "0.5", features = ["async"] }
+# The dotfiles repo says what m8r installs and updates in a file, `m8r.toml`. This crate
+# reads it. Loco brings it already, so it adds no package. Its license is MIT or Apache-2.0.
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 # The binary has no `log` record at the trace level. At that level the WebSocket code
 # (tungstenite) logs every message, so `RUST_LOG=trace` would put what a terminal prints, and
 # what someone types in it, in the log.

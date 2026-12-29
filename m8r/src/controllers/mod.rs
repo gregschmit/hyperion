@@ -13,4 +13,5 @@ pub mod settings;
 pub mod sign_in_codes;
 pub mod tasks;
 pub mod terminals;
+pub mod tools;
 pub mod watchlist;

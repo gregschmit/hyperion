@@ -28,6 +28,7 @@ use loco_rs::{
 use tokio::sync::watch;
 
 use crate::{
+    dotfiles,
     models::{runs, settings::Saved, Checked},
     settings::Settings,
     tasks::tick,
@@ -99,7 +100,8 @@ impl Restart {
     }
 
     /// Ask the pages' process to end, or say why it stays up. It stays up where nothing
-    /// would start it again, and while a run is in progress, which a restart would end.
+    /// would start it again, and while a run, an update of the tools, or a command of one
+    /// tool that a person started is in progress, which a restart would end.
     ///
     /// # Errors
     /// When the query fails, or the run lock can't be taken.
@@ -111,7 +113,8 @@ impl Restart {
                     .to_string(),
             ));
         }
-        if self.take_lock(settings)? {
+        // A tool's own command in a terminal holds the update's lock, and no run lock.
+        if !dotfiles::updating(settings) && self.take_lock(settings)? {
             return Ok(Ok(()));
         }
         // The lock is what's true, and the rows only name the runs.
@@ -121,7 +124,9 @@ impl Restart {
             .map(|run| format!("{} ({})", run.id, run.name))
             .collect();
         let why = match runs.as_slice() {
-            [] => "A run is in progress, and a restart would end it.".to_string(),
+            [] => "A run or an update of the tools is in progress, and a restart would end \
+                   it."
+            .to_string(),
             [run] => format!("Run {run} is in progress, and a restart would end it."),
             runs => format!(
                 "Runs {} are in progress, and a restart would end them.",
@@ -129,7 +134,7 @@ impl Restart {
             ),
         };
         Ok(Err(format!(
-            "{why} Restart m8r when no run is in progress."
+            "{why} Restart m8r when nothing is in progress."
         )))
     }
 

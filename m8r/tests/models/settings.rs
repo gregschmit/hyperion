@@ -32,6 +32,7 @@ fn reached_at(sandbox: &Sandbox, username: &str, url: &str) -> Managed {
     Managed {
         username: username.to_string(),
         home: sandbox.path("home"),
+        shell: sandbox.shell(),
         data: sandbox.path("data"),
         url: url.to_string(),
     }

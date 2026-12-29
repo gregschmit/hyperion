@@ -13,6 +13,7 @@ pub mod sign_in_codes;
 pub mod task_repos;
 pub mod tasks;
 pub mod tokens;
+pub mod tools;
 pub mod watchlist_items;
 
 /// What a change gives back: the thing as it's saved, or why it can't be saved. That's for

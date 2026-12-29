@@ -337,6 +337,7 @@ async fn each_page_names_the_brands_files() {
             ("/repos", 200),
             ("/terminals", 200),
             ("/settings", 200),
+            ("/tools", 200),
             ("/passkeys", 200),
             ("/connections", 200),
             ("/errors", 200),

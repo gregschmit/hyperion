@@ -110,7 +110,7 @@ impl<'de> Deserialize<'de> for Lines {
 }
 
 /// The lines of `text` that say something, with no space around them.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim).filter(|line| !line.is_empty())
 }
 
@@ -324,6 +324,16 @@ pub fn parse(text: &str) -> std::result::Result<Schedule, String> {
             .map_err(|err| format!("m8r can't use that cron expression: {err}."));
     }
     Schedule::parse(&whole_day(text)).map_err(|err| err.display_rich())
+}
+
+/// The next time after `at` of `times`, which has one time to a line as a task's `when`
+/// has: the earliest of them, on the clock of `at`. None when m8r can read none of them, or
+/// none has a time to come.
+#[must_use]
+pub fn next_of(times: &str, at: &Zoned) -> Option<Zoned> {
+    lines(times)
+        .filter_map(|time| on_clock_of(parse(time).ok()?, at).next_from(at))
+        .min_by_key(Zoned::timestamp)
 }
 
 /// hron wants a window on an interval: `every 12 hours from 00:00 to 23:59`. An interval

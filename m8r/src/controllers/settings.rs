@@ -4,6 +4,7 @@ use loco_rs::prelude::*;
 use serde_json::json;
 
 use crate::{
+    dotfiles,
     initializers::access::{self, Caller},
     models::{
         sessions,
@@ -31,8 +32,13 @@ async fn page(
         Some(typed) => typed.as_ref().map(Limit::text),
         None => record.memory_limit_gb.map(|gb| gb.to_string()),
     };
+    let from_file = match &managed {
+        Some(managed) => dotfiles::repos_dir(&record, &managed.shell, &managed.home).await,
+        None => None,
+    };
+    let from_file = from_file.is_some();
     let data = json!({
-        "settings": views::settings(&record, managed.as_ref(), &url, restart),
+        "settings": views::settings(&record, managed.as_ref(), &url, restart, from_file),
         "form": {
             "username": typed.username.as_ref().unwrap_or(&record.username),
             "dotfiles_repo": typed.dotfiles_repo.as_ref().unwrap_or(&record.dotfiles_repo),

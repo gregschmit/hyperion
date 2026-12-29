@@ -137,8 +137,13 @@ async fn only_these_requests_get_past_the_guard_with_no_session_and_no_token() {
             (Method::GET, "/runs/1"),
             (Method::GET, "/api/runs/1/output"),
             (Method::GET, "/settings"),
+            (Method::GET, "/tools"),
+            (Method::POST, "/tools/update"),
+            (Method::POST, "/tools/check"),
+            (Method::POST, "/tools/claude/login"),
             (Method::GET, "/connections"),
             (Method::GET, "/terminals"),
+            (Method::POST, "/terminals/clone"),
             (Method::GET, "/api/settings"),
             (Method::GET, "/api/terminals/abcd1234/socket"),
             (Method::GET, "/mcp"),
@@ -468,6 +473,7 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             ("/tasks/new", false, false),
             ("/repos", false, false),
             ("/settings", false, false),
+            ("/tools", false, false),
             ("/errors", false, false),
         ] {
             let expected = |covered: bool| if covered { 200 } else { 403 };

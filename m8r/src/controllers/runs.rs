@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::{
     initializers::access::{self, Caller},
     models::{artifacts::Owner, runs, tasks},
+    settings::Settings,
     views,
 };
 
@@ -52,6 +53,8 @@ pub async fn index(
     let data = json!({
         "runs": rows,
         "setup": setup,
+        // Where m8r manages its account, the pages set it up.
+        "managed": Settings::from_context(&ctx)?.managed,
         "chosen": listed.id.is_some(),
         // Of the chosen runs: how many aren't over, and how many of those wait.
         "unfinished": runs.iter().filter(|run| !run.is_over()).count(),

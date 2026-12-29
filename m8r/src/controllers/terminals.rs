@@ -2,17 +2,23 @@
 use std::sync::LazyLock;
 
 use axum::{
-    http::{header, HeaderValue},
+    http::{header, HeaderValue, StatusCode},
     Extension,
 };
 use loco_rs::prelude::*;
+use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::repos;
 use crate::{
     initializers::access::{self, Caller},
-    models::sessions,
-    terminals::{self, Terminals},
+    models::{
+        repos::{Model as Repo, Params},
+        sessions,
+    },
+    settings::Settings,
+    terminals::{self, Terminal, Terminals},
     views,
 };
 
@@ -52,12 +58,14 @@ async fn page(
     Ok(page)
 }
 
-/// The list, with what's wrong, if something is.
+/// The list, with what's wrong, if something is. `gone`: the caller asked for a terminal
+/// that m8r doesn't have, and the list says so.
 async fn list(
     v: &TeraView,
     ctx: &AppContext,
     caller: &Caller,
     problem: Option<String>,
+    gone: bool,
 ) -> Result<Response> {
     let terminals = Terminals::of(ctx)?;
     let rows: Vec<_> = terminals
@@ -71,6 +79,7 @@ async fn list(
         "full": terminals.full(),
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
+        "gone": gone,
     });
     page(v, ctx, caller, "terminals/index.html", data).await
 }
@@ -82,7 +91,20 @@ pub async fn index(
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
 ) -> Result<Response> {
-    list(&v, &ctx, &caller, None).await
+    list(&v, &ctx, &caller, None, false).await
+}
+
+/// The log's line for a terminal that a caller opened, whatever it runs.
+pub(crate) fn log_opened(
+    terminal: &Terminal,
+    caller: &Caller,
+    session: Option<&Extension<sessions::Model>>,
+    remote: RemoteIP,
+) {
+    let from = access::address(remote);
+    let by = caller.who(session.map(|session| &session.0));
+    let terminal_id = &terminal.id;
+    tracing::info!(%from, by, terminal_id, "A terminal was opened");
 }
 
 /// Open a terminal: the login shell.
@@ -96,17 +118,80 @@ pub async fn open(
 ) -> Result<Response> {
     match terminals::open(&ctx, LOGIN_SHELL, "")? {
         Ok(terminal) => {
-            let from = access::address(remote);
-            let by = caller.who(session.as_ref().map(|session| &session.0));
-            let terminal_id = &terminal.id;
-            tracing::info!(%from, by, terminal_id, "A terminal was opened");
+            log_opened(&terminal, &caller, session.as_ref(), remote);
             format::redirect(&terminal.path())
         }
-        Err(problem) => list(&v, &ctx, &caller, Some(problem)).await,
+        Err(problem) => list(&v, &ctx, &caller, Some(problem), false).await,
     }
 }
 
+/// Which repo a clone is for.
+#[derive(Debug, Default, Deserialize)]
+pub struct CloneOf {
+    /// A repo that m8r has, whose clone isn't there. None: a new repo.
+    pub repo_id: Option<i64>,
+}
+
+/// Clone a repo in a new terminal, where a person reads what git says and answers what it
+/// asks. When git says that the clone went well, m8r saves the repo with what the form
+/// said: the one that `repo_id` names, or a new one. The Repos page asks for this, and it's
+/// here because it opens a terminal: only who covers the terminals gets one.
+#[debug_handler]
+pub async fn clone(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    session: Option<Extension<sessions::Model>>,
+    remote: RemoteIP,
+    Query(of): Query<CloneOf>,
+    Form(params): Form<Params>,
+) -> Result<Response> {
+    let settings = Settings::from_context(&ctx)?;
+    let repo = match of.repo_id {
+        Some(id) => Some(Repo::find(&ctx.db, id).await?),
+        None => None,
+    };
+    let line = if settings.managed {
+        params.clone_line(&ctx.db, of.repo_id).await?
+    } else {
+        Err(
+            "m8r clones only where it manages its account (M8R_MANAGED). Here, clone the \
+             repo yourself, and add it by its path."
+                .to_string(),
+        )
+    };
+    let name = format!("Clone {}", params.path.trim());
+    let opened = match line {
+        Ok((line, dir)) => terminals::open(&ctx, &name, &line)?.map(|terminal| (terminal, dir)),
+        Err(problem) => Err(problem),
+    };
+    let (terminal, dir) = match opened {
+        Ok(opened) => opened,
+        Err(problem) => return repos::page(&v, &ctx, &caller, &params, Some(problem)).await,
+    };
+    log_opened(&terminal, &caller, session.as_ref(), remote);
+    let path = terminal.path();
+    let db = ctx.db.clone();
+    // A task of the pages' process, as the terminal is: both end with it.
+    tokio::spawn(async move {
+        // git can leave a directory behind when it fails, and that's no clone to save.
+        if terminal.exit_status().await != Some(0) {
+            return;
+        }
+        match Repo::cloned(&db, &settings.shell, &params, repo.as_ref(), &dir).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(problem)) => tracing::error!(problem, "m8r couldn't save a repo that it cloned"),
+            Err(err) => tracing::error!(error = %err, "m8r couldn't save a repo that it cloned"),
+        }
+    });
+    format::redirect(&path)
+}
+
 /// One terminal. The page's script attaches to it (see `api::terminals::socket`).
+///
+/// With no such terminal, the answer is the list, which says that the terminal is gone.
+/// Its status is 404: a terminal's page asks for its own address to learn whether m8r still
+/// has its terminal.
 #[debug_handler]
 pub async fn show(
     ViewEngine(v): ViewEngine<TeraView>,
@@ -114,7 +199,11 @@ pub async fn show(
     Extension(caller): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let terminal = Terminals::of(&ctx)?.find(&id).ok_or(Error::NotFound)?;
+    let Some(terminal) = Terminals::of(&ctx)?.find(&id) else {
+        let mut gone = list(&v, &ctx, &caller, None, true).await?;
+        *gone.status_mut() = StatusCode::NOT_FOUND;
+        return Ok(gone);
+    };
     let data = json!({
         "terminal": views::terminal(&terminal),
         "xterm_css": format!("/static/vendor/xterm/xterm.css?v={XTERM}"),
@@ -147,6 +236,7 @@ pub fn routes() -> Routes {
         .prefix("/terminals")
         .add("/", get(index))
         .add("/", post(open))
+        .add("/clone", post(clone))
         .add("/{id}", get(show))
         .add("/{id}/close", post(close))
 }

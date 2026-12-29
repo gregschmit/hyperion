@@ -11,11 +11,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    dotfiles,
     initializers::access::Caller,
     models::{
         artifacts, errors, repos, runs,
         settings::{self as record, Managed},
-        tasks, watchlist_items,
+        tasks, tools, watchlist_items,
     },
     restart::Pending,
     settings::Settings,
@@ -30,8 +31,9 @@ const TICK_LATE: Duration = Duration::from_secs(150);
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
 
 /// The tabs under Settings, in their order: each one's name, and where its page is.
-const SETTINGS_TABS: [(&str, &str); 3] = [
+const SETTINGS_TABS: [(&str, &str); 4] = [
     ("Settings", "/settings"),
+    ("Tools", "/tools"),
     ("Passkeys", "/passkeys"),
     ("Connections", "/connections"),
 ];
@@ -272,6 +274,8 @@ pub fn error(error: &errors::Model) -> Value {
     let href = match error.subject.as_str() {
         errors::TASKS => "/tasks".to_string(),
         errors::ACCOUNT => "/settings".to_string(),
+        errors::DOTFILES | errors::FILE | errors::INSTALL | errors::UPDATE => "/tools".to_string(),
+        subject if subject.starts_with("tool ") => "/tools".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         subject if subject.starts_with("passkey ") => "/passkeys".to_string(),
         _ => error
@@ -327,13 +331,16 @@ pub fn run(run: &runs::Model) -> Value {
 /// that it has after the next start.
 ///
 /// `url` is where people reach m8r now (`settings.url`), and `restart` says whether a change
-/// of the record waits for a restart.
+/// of the record waits for a restart. `repos_dir_from_file` says whether the file of the
+/// dotfiles repo says where the repos are: then the record's value is the file's, and the
+/// page's field is closed.
 #[must_use]
 pub fn settings(
     record: &record::Model,
     managed: Option<&Managed>,
     url: &str,
     restart: Pending,
+    repos_dir_from_file: bool,
 ) -> Value {
     let url = url.trim_end_matches('/');
     let memory_max = managed.and_then(Managed::memory_max);
@@ -341,6 +348,7 @@ pub fn settings(
         "username": record.username,
         "dotfiles_repo": record.dotfiles_repo,
         "repos_dir": record.repos_dir,
+        "repos_dir_from_file": repos_dir_from_file,
         "ssh_public_key": record.ssh_public_key,
         "fqdn": record.fqdn,
         "memory_limit_gb": record.memory_limit_gb,
@@ -369,13 +377,63 @@ pub fn gb(bytes: u64) -> String {
 
 /// A repo, and how many watchlist items and tasks it has.
 #[must_use]
-pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64)) -> Value {
+pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64), record: &record::Model) -> Value {
     json!({
         "id": repo.id,
         "path": repo.path,
         "url": repo.url,
+        // Its clone isn't there, so "Clone" can make it.
+        "missing": !repo.dir(record).is_dir(),
         "items": items,
         "tasks": tasks,
+    })
+}
+
+/// The dotfiles repo as the Tools page shows it: where it's from, its checkout, and what
+/// its file says for m8r itself.
+#[must_use]
+pub fn dotfiles(state: &dotfiles::State) -> Value {
+    let file = state.file.as_ref().ok();
+    let text = |value: Option<&String>| value.cloned().unwrap_or_default();
+    let when = file.and_then(|file| file.update_when.as_ref());
+    json!({
+        "dotfiles_repo": state.source,
+        "dir": state.dir.as_ref().ok().map(|dir| dir.display().to_string()),
+        "problem": state.dir.as_ref().err().or(state.file.as_ref().err()),
+        "cloned": state.cloned,
+        "commit": state.commit,
+        "repos_dir": text(file.and_then(|file| file.repos_dir.as_ref())),
+        "install": text(file.and_then(|file| file.install.as_ref())),
+        // One time to a line, as a task's `when` has them.
+        "update_when": when.map_or_else(Vec::new, |when| tasks::lines(when).collect()),
+        "output": state.output,
+        "in_terminal": state.in_terminal,
+        // The last line that the last update printed: how it ended, or where it is.
+        "end": state.output.lines().rfind(|line| !line.trim().is_empty()),
+        "updating": state.updating,
+    })
+}
+
+/// A tool as the Tools page shows it: what its row says, and which commands the file gives
+/// for a person to run. With no `declared`, the file can't be read now, so it gives none.
+#[must_use]
+pub fn tool(row: &tools::Model, declared: Option<&dotfiles::Tool>) -> Value {
+    let gives =
+        |command: dotfiles::Command| declared.is_some_and(|tool| tool.command(command).is_some());
+    json!({
+        // Whether the file gives m8r a command to ask with. None: m8r can't read the file.
+        "version_command": declared.map(|tool| tool.version.is_some()),
+        "status_command": declared.map(|tool| tool.status.is_some()),
+        "name": row.name,
+        "version": row.version,
+        "installed": row.installed,
+        "status": row.status,
+        "signed_in": row.signed_in,
+        "error": row.error,
+        "checked_at": time_or_blank(row.checked_at.as_ref()),
+        "install": gives(dotfiles::Command::Install),
+        "update": gives(dotfiles::Command::Update),
+        "login": gives(dotfiles::Command::Login),
     })
 }
 

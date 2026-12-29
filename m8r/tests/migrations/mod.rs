@@ -9,7 +9,7 @@ use std::{
 use loco_rs::prelude::*;
 use m8r::{
     models::{
-        errors, repos, runs, settings as record, task_repos, tasks, tokens,
+        errors, repos, runs, settings as record, task_repos, tasks, tokens, tools,
         watchlist_items::{self, Filter},
     },
     prompts::Context,
@@ -1575,5 +1575,65 @@ async fn the_update_adds_the_sessions_and_the_sign_in_codes_and_drops_the_used_l
     // And forward again: every browser signs in anew.
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(as_sessions(&db).await, [""; 0]);
+    assert_it_holds_the_tasks(&db).await;
+}
+
+#[tokio::test]
+async fn the_update_adds_the_tools_and_when_they_were_updated() {
+    let db = empty("before-tools").await;
+    // The release before, with rows in each of its tables: m8r knew no tools.
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
+    let before = as_schedules(&db).await;
+    assert!(ids(&db, "tools").await.is_err());
+
+    Migrator::up(&db, None).await.unwrap();
+    // No tool yet: the dotfiles repo declares them, and the settings name none. Nothing
+    // was ever updated.
+    assert_eq!(ids(&db, "tools").await.unwrap(), 0);
+    let record = record::Model::get(&db).await.unwrap();
+    assert_eq!(record.tools_updated_at, None);
+    assert_eq!(record.dotfiles_repo, "");
+    assert_it_holds_the_tasks(&db).await;
+
+    // A tool is a name. m8r knows nothing of it until it asks.
+    db.execute_unprepared("INSERT INTO tools (name) VALUES ('claude')")
+        .await
+        .unwrap();
+    let claude = tools::Model::named(&db, "claude").await.unwrap().unwrap();
+    assert_eq!(
+        (&*claude.version, &*claude.status, &*claude.error),
+        ("", "", "")
+    );
+    assert_eq!(
+        (claude.installed, claude.signed_in, claude.checked_at),
+        (None, None, None)
+    );
+    for wrong in [
+        "INSERT INTO tools (name) VALUES ('claude')",
+        "INSERT INTO tools (version) VALUES ('1.0')",
+    ] {
+        assert!(db.execute_unprepared(wrong).await.is_err(), "{wrong}");
+    }
+    let at = "'2026-12-29T00:00:00+00:00'";
+    db.execute_unprepared(&format!("UPDATE settings SET tools_updated_at = {at}"))
+        .await
+        .unwrap();
+    let record = record::Model::get(&db).await.unwrap();
+    assert_eq!(
+        record.tools_updated_at.unwrap().to_rfc3339(),
+        "2026-12-29T00:00:00+00:00"
+    );
+
+    // Back: the table goes, with its rows. The rest is as it was.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(named(&db, "tools").await, [""; 0]);
+    assert_eq!(as_schedules(&db).await, before);
+
+    // And forward again: no tool, and no update.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(ids(&db, "tools").await.unwrap(), 0);
+    let record = record::Model::get(&db).await.unwrap();
+    assert_eq!(record.tools_updated_at, None);
     assert_it_holds_the_tasks(&db).await;
 }

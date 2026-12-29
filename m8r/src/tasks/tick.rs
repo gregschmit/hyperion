@@ -11,6 +11,7 @@ use loco_rs::prelude::*;
 use tokio::task::JoinSet;
 
 use crate::{
+    dotfiles::{self, Account, Alone, Limits},
     initializers::access,
     models::{
         errors, repos, runs, sessions, settings as record, sign_in_codes, tasks, watchlist_items,
@@ -19,7 +20,7 @@ use crate::{
     prompts,
     settings::{self, Settings},
     stream::Printed,
-    tools,
+    tools::{self, Apart, Stop},
 };
 
 /// How much m8r reads of what a run printed.
@@ -36,9 +37,10 @@ impl Task for Tick {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "tick".to_string(),
-            detail: "Queue the tasks that are due, look at the repos, ask the forges about \
-                     the watchlist, and start the runs of the task that has waited the \
-                     longest. The scheduler runs this every minute."
+            detail: "Queue the tasks that are due, look at the repos and the tools, ask \
+                     the forges about the watchlist, update the tools when their time has \
+                     come, and start the runs of the task that has waited the longest. The \
+                     scheduler runs this every minute."
                 .to_string(),
         }
     }
@@ -61,10 +63,13 @@ impl Task for Tick {
 
         queue_due(ctx, &now).await?;
 
-        // One tick at a time talks to the forges: a slow answer mustn't pile ticks up.
+        // One tick at a time talks to the forges and asks the tools: a slow answer mustn't
+        // pile ticks up.
+        let account = Account::of(ctx)?;
         if let Some(_checking) = lock(&settings.data.join("check.lock"))? {
             watchlist_items::Model::refresh(&ctx.db, &settings.shell).await?;
             check_api(ctx).await?;
+            dotfiles::look(&ctx.db, &account, false).await?;
         }
 
         // The tick that has runs in progress holds this lock for as long as they take.
@@ -74,6 +79,23 @@ impl Task for Tick {
         // So nothing is running now, whatever the rows say.
         runs::Model::fail_running(&ctx.db, "m8r stopped while the run was in progress").await?;
 
+        // From here on the tick runs commands, and one listener hears a stop of m8r for all
+        // of them: one that comes between two commands ends the next one too.
+        let stop = Stop::listen()?;
+
+        // The tools update here, where no run is in progress and none starts: an update
+        // changes what a run uses. The runs that wait start after it.
+        let alone = Alone {
+            limits: Limits::default(),
+            stop: stop.clone(),
+        };
+        if let Some(updated) = dotfiles::update_if_due(&ctx.db, &account, alone, &now).await? {
+            // m8r was told to stop, so nothing more starts.
+            if stop.came() || updated.is_ok_and(|outcome| outcome.stopped) {
+                return Ok(());
+            }
+        }
+
         // One task's runs start together, one in each of its repos. Another task's
         // wait for a later tick, and so does a second run of this one in a repo, so two
         // runs never work in the same clone at once.
@@ -82,7 +104,13 @@ impl Task for Tick {
         let record = Arc::new(record::Model::get(&ctx.db).await?);
         let mut running = JoinSet::new();
         for run in runs::Model::next_batch(&ctx.db).await? {
-            running.spawn(execute(ctx.clone(), settings.clone(), record.clone(), run));
+            running.spawn(execute(
+                ctx.clone(),
+                settings.clone(),
+                record.clone(),
+                run,
+                stop.clone(),
+            ));
         }
         // Each run is on its own: one that goes wrong doesn't end the others.
         let mut ended = Ok(());
@@ -98,7 +126,8 @@ impl Task for Tick {
 /// Take the lock file at `path`, or nothing if another process holds it. The lock goes when
 /// the file is dropped, or when the process dies.
 pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
-    let file = File::create(path)?;
+    // The file keeps its time, which says since when a lock is held (see `dotfiles::lock`).
+    let file = File::options().create(true).append(true).open(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
@@ -140,12 +169,13 @@ async fn check_api(ctx: &AppContext) -> Result<()> {
     Ok(errors::Model::set(&ctx.db, errors::API, message.as_deref()).await?)
 }
 
-/// Run one queued run from start to end, and record how it went.
+/// Run one queued run from start to end, and record how it went. A `stop` of m8r ends it.
 async fn execute(
     ctx: AppContext,
     settings: Settings,
     record: Arc<record::Model>,
     run: runs::Model,
+    mut stop: Stop,
 ) -> Result<()> {
     let ctx = &ctx;
     let (task, repo, dir, input) = match prepare(ctx, &record, &run).await? {
@@ -158,6 +188,11 @@ async fn execute(
             return still_there(failed).map(|_| ());
         }
     };
+    // m8r was told to stop before this run started, at any time since the tick began to
+    // listen. The run stays queued.
+    if stop.came() {
+        return Ok(());
+    }
     let started = run
         .into_active_model()
         .started(&ctx.db, &task, &repo, input.clone())
@@ -185,16 +220,18 @@ async fn execute(
     ];
     // `task output` reads this file while the run is in progress.
     let printed = settings.output_file(run.id);
-    let end = tools::run_command(
-        &settings.shell,
-        &run.command,
-        &dir,
-        &input,
-        &printed,
-        limit,
-        &env,
-    )
-    .await;
+    let end = match File::create(&printed) {
+        Ok(output) => {
+            let apart = Apart {
+                output: &output,
+                limit,
+                most: None,
+                stop: &mut stop,
+            };
+            tools::run_command(&settings.shell, &run.command, &dir, &input, apart, &env).await
+        }
+        Err(err) => Err(err),
+    };
     let output = match Printed::read_file(&printed) {
         // The report of an agent that printed a stream is its answer, and not lines of JSON.
         Some(Printed::Stream(stream)) => stream.report(),

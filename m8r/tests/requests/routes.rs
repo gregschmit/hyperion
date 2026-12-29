@@ -79,11 +79,18 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/repos/{id}/remove", "repos"),
     ("GET", "/terminals", "terminals"),
     ("POST", "/terminals", "terminals"),
+    // The Repos page's "Clone": it opens a terminal, so `repos` doesn't cover it.
+    ("POST", "/terminals/clone", "terminals"),
     ("GET", "/terminals/{id}", "terminals"),
     ("POST", "/terminals/{id}/close", "terminals"),
     ("GET", "/settings", "settings"),
     ("POST", "/settings", "settings"),
     ("POST", "/settings/restart", "settings"),
+    // The tools' commands run as the account, and no scope names them.
+    ("GET", "/tools", "tools"),
+    ("POST", "/tools/update", "tools"),
+    ("POST", "/tools/check", "tools"),
+    ("POST", "/tools/{name}/{command}", "tools"),
     ("GET", "/errors", "errors"),
     ("GET", "/connections", "connections"),
     ("POST", "/connections/{id}/revoke", "connections"),

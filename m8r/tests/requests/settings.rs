@@ -103,6 +103,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             links(&page, TABS),
             [
                 r#"<a href="/settings" aria-current="page">Settings</a>"#,
+                r#"<a href="/tools">Tools</a>"#,
                 r#"<a href="/passkeys">Passkeys</a>"#,
                 r#"<a href="/connections">Connections</a>"#,
             ]
@@ -333,6 +334,7 @@ async fn the_passkeys_are_a_tab_under_settings() {
             links(&page, TABS),
             [
                 r#"<a href="/settings">Settings</a>"#,
+                r#"<a href="/tools">Tools</a>"#,
                 r#"<a href="/passkeys" aria-current="page">Passkeys</a>"#,
                 r#"<a href="/connections">Connections</a>"#,
             ]
@@ -364,6 +366,7 @@ async fn the_connections_are_a_tab_under_settings() {
             links(&page, TABS),
             [
                 r#"<a href="/settings">Settings</a>"#,
+                r#"<a href="/tools">Tools</a>"#,
                 r#"<a href="/passkeys">Passkeys</a>"#,
                 r#"<a href="/connections" aria-current="page">Connections</a>"#,
             ]
@@ -386,6 +389,7 @@ async fn the_api_reads_and_changes_the_settings() {
             "ssh_public_key": "",
             "fqdn": "",
             "memory_limit_gb": null,
+            "tools_updated_at": null,
             // m8r manages no account here: no change restarts it, and none waits.
             "restart": "",
         });
@@ -668,6 +672,7 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
                     "ssh_public_key": PUBLIC_KEY,
                     "fqdn": "",
                     "memory_limit_gb": null,
+                    "tools_updated_at": null,
                     "restart": "",
                 })
             )

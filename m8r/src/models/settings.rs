@@ -1,7 +1,7 @@
 //! The settings record: one row that says who m8r is on its host. It has the name of the
 //! account that m8r runs as, the developer's dotfiles repo, the directory that a repo's path
-//! is from, the account's SSH key pair, the name that people reach m8r at, and a limit on
-//! m8r's memory.
+//! is from, the account's SSH key pair, the name that people reach m8r at, a limit on m8r's
+//! memory, and when the tools were last updated.
 //!
 //! It isn't `crate::settings::Settings`. That one is the `settings:` block of the config
 //! file, which an install is given. The record is what the developer says in the pages.
@@ -27,8 +27,8 @@ use loco_rs::prelude::*;
 use serde::{Deserialize, Deserializer};
 use tokio::process::Command;
 
-use super::{errors, repos, Checked};
-use crate::settings::Settings;
+use super::{errors, repos, tools, Checked};
+use crate::{dotfiles, settings::Settings};
 
 /// The id of the one row. The table's check takes no other.
 const ID: i64 = 1;
@@ -190,7 +190,7 @@ fn clone_source(text: &str) -> Checked<String> {
 
 /// A directory that the repos' paths can be from, or why `text` isn't one. It says its whole
 /// place, so that it's the same directory whatever m8r was started in.
-fn whole_place(text: &str) -> Checked<String> {
+pub(crate) fn whole_place(text: &str) -> Checked<String> {
     let dir = text.trim();
     let whole = dir == "~" || dir.starts_with("~/") || dir.starts_with('/');
     if !whole || dir.chars().any(char::is_control) {
@@ -269,13 +269,13 @@ impl std::fmt::Debug for Saved {
 }
 
 /// The home of the account that m8r runs as.
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 
 /// A place that's written whole: `~` and what follows `~/` are in `home`, and a full path
 /// stays. A `~` that isn't the home's stays a name.
-fn place(written: &str, home: &Path) -> PathBuf {
+pub(crate) fn place(written: &str, home: &Path) -> PathBuf {
     let inside = match written.strip_prefix("~/") {
         // One more slash would make a full path of it, which is nowhere in the home.
         Some(inside) => inside.trim_start_matches('/'),
@@ -310,6 +310,8 @@ pub struct Managed {
     pub username: String,
     /// The account's home, where `.ssh` is.
     pub home: PathBuf,
+    /// The account's login shell, which starts what m8r runs as the account.
+    pub shell: String,
     /// m8r's data directory, where the files for what starts m8r are.
     pub data: PathBuf,
     /// `settings.url`: where people reach m8r now.
@@ -345,6 +347,7 @@ impl Managed {
         Ok(Self {
             username,
             home,
+            shell: settings.shell.clone(),
             data: settings.data.clone(),
             url: settings.url.clone(),
         })
@@ -704,6 +707,9 @@ impl Model {
     /// Change the record: only what `changes` has. A change of `repos_dir` moves no clone,
     /// and it can't make two repos one clone.
     ///
+    /// Where m8r manages its account, the `m8r.toml` of the dotfiles repo can say where the
+    /// repos are. While it does, `repos_dir` takes no other value (see `dotfiles`).
+    ///
     /// Where m8r manages its account (`managed`), a blank username is the name that the
     /// account has, another name must be free for the account to take, and the files of the
     /// data directory get what's saved of `username`, `fqdn` and `memory_limit_gb`. The next
@@ -724,6 +730,22 @@ impl Model {
             Ok(checked) => checked,
             Err(problem) => return Ok(Err(problem)),
         };
+        // The file of the dotfiles repo wins over the record, where m8r applies it.
+        let from_file = match (managed, &changes.repos_dir) {
+            (Some(managed), Some(_)) => {
+                dotfiles::repos_dir(&before, &managed.shell, &managed.home).await
+            }
+            _ => None,
+        };
+        if let (Some(from_file), Some(repos_dir)) = (from_file, &changes.repos_dir) {
+            if from_file != *repos_dir {
+                return Ok(Err(format!(
+                    "The dotfiles repo's {} says that the repos are in {from_file}, and the \
+                     file wins. Change the repos dir there.",
+                    dotfiles::FILE
+                )));
+            }
+        }
         if let (Some(managed), Some(username)) = (managed, changes.username.as_mut()) {
             if username.is_empty() {
                 username.clone_from(&managed.username);
@@ -755,6 +777,12 @@ impl Model {
                 .collect()
         };
         let mut changed = before.clone().into_active_model();
+        // The time of the last update of the tools is of one dotfiles repo. Another repo has
+        // had no update, and its first one is due.
+        let another = |repo: &String| *repo != before.dotfiles_repo;
+        if changes.dotfiles_repo.as_ref().is_some_and(another) {
+            changed.tools_updated_at = Set(None);
+        }
         for (column, value) in [
             (&mut changed.username, changes.username),
             (&mut changed.dotfiles_repo, changes.dotfiles_repo),
@@ -770,6 +798,18 @@ impl Model {
         }
         let txn = db.begin().await?;
         let record = changed.update(&txn).await?;
+        // What an update or a look said of one dotfiles repo says nothing of another: its
+        // errors end with the save, and a look raises again what's true of the new one.
+        // Each tool keeps what m8r asked it, and its error says that much.
+        if record.dotfiles_repo != before.dotfiles_repo {
+            for subject in [errors::DOTFILES, errors::FILE, errors::INSTALL] {
+                errors::Model::clear(&txn, subject).await?;
+            }
+            for tool in tools::Model::forget_errors(&txn).await? {
+                let problem = tool.problem();
+                errors::Model::set(&txn, &errors::tool(&tool.name), problem.as_deref()).await?;
+            }
+        }
         // A task starts a run in each of its repos at once, and a clone takes one. The look
         // is after the write: the database takes one writer at a time, so no save of a repo
         // comes between the two. It's for each repos dir that comes, and not only for a new
@@ -780,6 +820,25 @@ impl Model {
                     "With the repos dir {}, the repos {} and {} are one clone, and a clone is \
                      one repo. Change or remove one of them first.",
                     record.repos_dir, one.path, other.path
+                )));
+            }
+        }
+        // The checkout of the dotfiles repo is m8r's to keep, and no repo's clone. This
+        // looks only when the save puts the checkout at another place: a repo that the
+        // data has at the place where the checkout is has an error of its own (see
+        // `repos::Model::check`), and must not stop every other save.
+        let checkout = |record: &Self| {
+            let checkout = dotfiles::Checkout::of(record, &home()).and_then(Result::ok);
+            checkout.map(|checkout| checkout.dir)
+        };
+        if let Some(dir) = checkout(&record).filter(|dir| Some(dir) != checkout(&before).as_ref()) {
+            if let Some(repo) = repos::Model::at_dotfiles(&txn, &record).await? {
+                return Ok(Err(format!(
+                    "With these settings, the checkout of the dotfiles repo is {}, and that's \
+                     the clone of the repo {}. m8r keeps the checkout itself, so remove that \
+                     repo or change its path first.",
+                    dir.display(),
+                    repo.path
                 )));
             }
         }
@@ -795,6 +854,10 @@ impl Model {
             (
                 "memory_limit_gb",
                 record.memory_limit_gb != before.memory_limit_gb,
+            ),
+            (
+                "tools_updated_at",
+                record.tools_updated_at != before.tools_updated_at,
             ),
         ]
         .into_iter()

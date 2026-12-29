@@ -8,6 +8,8 @@
   as a terminal window that you close: the shell and its jobs get a hangup. So do all of
   them when m8r's pages stop.</p>
 
+{% if gone %}<div class="problem" id="gone">That terminal is gone, and m8r keeps nothing of
+  it: someone closed it, a new terminal took its place, or m8r started again.</div>{% endif %}
 {# With no place for a terminal, the line beside the button says so. #}
 {% if has_problem and not full %}<div class="problem">{{ problem }}</div>{% endif %}
 <form class="row" method="post" action="/terminals">

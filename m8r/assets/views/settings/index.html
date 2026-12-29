@@ -11,8 +11,8 @@
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
 {% if settings.waits %}
 <div class="setup" id="restart-waits">A change of the username, the FQDN or the memory limit GB
-  waits for a restart: a run was in progress when it was saved. Restart m8r, below, when no run
-  is in progress.</div>
+  waits for a restart: a run or an update of the tools was in progress when it was saved. Restart
+  m8r, below, when nothing is in progress.</div>
 {% endif %}
 <form method="post" action="/settings">
   <label for="username">Username <small>the name of the account that m8r runs as</small></label>
@@ -26,13 +26,21 @@
   {% endif %}
 
   <label for="dotfiles_repo">Dotfiles repo <small>the account's dotfiles, as <code>git clone</code>
-    takes them. m8r keeps this, and clones nothing.</small></label>
+    takes them. {% if settings.managed %}m8r clones them into the repos dir, and installs and
+    updates what their <code>m8r.toml</code> declares: see <a href="/tools">Tools</a>.{% else
+    %}m8r reads their <code>m8r.toml</code> from their checkout in the repos dir, and shows the
+    tools that it declares: see <a href="/tools">Tools</a>. It clones nothing here.{% endif
+    %}</small></label>
   <input type="text" id="dotfiles_repo" name="dotfiles_repo" class="wide mono" value="{{ form.dotfiles_repo }}" placeholder="git@git.example.com:you/dotfiles.git" autocomplete="off" autocapitalize="none" spellcheck="false">
 
   <label for="repos_dir">Repos dir <small>where the clones are. A repo's path is from here,
     unless it starts with <code>/</code> or <code>~</code>. A change moves no clone: move the
     clones too, or a repo's directory is missing and its runs fail.</small></label>
-  <input type="text" id="repos_dir" name="repos_dir" class="mono" value="{{ form.repos_dir }}" placeholder="~/git" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+  <input type="text" id="repos_dir" name="repos_dir" class="mono" value="{{ form.repos_dir }}" placeholder="~/git" autocomplete="off" autocapitalize="none" spellcheck="false" required{% if settings.repos_dir_from_file %} disabled{% endif %}>
+  {% if settings.repos_dir_from_file %}
+  <p class="muted" id="repos-dir-from-file">The dotfiles repo's <code>m8r.toml</code> sets this.
+    Change it there.</p>
+  {% endif %}
 
   <label for="fqdn">FQDN <small>the name that people and MCP clients reach m8r at. Passkeys and
     connections belong to a name: after a change, sign in with a sign-in code from
@@ -53,7 +61,7 @@
 
   <p><button class="primary">Save</button>{% if settings.managed %}
     <span class="muted">A change of the username, the FQDN or the memory limit GB restarts m8r
-    at once, unless a run is in progress.</span>{% endif %}</p>
+    at once, unless a run or an update of the tools is in progress.</span>{% endif %}</p>
 </form>
 
 <h2>SSH public key</h2>
@@ -86,7 +94,7 @@
 {% if settings.managed %}
 <h2>Restart</h2>
 <p class="muted">m8r ends cleanly and starts again, which takes some seconds. It refuses while a
-  run is in progress, because a restart would end the run.</p>
+  run or an update of the tools is in progress, because a restart would end it.</p>
 <form method="post" action="/settings/restart" onsubmit="return confirm('Restart m8r now?')">
   <button>Restart m8r</button>
 </form>

@@ -9,6 +9,7 @@ use std::{
 use loco_rs::{boot::ServeParams, prelude::*};
 use m8r::{
     app::App,
+    dotfiles,
     models::settings::{self as record, Changes, Limit},
     restart::{Pending, Restart},
     settings::Settings,
@@ -92,15 +93,15 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
     tick.try_lock().unwrap();
     assert_eq!(
         restart.ask(db, &settings).await.unwrap().unwrap_err(),
-        "A run is in progress, and a restart would end it. Restart m8r when no run is in \
-         progress."
+        "A run or an update of the tools is in progress, and a restart would end it. \
+         Restart m8r when nothing is in progress."
     );
     let review = start(db, queue(db, "review", "/a", "cat").await, "p").await;
     assert_eq!(
         restart.ask(db, &settings).await.unwrap().unwrap_err(),
         format!(
-            "Run {} (review) is in progress, and a restart would end it. Restart m8r when no \
-             run is in progress.",
+            "Run {} (review) is in progress, and a restart would end it. Restart m8r when \
+             nothing is in progress.",
             review.id
         )
     );
@@ -109,7 +110,7 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
         restart.ask(db, &settings).await.unwrap().unwrap_err(),
         format!(
             "Runs {} (review), {} (triage) are in progress, and a restart would end them. \
-             Restart m8r when no run is in progress.",
+             Restart m8r when nothing is in progress.",
             review.id, triage.id
         )
     );
@@ -131,6 +132,72 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
     // tick that a scheduler in this process started still finds it taken.
     drop(restart);
     assert!(taken());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restart_is_refused_while_a_command_of_a_tool_is_in_progress() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("restart-tool");
+    let settings = managed(&sandbox, &boot.app_context);
+    let restart = Restart::default();
+
+    // A tool's Install or Update from its button runs in a terminal, which a restart
+    // ends. It holds the lock of the tools' updates, and no run lock: runs go on under it.
+    let command = dotfiles::lock(&settings).unwrap().unwrap();
+    assert_eq!(
+        restart.ask(db, &settings).await.unwrap().unwrap_err(),
+        "A run or an update of the tools is in progress, and a restart would end it. \
+         Restart m8r when nothing is in progress."
+    );
+    assert!(!restart.is_asked());
+    // The pages took no run lock for a restart that they refused.
+    let run_lock = File::create(settings.lock_file()).unwrap();
+    assert!(run_lock.try_lock().is_ok());
+    drop(run_lock);
+
+    // The command ends, and the restart comes.
+    drop(command);
+    assert_eq!(restart.ask(db, &settings).await.unwrap(), Ok(()));
+    assert!(restart.is_asked());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_save_under_a_command_of_a_tool_waits_for_the_restart() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("restart-save-tool");
+    // A place where m8r manages its account.
+    let mut ctx = sandbox.context(&boot.app_context, "cat");
+    ctx.config.settings.as_mut().unwrap()["managed"] = json!(true);
+    let settings = Settings::from_context(&ctx).unwrap();
+    let restart = Restart::default();
+
+    // A tool's Install works in its terminal, and holds the lock of the tools' updates.
+    let command = dotfiles::lock(&settings).unwrap().unwrap();
+    let limit = Changes {
+        memory_limit_gb: Some(Some(Limit::Number(8))),
+        ..Changes::default()
+    };
+    let saved = record::Model::change(db, None, limit).await;
+    let saved = saved.unwrap().unwrap();
+    assert!(saved.needs_restart);
+    // The record has the change, and its restart waits as it does under a run: m8r stays
+    // up, and the terminal with it.
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Waits);
+    assert!(!restart.is_asked());
+    let run_lock = File::create(settings.lock_file()).unwrap();
+    assert!(run_lock.try_lock().is_ok());
+    drop(run_lock);
+
+    // The command ends. The change still waits, for the Restart button, which works now.
+    drop(command);
+    assert_eq!(restart.pending(), Pending::Waits);
+    assert_eq!(restart.ask(db, &settings).await.unwrap(), Ok(()));
+    assert_eq!(restart.pending(), Pending::Now);
 }
 
 #[tokio::test]

@@ -17,4 +17,5 @@ mod settings;
 mod sign_in_codes;
 mod tasks;
 mod terminals;
+mod tools;
 mod watchlist;

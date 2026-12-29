@@ -1319,6 +1319,7 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
             "/terminals",
             "/terminals/abcd1234",
             "/settings",
+            "/tools",
             "/connections",
             "/static/m8r.css",
             "/.well-known/nope",
@@ -1336,7 +1337,11 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
             "/tasks/1/run",
             "/terminals",
             "/terminals/abcd1234/close",
+            "/terminals/clone",
             "/settings",
+            "/tools/update",
+            "/tools/check",
+            "/tools/claude/login",
         ] {
             let res = request.post(path).authorization_bearer(access_token).await;
             assert_eq!(res.status_code(), 401, "{path}");
