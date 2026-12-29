@@ -2104,18 +2104,6 @@ sign_in_codes    digest (unique), session → sessions ON DELETE CASCADE (option
 
 ## Not built
 
-- **OAuth for the MCP endpoint.** Claude's connectors sign in with OAuth by default, and take a
-  fixed `Authorization` header only where Anthropic turned that on (see
-  [its connector docs](https://claude.com/docs/connectors/building)). If Duet can't send m8r's
-  token, m8r needs the MCP specification's OAuth flow.
-- **The rest of m8r as MCP tools.** The MCP endpoint changes the watchlist, and nothing else.
-  A client such as Duet can't add a repo, or write or start a task: the pages and the API
-  do that.
-- **Requests from the forge.** m8r could ask each forge which PRs/MRs wait for your review, and
-  put them on the watchlist for review. You or another automation can set the action now.
-- **A run for each item.** A run gets its repo's items in one prompt, and one agent works
-  through them. m8r could start an agent for each item, with a limit on how many run at once
-  and a worktree for each.
-- **Setup in the app:** a dotfiles repo and credentials that m8r installs for you, and the
-  choice of an existing database.
-- **A digest by email:** what the day's runs reported, with an access link.
+- **The choice of an existing database in the app.** A new m8r starts with an empty database.
+  To use an older one, put it in place from the host (see
+  [When something is wrong](#when-something-is-wrong)).
