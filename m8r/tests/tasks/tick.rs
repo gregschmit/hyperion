@@ -872,7 +872,7 @@ async fn a_tick_says_when_a_run_could_not_reach_the_api() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-pages");
     let up = sandbox.context(&boot.app_context, "cat");
-    // Nothing listens where the pages should be: they're down, or a firewall is in the way.
+    // Nothing listens where the pages should be.
     let mut down = up.clone();
     down.config.server.port = sandbox.closed_port().into();
 
@@ -893,6 +893,28 @@ async fn a_tick_says_when_a_run_could_not_reach_the_api() {
     // They answer again, and the next tick sees it.
     tick(&up).await;
     assert!(!errors(&up).await.contains(&"API".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_reaches_pages_that_listen_on_every_address() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-every-address");
+    // As in m8r's container, where the pages listen for the host's proxy too.
+    let mut ctx = sandbox.context(&boot.app_context, r#"echo "$M8R_URL""#);
+    ctx.config.server.binding = "0.0.0.0".to_string();
+    let run = queue(&ctx, &sandbox, "").await;
+
+    tick(&ctx).await;
+
+    // The run gets an address that it can connect to, and the tick finds the pages there.
+    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    assert_eq!(run.status, "done", "{}", run.error);
+    assert_eq!(
+        run.output,
+        format!("http://127.0.0.1:{}\n", ctx.config.server.port)
+    );
+    assert!(!errors(&ctx).await.contains(&"API".to_string()));
 }
 
 #[tokio::test]

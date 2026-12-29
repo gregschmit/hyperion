@@ -1,0 +1,13 @@
+# What the image needs none of (see Containerfile). A change to one of these builds nothing.
+target
+tests
+data
+.claude
+.env
+config/local.yaml
+config/*.local.yaml
+*.md
+*.sqlite
+*.sqlite-*
+Containerfile
+.containerignore

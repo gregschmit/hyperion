@@ -17,6 +17,6 @@ target/
 
 *.sqlite
 *.sqlite-*
-# m8r's secret, which install makes on the server, and what development leaves behind.
+# A file of secrets, and what development leaves behind.
 .env
 /data/

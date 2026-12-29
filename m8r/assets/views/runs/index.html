@@ -9,9 +9,9 @@
 {% if setup %}
 <section class="setup">
   <h2>m8r is up, and has nothing to do yet</h2>
-  <p>m8r runs your agent as the <code>m8r</code> user, with the tools and logins in that user's
-    home. It installs none of them. Become that user (<code>sudo -iu m8r</code>), and set its home
-    up as you would a new computer:</p>
+  <p>m8r runs your agent as the account of its container, with the tools and logins in that
+    account's home. It installs none of them. Get a shell there (<code>m8r shell</code>, on the
+    host), and set the home up as you would a new computer:</p>
   <ol>
     <li>Install your dotfiles and tools: the agent CLI, <code>gh</code>, <code>glab</code>.</li>
     <li>Log each of them in.</li>

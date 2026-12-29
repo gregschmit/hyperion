@@ -438,7 +438,7 @@ impl Managed {
     }
 
     /// Whether the account can't take `name`, because another account has it. The entrypoint
-    /// can't rename the account to such a name, and then the container doesn't start.
+    /// gives the account no such name: the account then keeps the name that it has.
     async fn is_taken(&self, name: &str) -> Checked<bool> {
         Ok(name != self.username && Self::has_account(name).await?)
     }

@@ -478,7 +478,8 @@ async fn development_alone_keeps_the_schema_file() {
             .output()
     };
 
-    // The box runs in its checkout, and mustn't write there. A test leaves the file to you.
+    // Production runs from an image, where the file has no place. A test leaves the file to
+    // you.
     for environment in ["production", "test"] {
         let ran = migrate(environment).await.unwrap();
         let said = String::from_utf8_lossy(&ran.stderr);

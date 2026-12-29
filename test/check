@@ -13,6 +13,7 @@
 #                      router (lan)---(rtr) switch (c4)---(eth0) c4, a guest on guest6
 #   isp6 (up6)---(wan6)                            (c5)---(eth0) c5, a guest on guest6
 #                                                  (c6)---(eth0) c6, on the rXg's network
+#                             (m8r0)---(eth0) m8r, in place of m8r's container
 #
 # Prints a PASS or FAIL line per check, and exits non-zero if any check fails. The fake hosts'
 # configs and logs are in /run/check.
@@ -661,44 +662,90 @@ check $? "reload-or-restart with the good file again brings routing back"
 
 ## m8r
 
-# m8r and its agents run as the m8r user (see nftables.conf). A process run as m8r here stands
-# in for them: it may reach the internet (here, example.com, on isp4), the router's DNS and
-# m8r's own pages, but nothing on the LAN, and none of the router's other services.
-
-# Connect as m8r to $1 (host:port), and print what the server says.
-m8r_tcp() {
-  runuser -u m8r -- socat -T2 - "TCP:$1,connect-timeout=2" </dev/null 2>/dev/null
-}
-
-id -u m8r >/dev/null 2>&1
-check $? "install added the m8r user"
+# m8r and its agents run in a container, on a bridge of its own, m8r0 (see nftables.conf and
+# containers/systemd/m8r.network). A namespace on a link with that name stands in for it. It may
+# open a connection to anything that the router routes to: the internet (here, example.com, on
+# isp4), the router's own services, the hosts on the router's networks, and another container's
+# bridge. Only the router opens a connection to it, as nginx does to m8r's pages.
+ip netns add m8r
+ip -n m8r link set lo up
+ip -n m8r link add eth0 type veth peer name m8r0 netns router
+ip addr add 10.51.50.1/24 dev m8r0
+ip link set m8r0 up
+ip -n m8r addr add 10.51.50.2/24 dev eth0
+ip -n m8r link set eth0 up
+ip -n m8r route add default via 10.51.50.1
 ip -n isp4 addr add 192.0.2.80/32 dev lo
 for port in 22 80 443; do
   listen isp4 $port isp4
 done
-# m8r's pages, as m8r-web would serve them to nginx.
-runuser -u m8r -- socat TCP-LISTEN:5150,bind=127.0.0.1,fork,reuseaddr "SYSTEM:echo pages" \
-  </dev/null >/dev/null 2>&1 &
+# m8r's pages, as the container serves them to nginx.
+listen m8r 5150 pages
+# For names, the container asks podman's resolver at the bridge's address, which asks the
+# router's own (see m8r.network). A second dnsmasq stands in for podman's.
+dnsmasq --conf-file=/dev/null --pid-file=$LOG/m8r-dns.pid --listen-address=10.51.50.1 \
+  --bind-interfaces --no-resolv --server=127.0.0.1 --cache-size=0
 sleep 1
 
-answer=$(runuser -u m8r -- getent ahostsv4 example.com | awk 'NR == 1 { print $1 }')
-[ "$answer" = 192.0.2.80 ]
-check $? "m8r looks up example.com through dnsmasq: $answer"
+for name in example.com client1.home.arpa; do
+  answer=$(ip netns exec m8r dig +short +time=2 +tries=1 @10.51.50.1 $name 2>&1)
+  case $name in example.com) want=192.0.2.80 ;; *) want=$c1_ip ;; esac
+  [ "$answer" = "$want" ]
+  check $? "m8r's container looks up $name through the router's resolver: $answer"
+done
+kill "$(cat $LOG/m8r-dns.pid)"
 for port in 22 80 443; do
-  [ "$(m8r_tcp "192.0.2.80:$port")" = isp4 ]
-  check $? "m8r reaches the internet (example.com) on TCP $port"
+  [ "$(tcp m8r "192.0.2.80:$port")" = isp4 ]
+  check $? "m8r's container reaches the internet (example.com) on TCP $port"
 done
-for target in "$c1_ip:22" "$c1_ip:443" 127.0.0.1:22 127.0.0.1:443 127.0.0.1:5432 172.31.0.1:6379 \
-  172.31.0.1:11443 "$wan4_ip:5432"; do
-  [ -z "$(m8r_tcp "$target")" ]
-  check $? "m8r can't reach $target"
+peer=$(tcp m8r 209.173.223.177:7)
+[ "$peer" = "$wan4_ip" ]
+check $? "m8r's container reaches the IPv4 ISP from wan4's address: $peer"
+# The router's own services, at its address on each network (its public one too, where its
+# other sites are), and a LAN host.
+for target in 10.51.50.1:22 10.51.50.1:443 10.51.50.1:5432 172.31.0.1:22 172.31.0.1:6379 \
+  172.31.0.1:11443 "$wan4_ip:80" "$wan4_ip:443"; do
+  [ "$(tcp m8r "$target")" = router ]
+  check $? "m8r's container reaches the router's own service at $target"
 done
-[ "$(m8r_tcp 127.0.0.1:5150)" = pages ]
-check $? "m8r reaches its own pages on TCP 5150, where an agent uses m8r's API"
-[ "$(tcp router 127.0.0.1:5150)" = pages ]
-check $? "other users on the router (nginx) reach m8r's pages on TCP 5150, and get the answer"
-[ "$(tcp router "$c1_ip:22")" = c1 ]
-check $? "other users on the router still reach c1 on TCP 22"
+for port in 22 443; do
+  [ "$(tcp m8r "$c1_ip:$port")" = c1 ]
+  check $? "m8r's container reaches c1, on the LAN, on TCP $port"
+done
+# Another container's bridge, as podman makes one.
+ip netns add other
+ip -n other link set lo up
+ip -n other link add eth0 type veth peer name podman1 netns router
+ip addr add 10.89.0.1/24 dev podman1
+ip link set podman1 up
+ip -n other addr add 10.89.0.2/24 dev eth0
+ip -n other link set eth0 up
+ip -n other route add default via 10.89.0.1
+listen other 80 other
+sleep 1
+[ "$(tcp m8r 10.89.0.2:80)" = other ]
+check $? "m8r's container reaches a container on another bridge on TCP 80"
+[ "$(tcp router 10.51.50.2:5150)" = pages ]
+check $? "the router (nginx) reaches m8r's pages in the container on TCP 5150, and gets the answer"
+ip -n isp4 route add 10.51.50.0/24 via "$wan4_ip"
+for c in c1 isp4 other; do
+  [ -z "$(tcp $c 10.51.50.2:5150)" ]
+  check $? "$c can't reach m8r's pages in the container"
+done
+# While the container is down, its bridge is gone. What the router sends to it then mustn't go
+# to the internet, where another host can have its address (here, isp4).
+ip link set m8r0 down
+ip -n isp4 addr add 10.51.50.2/32 dev lo
+listen isp4 5150 isp4
+sleep 1
+[ -z "$(tcp router 10.51.50.2:5150)" ]
+check $? "with the container down, the router (nginx) sends nothing for it to the internet"
+ip -n isp4 addr del 10.51.50.2/32 dev lo
+ip link set m8r0 up
+ip -n m8r route replace default via 10.51.50.1
+sleep 1
+[ "$(tcp router 10.51.50.2:5150)" = pages ]
+check $? "with the container up again, the router (nginx) reaches m8r's pages"
 
 ## Guest networks
 
@@ -824,6 +871,11 @@ unreachable c3 c1 "$c1_ip"
 unreachable c4 c1 "[$c1_ip6]"
 unreachable c1 c3 "$c3_ip"
 unreachable c1 c4 "[$c4_ip6]"
+# m8r's container (see above) reaches a guest. No guest reaches the container.
+[ "$(tcp m8r "$c3_ip:80")" = c3 ]
+check $? "m8r's container reaches c3, a guest, on TCP 80"
+[ -z "$(tcp c3 10.51.50.2:5150)" ]
+check $? "c3 can't reach m8r's pages in the container"
 
 # A guest that sends from a LAN address gets nothing through: the replies would go to the LAN.
 ip -n c3 addr add 172.31.0.99/32 dev eth0
@@ -853,6 +905,14 @@ peer=$(tcp c1 10.255.0.5:7)
 check $? "c1 reaches c6 on the rXg's network, from its own address (no NAT): $peer"
 [ "$(tcp c6 "$c1_ip:80")" = c1 ]
 check $? "c6 reaches c1"
+# m8r's container reaches the rXg's network too. c6 gets a route back to it here: on the
+# router, podman's own NAT gives what the container sends the router's address on each link.
+ip -n c6 route add 10.51.50.0/24 via 10.255.0.2
+peer=$(tcp m8r 10.255.0.5:7)
+[ "$peer" = 10.51.50.2 ]
+check $? "m8r's container reaches c6 on the rXg's network: $peer"
+[ -z "$(tcp c6 10.51.50.2:5150)" ]
+check $? "c6 can't reach m8r's pages in the container"
 # The guests and the rXg's network don't reach each other.
 [ -z "$(tcp c3 10.255.0.5:7)" ]
 check $? "c3 can't reach c6"

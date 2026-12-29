@@ -1,4 +1,4 @@
-use std::{path::PathBuf, time::Duration};
+use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
 use loco_rs::prelude::*;
 use serde::Deserialize;
@@ -19,7 +19,8 @@ pub struct Settings {
     pub data: PathBuf,
     /// Whether the account that m8r runs as is m8r's own to manage: true in the container,
     /// and nowhere else. Only then does m8r write outside `data` (see
-    /// `models::settings::Managed`).
+    /// `models::settings::Managed`). Settings that don't say are false.
+    #[serde(default)]
     pub managed: bool,
 }
 
@@ -54,9 +55,19 @@ impl Settings {
     }
 }
 
-/// Where a run reaches m8r's API: the address that the pages listen on, on this host.
+/// The address where a run reaches m8r's pages, on this host: the one that they listen on.
+/// Pages that listen on every address (`0.0.0.0`) answer on loopback.
+#[must_use]
+pub fn local_host(ctx: &AppContext) -> String {
+    let binding = &ctx.config.server.binding;
+    match binding.parse::<Ipv4Addr>() {
+        Ok(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.to_string(),
+        _ => binding.clone(),
+    }
+}
+
+/// Where a run reaches m8r's API.
 #[must_use]
 pub fn local_url(ctx: &AppContext) -> String {
-    let server = &ctx.config.server;
-    format!("http://{}:{}", server.binding, server.port)
+    format!("http://{}:{}", local_host(ctx), ctx.config.server.port)
 }

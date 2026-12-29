@@ -1,0 +1,43 @@
+#!/bin/sh
+
+# The m8r command in m8r's container, as the account. The host's m8r command (src/usr/bin/m8r
+# in this repo) runs it here, and the account can run it in a shell of its own.
+#
+#   m8r shell                 a login shell as the account, in its home
+#   m8r <command> [args]      m8r-cli, with the settings that m8r runs with: see `m8r --help`
+
+set -eu
+
+# Root becomes the account for good, as the entrypoint does.
+if [ "$(id -u)" -eq 0 ]; then
+  exec setpriv --reuid=1000 --regid=1000 --init-groups --inh-caps=-all --bounding-set=-all \
+    --no-new-privs -- "$0" "$@"
+fi
+
+if [ ! -r /run/m8r.env ]; then
+  echo "m8r: the container hasn't started m8r yet." >&2
+  exit 1
+fi
+# The caller's own, which outlast what follows.
+term=${TERM:-xterm}
+log_level=${LOG_LEVEL:-}
+# The environment that m8r runs with, as the entrypoint wrote it: NAME=value, one to a line.
+while IFS= read -r line; do
+  case $line in *=*) ;; *) continue ;; esac
+  case ${line%%=*} in "" | [0-9]* | *[!A-Za-z0-9_]*) continue ;; esac
+  # shellcheck disable=SC2163 # Exports NAME=value, as it reads.
+  export "$line"
+done </run/m8r.env
+if [ -n "$log_level" ]; then export LOG_LEVEL="$log_level"; fi
+
+if [ "${1:-}" = shell ]; then
+  # What a login gives, as a run's command gets it, and nothing of m8r's own environment: a
+  # tool in a repo would take m8r's DATABASE_URL for its own.
+  cd "$HOME"
+  exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" PATH="$PATH" \
+    TERM="$term" ${LANG:+"LANG=$LANG"} ${LC_ALL:+"LC_ALL=$LC_ALL"} ${TZ:+"TZ=$TZ"} "$SHELL" -l
+fi
+
+# The app reads config/ and assets/ from its working directory.
+cd /opt/m8r
+exec bin/m8r-cli "$@"

@@ -1,0 +1,60 @@
+# m8r's image: the app, and a Debian for the account that runs it and its agents (see
+# README.md, "Deploying"). `install` builds it on the host, from this directory, under the
+# name that `m8r restart` takes a new image from:
+#
+#   podman build --network host --tag localhost/m8r:next --build-arg M8R_PACKAGES="…" .
+
+FROM docker.io/library/rust:1.100-slim-trixie AS build
+# `install` removes the images that a newer build left behind, by this label.
+LABEL org.opencontainers.image.title="m8r"
+WORKDIR /src
+COPY . .
+# The caches outlive a build, so a later one compiles only m8r's own crates. Those it always
+# compiles anew: cargo goes by a file's time, which a checkout doesn't keep.
+RUN --mount=type=cache,id=m8r-cargo,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=m8r-target,target=/src/target,sharing=locked \
+    cargo clean --release --locked --package m8r --package migration \
+    && cargo build --release --locked \
+    && cp target/release/m8r-cli /usr/local/bin/m8r-cli
+
+FROM docker.io/library/debian:trixie-slim
+LABEL org.opencontainers.image.title="m8r"
+
+# What a developer's dotfiles and agents expect of a computer. There is no sudo: the account
+# installs its other tools in its home, and M8R_PACKAGES (in /etc/default/m8r on the host)
+# adds Debian packages here. catatonit is the container's init (see container/entrypoint), and
+# python3 also runs bin/artifact.
+ARG M8R_PACKAGES=""
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        bash-completion build-essential bzip2 ca-certificates catatonit curl file git gnupg \
+        iproute2 iputils-ping jq less libssl-dev locales openssh-client pkg-config procps \
+        psmisc python3 python3-venv ripgrep rsync sqlite3 tzdata unzip vim-tiny wget xz-utils \
+        zip zstd \
+        $M8R_PACKAGES \
+    && rm -rf /var/lib/apt/lists/* \
+    && sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
+    && locale-gen
+ENV LANG=en_US.UTF-8
+
+# The app reads config/ and assets/ from its working directory, and gives a run bin/artifact.
+WORKDIR /opt/m8r
+COPY --from=build /usr/local/bin/m8r-cli bin/m8r-cli
+COPY bin/artifact bin/artifact
+COPY assets assets
+COPY config config
+COPY container/entrypoint /usr/local/sbin/m8r-entrypoint
+COPY container/m8r /usr/local/bin/m8r
+
+# The account (uid 1000) owns the data. The host mounts its own directories here and at /home.
+RUN install -d -o 1000 -g 1000 /data
+
+# What the image is. Where m8r is reached (HOST) and the rest come from /etc/default/m8r.
+ENV LOCO_ENV=production \
+    BINDING=0.0.0.0 \
+    DATABASE_URL=sqlite:///data/m8r.sqlite?mode=rwc \
+    M8R_DATA=/data \
+    M8R_MANAGED=true
+
+EXPOSE 5150
+ENTRYPOINT ["/usr/local/sbin/m8r-entrypoint"]

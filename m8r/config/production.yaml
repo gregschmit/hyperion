@@ -1,7 +1,8 @@
 # Production. A secret or an address has no default here: `get_env(name="X")` fails at startup
 # when X is unset, which is better than running with a development secret.
 #
-# The variables this file needs: M8R_SECRET, HOST and DATABASE_URL.
+# The variables this file needs: M8R_SECRET, HOST, DATABASE_URL and M8R_DATA. m8r's image
+# (see ../Containerfile) sets the last two, and BINDING and M8R_MANAGED.
 
 logger:
   enable: true
@@ -11,7 +12,8 @@ logger:
 
 server:
   port: <%= get_env(name="PORT", default="5150") %>
-  # Loopback: a reverse proxy with TLS goes in front.
+  # Loopback: a reverse proxy with TLS goes in front. In its container, m8r listens on every
+  # address (0.0.0.0), and only the host's proxy can reach the container.
   binding: <%= get_env(name="BINDING", default="127.0.0.1") %>
   # The public URL, e.g. https://m8r.example.com. With https, cookies are Secure.
   host: <%= get_env(name="HOST") %>
@@ -30,7 +32,7 @@ workers:
   mode: BackgroundAsync
 
 database:
-  # e.g. sqlite:///var/lib/m8r/m8r.sqlite?mode=rwc
+  # e.g. sqlite:///data/m8r.sqlite?mode=rwc
   uri: <%= get_env(name="DATABASE_URL") %>
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
@@ -71,7 +73,7 @@ settings:
   agent: '<%= get_env(name="M8R_AGENT", default="claude -p --dangerously-skip-permissions") %>'
   # Minutes before a run is killed.
   run_limit: 120
-  # Where the locks go, and what a run prints while it's in progress, e.g. /var/lib/m8r.
+  # Where the locks go, and what a run prints while it's in progress, e.g. /data.
   data: '<%= get_env(name="M8R_DATA") %>'
   # Whether m8r manages the account that it runs as: its name and its SSH key (`true` or
   # `false`). True only where that account is m8r's own, which is in the container: m8r then

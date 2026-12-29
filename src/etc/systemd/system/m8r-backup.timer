@@ -1,0 +1,11 @@
+# Starts m8r-backup.service once a day. install enables it.
+[Unit]
+Description=Copy m8r's database each day
+
+[Timer]
+OnCalendar=daily
+# After a day when the router was off at that time, at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

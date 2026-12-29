@@ -561,7 +561,7 @@ async fn a_missing_tool_is_an_error_until_it_shows_up() {
     assert_eq!((missing[1].0.as_str(), missing[1].1.as_str()), ("glab", ""));
     assert_eq!(
         missing[0].2,
-        "m8r asks the forge about the watchlist with gh, and the login shell of m8r's user \
+        "m8r asks the forge about the watchlist with gh, and the login shell of m8r's account \
          finds no such command."
     );
     assert_eq!(urls(db).await.len(), 2);

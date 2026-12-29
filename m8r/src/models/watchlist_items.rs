@@ -695,7 +695,7 @@ impl Model {
             if output.missing() {
                 return Ok(Some(Failure::Tool(format!(
                     "m8r asks the forge about the watchlist with {}, and the login shell of \
-                     m8r's user finds no such command.",
+                     m8r's account finds no such command.",
                     forge.tool
                 ))));
             }

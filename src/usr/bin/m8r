@@ -1,11 +1,21 @@
 #!/bin/sh
 
-# m8r, in /srv/hyperion/m8r (see its README.md). Runs m8r's own command, m8r-cli, as the m8r
-# user, with the settings and the secret that its units get. It runs itself with sudo.
+# m8r, in its container (see /srv/hyperion/m8r/README.md, and /etc/containers/systemd for the
+# container's unit). It runs itself with sudo.
 #
-#   m8r task link             print an access link, which works for 8 hours
-#   m8r task link hours:72    ... for 72 hours
-#   m8r task link once:true   ... one time only
+#   m8r shell                 a login shell in the container, as the account, in its home
+#   m8r shell root            ... as the container's root
+#   m8r link                  print an access link, which works for 8 hours
+#   m8r link hours:72         ... for 72 hours
+#   m8r link once:true        ... one time only
+#   m8r status                the container and its processes, its memory limit, and the runs
+#                             that aren't over
+#   m8r logs [options]        what m8r logged, with journalctl's options, such as -f
+#   m8r restart               start the container again, with the image that install built
+#                             last, once no run is in progress or waits
+#   m8r restart --now         ... at once. A run in progress then fails.
+#   m8r restart --if-idle     ... or not at all, if a run is in progress or waits
+#   m8r backup                copy the database to /var/lib/m8r/backup, where no agent reaches
 #   m8r task token name:duet scope:watchlist_items
 #                             make a token for the API and the MCP endpoint, and print it once
 #   m8r task tokens           list the tokens
@@ -14,41 +24,332 @@
 #   m8r task runs             list the runs that aren't over
 #   m8r task output id:12     print what run 12 prints, as it comes, until the run ends
 #   m8r doctor                check the config and the database
-#   m8r <command> [args]      any other command of m8r-cli: see `m8r --help`
+#   m8r <command> [args]      any other command of m8r-cli, in the container: see `m8r --help`
 
 set -eu
 
-M8R=/srv/hyperion/m8r
+UNIT=m8r.service
+CONTAINER=m8r
+IMAGE=localhost/m8r
+# The name that install gives the image that it builds, until a restart makes it $IMAGE.
+NEXT=localhost/m8r:next
+# Where the container's pages listen (see m8r.container).
+PAGES=http://10.51.50.2:5150
+# The container's account, as the host sees it: uid and gid 1000 there (see m8r.container).
+ACCOUNT=1001000
+DATABASE=/var/lib/m8r/data/m8r.sqlite
+BACKUP=/var/lib/m8r/backup
+# Where m8r puts the memory limit of its settings, in whole GB, for the next start.
+LIMIT=/var/lib/m8r/data/memory_limit_gb
+# A GB here is systemd's G: 1024³ bytes.
+GB=1073741824
+# Where `m8r memory` writes the limit of a start down, in bytes, for the unit to give to
+# podman, and where the limit is from.
+FOR_PODMAN=/run/m8r-memory.env
+# How many copies of the database stay, of each kind.
+KEEP=14
+# What `restart --if-idle` exits with when a run keeps it from a restart.
+BUSY=3
+# What `restart` exits with when the firewall's unit is down: the container starts once it's up.
+FIREWALL=4
 
 if [ "$(id -u)" -ne 0 ]; then exec sudo "$0" "$@"; fi
+# Some commands here run as the container's account, which the caller's directory may be
+# closed to.
+cd /
 
-# Export the KEY=value lines of the file $1, as systemd's EnvironmentFile= reads them for the
-# units: no quotes, and # starts a comment only at the start of a line. A variable that is
-# already set wins, e.g. LOG_LEVEL.
-load_env() {
-  [ -r "$1" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line%"${line##*[![:space:]]}"}
-    key=${line%%=*}
-    case $line in "#"* | ";"* | "$key") continue ;; esac
-    case $key in "" | [0-9]* | *[!A-Za-z0-9_]*) continue ;; esac
-    eval "given=\${$key+x}"
-    if [ -n "$given" ]; then continue; fi
-    # shellcheck disable=SC2163 # Exports KEY=value, as it reads.
-    export "$line"
-  done <"$1"
+usage() {
+  sed -n '3,/^$/s/^# \{0,1\}//p' "$0"
+}
+
+# Run a command in the container, with a terminal if this one has one. The container's own
+# m8r command (m8r/container/m8r in the repo) becomes the account there.
+inside() {
+  terminal=-i
+  if [ -t 0 ] && [ -t 1 ]; then terminal=-it; fi
+  podman exec $terminal ${TERM:+--env "TERM=$TERM"} ${LOG_LEVEL:+--env "LOG_LEVEL=$LOG_LEVEL"} \
+    "$CONTAINER" "$@"
+}
+
+running() {
+  [ "$(podman container inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = true ]
+}
+
+# Take the control bytes out of text that came out of the database, but for tabs and line
+# ends. An agent can write there, and root's terminal would obey what it's sent.
+plain() {
+  tr -d '\000-\010\013-\037\177'
+}
+
+# Print the runs that aren't over, as `task runs` lists them: one to a line, with its id
+# first. Fail if m8r can't say.
+unfinished() {
+  runs=$(LOG_LEVEL=error inside m8r task runs </dev/null) || return 1
+  printf '%s\n' "$runs" | plain | grep -E '^[0-9]+	' || true
+}
+
+# Run a command as the container's account, with no network. The database is the agents' to
+# write, so what reads it here has no more rights than they have, and no way to the LAN.
+account() {
+  unshare --net setpriv --reuid=$ACCOUNT --regid=$ACCOUNT --clear-groups --no-new-privs -- "$@"
+}
+
+# Print the memory limit of m8r's settings, in GB, or nothing when they give none. The
+# container's account can write the file, so nothing in it is trusted: only a regular file
+# counts, the account opens it and not root, no link is followed, 16 bytes are read at most,
+# and its first line must be 1 to 5 digits. A NUL, which the shell would drop, counts as no
+# digit.
+limit_gb() {
+  if [ -L "$LIMIT" ] || [ ! -f "$LIMIT" ]; then return 0; fi
+  line=$(account timeout 5 dd if="$LIMIT" iflag=nofollow,nonblock bs=16 count=1 2>/dev/null |
+    tr '\0' '?' | head -n 1)
+  case $line in "" | *[!0-9]* | ??????*) return 0 ;; esac
+  # With a zero in front, the shell would take the digits for an octal number.
+  while [ "${line#0}" != "$line" ]; do line=${line#0}; done
+  if [ -n "$line" ]; then echo "$line"; fi
+}
+
+# Print the memory limit that a start gives the container, in bytes, and where it's from:
+# "set", in m8r's settings, or else "automatic", 62.5% of the router's memory.
+wanted() {
+  gb=$(limit_gb)
+  if [ -n "$gb" ]; then
+    echo "$((gb * GB)) set"
+    return 0
+  fi
+  kb=$(sed -n 's/^MemTotal: *\([0-9][0-9]*\) kB$/\1/p' /proc/meminfo)
+  if [ -z "$kb" ]; then
+    echo "m8r: /proc/meminfo doesn't say how much memory the router has" >&2
+    return 1
+  fi
+  # 62.5% of a kB is 640 bytes.
+  echo "$((kb * 640)) automatic"
+}
+
+# Print the limit of $1 bytes for a person: in GB, to the nearest tenth, as m8r's Settings
+# page shows the limit in force, and where it's from ($2, as `wanted` gives it).
+limit() {
+  tenths=$((($1 * 10 + GB / 2) / GB))
+  gb=$((tenths / 10))
+  if [ $((tenths % 10)) != 0 ]; then gb=$gb.$((tenths % 10)); fi
+  case ${2:-} in
+    set) echo "$gb GB (Memory limit GB in m8r's settings)" ;;
+    automatic) echo "$gb GB (automatic: 62.5% of the router's memory)" ;;
+    *) echo "$gb GB" ;;
+  esac
+}
+
+# Print the id of the image $1, or nothing if there is none.
+image() {
+  podman image inspect --format '{{.Id}}' "$1" 2>/dev/null || true
+}
+
+# Wait until no run is in progress or waits: a restart ends the agent of a run in progress,
+# and a run that waits starts in a minute. $1 is what `restart` was told: with --now there is
+# no wait, and with --if-idle a run ends this command.
+idle() {
+  while [ "$1" != --now ] && running; do
+    if ! runs=$(unfinished); then
+      echo "m8r: can't tell whether a run is in progress (see \`m8r logs\`). To restart" \
+        "anyway: m8r restart --now" >&2
+      exit 1
+    fi
+    if [ -z "$runs" ]; then break; fi
+    if [ "$1" = --if-idle ]; then
+      echo "m8r: not restarted, because of these runs:"
+      echo "$runs"
+      exit $BUSY
+    fi
+    if [ -z "${waiting:-}" ]; then
+      echo "m8r: waiting for these runs to end (\`m8r restart --now\` doesn't wait):"
+      echo "$runs"
+      waiting=1
+    fi
+    sleep 15
+  done
+}
+
+# Remove the part of a copy that's over, and the traps that would have removed it. A sqlite3
+# that's ended in the middle leaves the part's journal beside it, so that one goes too.
+unpart() {
+  account rm -f "$part" "$part-journal"
+  trap - EXIT HUP INT TERM
+}
+
+# Copy the database into $BACKUP as m8r-<kind>-<time>.sqlite, and keep the newest $KEEP of
+# that kind. Like the database, a copy is the account's alone to read.
+backup() {
+  # The name is the account's to make. A link there would get its target copied.
+  if [ -L "$DATABASE" ]; then
+    echo "m8r: $DATABASE is a link, and not a database, so nothing is copied." >&2
+    return 1
+  fi
+  if [ ! -e "$DATABASE" ]; then
+    # A new m8r has no database yet. One that has copies had one, and lost it.
+    if [ -z "$(ls "$BACKUP" 2>/dev/null)" ]; then return 0; fi
+    echo "m8r: there's no database at $DATABASE, and $BACKUP has copies of one. To go" \
+      "back to a copy, see m8r/README.md (When something is wrong)." >&2
+    return 1
+  fi
+  # A file of its own, which only the account reads.
+  part=$(account mktemp "$BACKUP/part.XXXXXX") || return 1
+  # A copy that's ended before it has its name (a stop of its unit, Ctrl-C) leaves no part.
+  trap 'account rm -f "$part" "$part-journal"' EXIT
+  trap 'exit 1' HUP INT TERM
+  # sqlite3 copies a database that's in use as it is at one moment.
+  if ! account sqlite3 -readonly -bail "$DATABASE" ".timeout 30000" ".backup '$part'"; then
+    unpart
+    echo "m8r: the database wasn't copied to $BACKUP" >&2
+    return 1
+  fi
+  # A copy never takes another's name: ln refuses a name that is there, and the next second
+  # gives a new one.
+  tries=0
+  until copy="$BACKUP/m8r-$1-$(date -u +%Y%m%dT%H%M%SZ).sqlite" &&
+    account ln "$part" "$copy" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ $tries -ge 10 ]; then
+      unpart
+      echo "m8r: the copy got no name in $BACKUP" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  unpart
+  echo "m8r: copied the database to $copy"
+  account find "$BACKUP" -maxdepth 1 -name "m8r-$1-*.sqlite" | sort -r | tail -n +$((KEEP + 1)) |
+    account xargs -r rm --
 }
 
 case "${1:-}" in
   "" | -h | help)
-    sed -n '3,/^$/s/^# \{0,1\}//p' "$0"
-    exit
+    usage
+    ;;
+  shell)
+    case "${2:-}" in
+      "") inside m8r shell ;;
+      root) inside su - ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    ;;
+  link)
+    shift
+    inside m8r task link "$@" </dev/null
+    ;;
+  status)
+    systemctl status "$UNIT" --no-pager --lines 0 || true
+    echo
+    # The limit in force is the one that the last start set, and wrote down with where it
+    # was from. The settings may have changed since.
+    want=$(wanted)
+    max=$(systemctl show "$UNIT" --property MemoryMax --value)
+    from=""
+    if [ "$(sed -n 's/^M8R_MEMORY=//p' "$FOR_PODMAN" 2>/dev/null)" = "$max" ]; then
+      from=$(sed -n 's/^M8R_MEMORY_FROM=//p' "$FOR_PODMAN")
+    fi
+    next=$(limit "${want% *}" "${want#* }")
+    case $max in
+      "" | *[!0-9]*) echo "Memory limit: none yet. A start makes it $next." ;;
+      *)
+        if [ "$max $from" = "$want" ]; then
+          echo "Memory limit: $next"
+        else
+          echo "Memory limit: $(limit "$max" "$from"). A restart makes it $next."
+        fi
+        ;;
+    esac
+    if running; then
+      echo
+      runs=$(inside m8r task runs </dev/null)
+      printf '%s\n' "$runs" | plain
+    fi
+    ;;
+  logs)
+    shift
+    exec journalctl --unit "$UNIT" "$@"
+    ;;
+  restart)
+    case "${2:-}" in
+      "" | --now | --if-idle) ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    idle "${2:-}"
+    # The container gets a new image only here, after a copy of the database: a new m8r may
+    # change the database as it starts. Until then the container starts with the image that it
+    # had, whatever starts it (a boot, or m8r's own end).
+    if podman image exists "$NEXT"; then
+      if [ "$(image "$NEXT")" != "$(image "$IMAGE")" ]; then
+        # The copy takes a moment, in which a tick may start a run. That run is waited for
+        # too, and the copy is then made again, so that it has the run's report.
+        while :; do
+          if ! backup update; then
+            echo "m8r: not restarted. To start the new image with no copy of the database:" \
+              "podman tag $NEXT $IMAGE && systemctl restart $UNIT" >&2
+            exit 1
+          fi
+          waiting=""
+          idle "${2:-}"
+          if [ -z "$waiting" ]; then break; fi
+        done
+      fi
+      podman tag "$NEXT" "$IMAGE"
+      # Only this name: with none given, untag takes them all.
+      podman untag "$NEXT" "$NEXT"
+    fi
+    if ! systemctl restart "$UNIT"; then
+      if systemctl -q is-active nftables.service; then exit 1; fi
+      # The unit starts only while the firewall's unit is up (see m8r.container), and tries
+      # again by itself until it is.
+      echo "m8r: not started, because the firewall isn't up. It starts once the firewall" \
+        "does: at the next boot, or now, with systemctl start nftables" >&2
+      exit $FIREWALL
+    fi
+    # systemd calls the container started before m8r is up: its pages say when it is.
+    for _ in $(seq 60); do
+      if curl --silent --output /dev/null --max-time 2 "$PAGES"; then exit 0; fi
+      sleep 1
+    done
+    echo "m8r: started, but its pages don't answer. See \`m8r logs\`." >&2
+    exit 1
+    ;;
+  firewall)
+    # The unit runs this before each start of the container, and with "started" after it
+    # (see m8r.container).
+    state=$(systemctl is-active nftables.service) || true
+    case $state in active | reloading) exit 0 ;; esac
+    if [ "${2:-}" = started ]; then
+      case $state in
+        # The firewall's unit starts: the routing is that unit's to turn on.
+        activating) exit 0 ;;
+        # Podman turned the routing on, maybe after the firewall's unit turned it off.
+        inactive | failed | deactivating) echo 0 >/proc/sys/net/ipv4/ip_forward ;;
+      esac
+      # After a start that fails here, systemd doesn't run the unit's own stop: it waits a
+      # minute and a half, and then ends the container by force.
+      podman stop "$CONTAINER" >/dev/null 2>&1 || true
+    fi
+    echo "m8r starts only while the firewall is up, and nftables.service is not: podman" \
+      "would turn the routing on." >&2
+    exit 1
+    ;;
+  memory)
+    # The unit runs this before each start of the container (see m8r.container). MemoryHigh,
+    # where the kernel starts to hold the container back, is 90% of the limit.
+    want=$(wanted)
+    max=${want% *}
+    systemctl set-property --runtime "$UNIT" "MemoryMax=$max" "MemoryHigh=$((max * 9 / 10))"
+    # Podman puts the same limit on the container's own cgroup, where m8r reads it. `m8r
+    # status` reads here where the limit is from.
+    printf 'M8R_MEMORY=%s\nM8R_MEMORY_FROM=%s\n' "$max" "${want#* }" >"$FOR_PODMAN"
+    echo "m8r: memory limit $(limit "$max" "${want#* }")"
+    ;;
+  backup)
+    case "${2:-manual}" in
+      *[!a-z]*) usage >&2; exit 2 ;;
+      *) backup "${2:-manual}" ;;
+    esac
+    ;;
+  *)
+    inside m8r "$@"
     ;;
 esac
-
-load_env /etc/default/m8r
-load_env "$M8R/.env"
-cd "$M8R"
-# runuser sets HOME and SHELL to m8r's own, as systemd does for the units.
-exec runuser -u m8r -- "$M8R/target/release/m8r-cli" "$@"

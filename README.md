@@ -47,7 +47,8 @@ that:
 ## Updating
 
 As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` doesn't reload or restart
-anything, so apply changes with each service's own command. Package upgrades leave linked configs
+anything but m8r's container (see [m8r/README.md](m8r/README.md), "Updating"), so apply changes
+with each service's own command. Package upgrades leave linked configs
 alone and put the package's version beside the link (e.g. `/etc/nftables.conf.dpkg-new`); check it
 for useful changes, then delete it.
 
@@ -78,10 +79,11 @@ which needs 1200-byte packets, so browsers use TCP at once. `mtu-test` still see
 ## m8r
 
 m8r, in `m8r/`, runs coding agents on a schedule to maintain repos, with pages at
-`m8r.schmit.net`. `install` builds and starts it, and it runs nothing until it has a task:
-[m8r/README.md](m8r/README.md) says how to deploy and use it. Its agents run as the `m8r` user,
-which the firewall lets reach the internet, the router's DNS and m8r's own pages, but not the LAN,
-the guests, the rXg's network, or the router's other services.
+`m8r.schmit.net`. `install` builds its image and starts its container, and it runs nothing until
+it has a task: [m8r/README.md](m8r/README.md) says how to deploy and use it. m8r and its agents
+run in that one container (rootful podman), as an account that is nobody on the host. The
+container reaches all that the router reaches, and only the router (nginx) opens a connection to
+it. The `m8r` command gets you in: `m8r shell`.
 
 ## Testing
 

@@ -115,10 +115,9 @@ async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
 /// See whether a run can reach m8r's API: a tick runs as the same user, on the same host. If
 /// it can't, an agent can't change the watchlist, and nothing else would say so.
 async fn check_api(ctx: &AppContext) -> Result<()> {
-    let server = &ctx.config.server;
     let address = (
-        server.binding.as_str(),
-        u16::try_from(server.port).unwrap_or_default(),
+        settings::local_host(ctx),
+        u16::try_from(ctx.config.server.port).unwrap_or_default(),
     );
     let connection = tokio::net::TcpStream::connect(address);
     let problem = match tokio::time::timeout(PAGES_LIMIT, connection).await {
@@ -129,7 +128,7 @@ async fn check_api(ctx: &AppContext) -> Result<()> {
     let message = problem.map(|problem| {
         format!(
             "A run can't reach m8r's API at {}, so its agent can't change the watchlist: \
-             {problem}. The pages are down, or a firewall keeps m8r's user from them.",
+             {problem}. The pages are down, or they don't listen there.",
             settings::local_url(ctx)
         )
     });

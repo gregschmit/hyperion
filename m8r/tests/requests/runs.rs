@@ -45,7 +45,7 @@ async fn a_new_install_says_how_to_set_it_up() {
         let page = res.text();
         assert!(page.contains("<h1>Runs</h1>"), "{page}");
         assert!(page.contains("has nothing to do yet"), "{page}");
-        assert!(page.contains("sudo -iu m8r"), "{page}");
+        assert!(page.contains("<code>m8r shell</code>"), "{page}");
         assert!(
             page.contains(r#"<a href="/repos">add the repos</a>"#),
             "{page}"

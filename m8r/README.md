@@ -3,12 +3,12 @@
 m8r ("maintainer"): agentic repo maintainer automations using your personal development
 environment.
 
-You set up one Unix user the way you set up any computer of yours: dotfiles, agent CLIs, forge
-logins, clones. m8r runs your commands and prompts there on a schedule, in the repos that you
-name: to triage issues, to review PRs/MRs, to develop, or for anything else. It keeps a
-watchlist of the issues and PRs/MRs that you follow, which you, your agents and Claude Duet
-all keep current, and gives each run the items of its own repo. Each run has a report. Agents
-can also attach designs to a run or refresh reports on a dashboard.
+You set up one account, in m8r's container, the way you set up any computer of yours: dotfiles,
+agent CLIs, forge logins, clones. m8r runs your commands and prompts there on a schedule, in
+the repos that you name: to triage issues, to review PRs/MRs, to develop, or for anything
+else. It keeps a watchlist of the issues and PRs/MRs that you follow, which you, your agents
+and Claude Duet all keep current, and gives each run the items of its own repo. Each run has
+a report. Agents can also attach designs to a run or refresh reports on a dashboard.
 
 It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion at
 `m8r.schmit.net`. [AGENTS.md](AGENTS.md) points coding agents at Loco's own skill, in
@@ -22,11 +22,11 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
       ▼                                      ▼
  nginx          m8r.schmit.net, TLS
       │
- m8r-web        m8r-cli start: the pages, the API ──┐
-      ▲         and the MCP endpoint                ├── SQLite, /var/lib/m8r/m8r.sqlite
-      │                                             │
- m8r-scheduler  m8r-cli scheduler: every minute, ───┘
-      │         m8r-cli task tick
+ ─────┼───────  m8r's container: what's below runs in it, as one account
+      ▼
+ m8r            m8r-cli start --scheduler: the pages, ────── SQLite, /data/m8r.sqlite
+      │         the API and the MCP endpoint, and
+      │         every minute, m8r-cli task tick
       ▼
  the command    $SHELL -lc 'claude -p …', in a clone, with the compiled prompt on stdin
       │         and a token of its own, for the API
@@ -34,14 +34,15 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
  its report     what it prints, which the run's page shows
 ```
 
-Everything runs as one user, `m8r`.
+m8r and its agents run in one container, as one account: it has your username there, and it's
+nobody on the host.
 
 - **Small.** m8r schedules agent runs, keeps your watchlist, and shows what the agents report.
   The agents do everything else.
 - **Your environment.** A run is a command of yours, as a rule your agent CLI. It starts as the
-  `m8r` user, with the tools, logins and skills that you set up in that user's home. m8r
+  account, with the tools, logins and skills that you set up in the account's home. m8r
   installs none of them, and looks for none.
-- **A terminal in the browser.** The pages open a shell as that user, to set its home up
+- **A terminal in the browser.** The pages open a shell as the account, to set its home up
   and to look after it.
 - **Your prompts.** A task's prompt is yours. m8r's own part, the watchlist and what you ask
   of one run go where the prompt says, and the pages show exactly what an agent gets.
@@ -62,60 +63,69 @@ Everything runs as one user, `m8r`.
 
 ## Deploying
 
-On hyperion, [install](../install) does m8r's part. It:
+m8r runs in one container, with the agents that it starts: podman runs it, as a systemd unit.
+On hyperion, [install](../install) does m8r's part, as root (`sudo ./install`). It:
 
-- adds the user `m8r`, a normal user with a home and a login shell;
-- builds `target/release/m8r-cli` as the clone's owner, with rustup's Rust;
-- makes a secret in `m8r/.env`;
-- migrates the database in `/var/lib/m8r`;
-- enables and starts `m8r-web` (the pages) and `m8r-scheduler` (the runs).
+- builds the image, `localhost/m8r`, from the [Containerfile](Containerfile): m8r, which the
+  build compiles, on a Debian with what a developer's tools expect. The host needs no Rust;
+- writes the settings, `/etc/default/m8r`, once: your username is the account's name there;
+- makes the directories that the container keeps, `/var/lib/m8r/data` and `/var/lib/m8r/home`;
+- starts the container, `m8r.service`, and a copy of the database each day,
+  `m8r-backup.timer`.
 
-m8r is then up, with nothing to do: it runs nothing until it has a task. Your part, in
-this order:
+As it starts, the container makes the account that m8r and its agents run as, with your
+username and a home, makes m8r's secret, and migrates the database. m8r is then up, with
+nothing to do: it runs nothing until it has a task. Your part, in this order:
 
 1. Add `m8r.schmit.net` to public DNS.
-2. Load the new site and the firewall rules that keep the `m8r` user off the LAN:
+2. Load the new site, and the firewall's rules for the container's bridge. The container
+   starts only while the firewall is up. With these rules it reaches the internet and the
+   LAN, and only the router reaches it:
 
    ```sh
-   sudo systemctl reload nginx
    sudo nft -c -f /etc/nftables.conf && sudo systemctl reload-or-restart nftables
+   sudo nginx -t && sudo systemctl reload nginx
    ```
 
 3. Get an access link, and open it in a browser. It starts an 8-hour session.
 
    ```sh
-   m8r task link
+   m8r link
    ```
 
    To sign in next time without a link, open **Settings** and then **Passkeys**, name this
    device and select **Add passkey**. Follow the browser prompt.
 
-4. Set up the environment. m8r installs no tools, dotfiles or logins. Become its user, and set
-   its home up as you would a new computer:
+4. Set up the environment. m8r installs no tools, dotfiles or logins. Get a shell in the
+   container, as the account, and set its home up as you would a new computer:
 
    ```sh
-   sudo -iu m8r
+   m8r shell
    ```
 
    - Install your dotfiles and tools: the agent CLI, `gh`, `glab`.
    - Log each of them in.
    - Clone the repos to maintain.
 
-   A terminal in the pages is a shell of that user too (see [Terminals](#terminals)).
+   The account has no `sudo`, and only its home stays from one start of the container to the
+   next. So install your tools in the home. For a Debian package, name it in `M8R_PACKAGES`
+   in `/etc/default/m8r`, and run `sudo ./install`: the image then has it.
+
+   A terminal in the pages is a shell of the account too (see [Terminals](#terminals)).
 
 5. In the pages: add the repos, add a task, and press "Run", then "Start". Until there's a
    task, every page says that it's missing.
 
 The agent's command starts as `claude -p --dangerously-skip-permissions`: nobody is there to
 approve a tool call. Each task has a command of its own. To start every new task with another
-one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and restart the units.
+one, set `M8R_AGENT` in `/etc/default/m8r`, and run `m8r restart`.
 
-`M8R_MANAGED` says whether the account that m8r runs as is m8r's own to manage. It's `false`
-unless you set it, and m8r then writes nothing outside its data directory and reads no
-`~/.ssh`. Set it to `true` only where that account is for m8r alone, as in a container: m8r
-then sees to the account's name and its SSH key, writes the files `username`, `fqdn` and
-`memory_limit_gb` in its data directory for what starts m8r, and can restart itself.
-[Settings](#settings) says what it does. For that it needs `ssh-keygen` and `id`.
+`M8R_MANAGED` says whether the account that m8r runs as is m8r's own to manage. m8r's image
+sets it to `true`: the account there is for m8r alone. m8r then sees to the account's name and
+its SSH key, writes the files `username`, `fqdn` and `memory_limit_gb` in its data directory
+for what starts m8r, and can restart itself. [Settings](#settings) says what it does. For
+that it needs `ssh-keygen` and `id`, which the image has. Anywhere else it's `false` unless
+you set it, and m8r then writes nothing outside its data directory and reads no `~/.ssh`.
 
 ## Using it
 
@@ -174,8 +184,8 @@ runs in some of them, and a watchlist item is in one.
 - **The path** is where the clone is, from the repos dir of the [settings](#settings):
   with `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that
   starts with `/` or `~` says its whole place, for a clone that's elsewhere: `/srv/project`,
-  or `~/elsewhere/project`. Clone the repo as the account that m8r runs as first: m8r adds a
-  repo only for a directory that's there.
+  or `~/elsewhere/project`. Clone the repo as the account first, in `m8r shell` or in a
+  [terminal](#terminals): m8r adds a repo only for a directory that's there.
 - **The URL** is the project's, on GitHub or GitLab: `https://git.example.com/group/project`.
   Leave it blank, and m8r reads it from the clone's `origin`. Write it yourself when the
   clone's origin isn't the project that you follow, as with a fork.
@@ -328,7 +338,7 @@ A run:
    repo is gone or is no longer one of the task's, if its clone isn't there, or if the prompt
    doesn't compile;
 2. starts the command through the login shell, in its clone, with the input on stdin. The
-   login shell gives it the `PATH` and environment that you get when you become `m8r`. It
+   login shell gives it the `PATH` and environment that you get in `m8r shell`. It
    gets nothing of m8r's own environment: not its secret, and not a setting such as
    `DATABASE_URL`, which a tool in a repo would take for its own;
 3. ends when the command does. m8r kills a run that passes two hours, and whatever the run
@@ -384,10 +394,10 @@ A run:
   web address as a link), and a tab away as it was printed, to copy. A link in it opens in a
   new window, so the run's page stays open. A part of it can fold, as on GitHub: `<details>` with a
   `<summary>`, each at the start of a line. Its first line shows, and a click opens the
-  rest. `<details open>` starts open. To look closer, become `m8r`, go to the clone, and resume the
-  agent's session: `claude --resume <id>`. Claude Code leaves a `-p` session out of the list
-  that `claude --resume` shows, so take the id from the name of the session's file in
-  `~/.claude/projects/`.
+  rest. `<details open>` starts open. To look closer, get a shell (`m8r shell`), go to the
+  clone, and resume the agent's session: `claude --resume <id>`. Claude Code leaves a `-p`
+  session out of the list that `claude --resume` shows, so take the id from the name of the
+  session's file in `~/.claude/projects/`.
 - **A run in progress can be watched.** What its command prints goes to a file as it comes,
   and into the run's row when the run ends. While the run is in progress, m8r sends its page
   what's new in the file some ten times a second, over one connection that stays open
@@ -435,8 +445,8 @@ to look after it: install a tool, log it in, clone a repo, or see what an agent 
   from its terminal goes on, such as a `tmux` server or a command under `nohup`.
 - **m8r keeps 8 terminals,** and the page says so when they're all open.
 - **The terminals belong to m8r's pages.** No table holds them, so they end when the pages
-  stop, each as "Close" ends it: a restart of `m8r-web` ends them all, and so does
-  **Restart m8r** in [Settings](#settings). A terminal's ID is eight letters and digits
+  stop, each as "Close" ends it: `m8r restart` on the host ends them all, as an update does,
+  and so does **Restart m8r** in [Settings](#settings). A terminal's ID is eight letters and digits
   that m8r picks at random. So a page that's left from before a restart finds no terminal,
   and says so.
 - **A terminal's environment is a run's:** what the login shell makes of who the user is, and
@@ -558,7 +568,7 @@ what an OAuth client needs before it has a token (see [Security](#security)).
   browser. m8r then opens in a window of its own, with its icon and its colors. That window
   has no address bar to open an access link in, so add a passkey first, and sign in there
   with it.
-- **An access link** starts a session: `m8r task link` prints one. It works any number of
+- **An access link** starts a session: `m8r link` prints one. It works any number of
   times for 8 hours. `hours:72` changes that, and `once:true` makes a link that works one time.
   A session lasts 8 hours and covers everything: the pages, and the API.
 - **A token** is for a program (see below). It covers its scope: the API's part of each
@@ -584,10 +594,12 @@ what an OAuth client needs before it has a token (see [Security](#security)).
   `-H 'Sec-Fetch-Site: same-origin'`. A WebSocket on a session must come from m8r's own pages
   too. A terminal's page talks to its terminal over one, and a browser opens one to any site,
   with the cookie.
-- **Rotating the secret** ends all signed links and sessions. Delete the secret line in
-  `m8r/.env`, run `install` and restart the units. Enrolled passkeys and API tokens remain.
-  A connection ends at its next refresh, within the hour for a client in use: the secret
-  seals each refresh token. Connect each client again.
+- **Rotating the secret** ends all signed links and sessions. Delete
+  `/var/lib/m8r/data/secret` and run `m8r restart`: the container makes a new one as it
+  starts. If `M8R_SECRET` is in `/etc/default/m8r`, that one counts and not the file: change
+  it there. Enrolled passkeys and API tokens remain. A connection ends at its next refresh,
+  within the hour for a client in use: the secret seals each refresh token. Connect each
+  client again.
 
 ## The API and Duet
 
@@ -604,7 +616,7 @@ m8r task revoke name:duet                                   # ends one
 
 - **A scope** says what a token covers: `all`, or one or more of `watchlist_items`, `repos`,
   `tasks`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
-  `tasks` can write a command that runs as `m8r`. Give each token the least it needs.
+  `tasks` can write a command that runs as the account. Give each token the least it needs.
   No scope names the errors, the settings, the connections or the terminals: only `all`
   covers them. m8r keeps a SHA-256 digest of each token.
 - **The API** takes and gives JSON:
@@ -756,6 +768,175 @@ m8r task revoke name:duet                                   # ends one
 
 ## Updating
 
+### Into the container
+
+Until this update, m8r ran on the host: as the user `m8r`, in the units `m8r-web` and
+`m8r-scheduler`, with its database in `/var/lib/m8r` and that user's home in `/home/m8r`. It
+now runs in a container, as an account with your username, and the host's `m8r` user goes
+away. `install` doesn't move what you have, and changes nothing until you have: you do it
+once, in this order. m8r is down from step 1 to step 6. The pull changes the files that the
+firewall and nginx load when they start next, so don't stop half way.
+
+The firewall kept the `m8r` user off the LAN and the router's services. It doesn't keep the
+container off them: an agent now reaches all that the router reaches (see
+[Security](#security)).
+
+Before you start, `cat /etc/subuid /etc/subgid` must show no range that reaches 1000000 to
+1065535, which are the container's ids on the host. A line there is `name:first:count`. If
+one does, that user's own containers could read m8r's files: stop here, or move that range
+first (`sudo usermod --del-subuids first-last --add-subuids first-last name`, and
+`--del-subgids` and `--add-subgids` the same way; what that user's containers have on disk
+then has the wrong owner).
+
+1. Wait until `m8r task runs` shows no run. Then stop m8r, as it is now, for good, and keep a
+   copy of its database, with the files beside it, outside the directories that step 3 moves:
+
+   ```sh
+   sudo systemctl stop m8r-web m8r-scheduler
+   sudo systemctl disable m8r-web m8r-scheduler
+   sudo install -d -m 700 /var/lib/m8r-before
+   sudo sh -c 'cp -a /var/lib/m8r/m8r.sqlite* /var/lib/m8r-before/'
+   ```
+
+   If you pulled already, the `m8r` command is the new one, and can't list the runs:
+   `ps -u m8r` shows a run's agent while one is in progress. Nothing else may run as the
+   `m8r` user from here on, such as a shell that you left open: `ps -u m8r` must show no
+   process.
+
+2. Get the update, as `gns`, in `/srv/hyperion`. Note the commit that the first line
+   prints: the way back needs it. Don't run `install` yet.
+
+   ```sh
+   git rev-parse HEAD
+   git pull
+   ```
+
+3. Move the data and the home to where the container keeps them, and give them to the
+   container's account, which is uid and gid 1001000 on the host. `gns` is the account's name
+   here: the user who runs `sudo ./install`.
+
+   ```sh
+   sudo sh -ec '
+     if [ ! -f /var/lib/m8r/m8r.sqlite ] || [ ! -d /home/m8r ] || [ -e /var/lib/m8r-data ]; then
+       echo "Nothing is moved: the old layout is not here, or /var/lib/m8r-data is." >&2
+       exit 1
+     fi
+     mv /var/lib/m8r /var/lib/m8r-data
+     install -d /var/lib/m8r/home
+     mv /var/lib/m8r-data /var/lib/m8r/data
+     mv /home/m8r /var/lib/m8r/home/gns
+     ln -s gns /var/lib/m8r/home/m8r
+     chown -R 1001000:1001000 /var/lib/m8r/data /var/lib/m8r/home/gns
+   '
+   ```
+
+   Paste the block whole. It moves nothing unless the database and the home are where they
+   were, so a second run stops at its first line.
+
+   The link keeps `/home/m8r` good in the container, where the home is `/home/gns`: git
+   worktrees and tools keep full paths. The home stays as it is, with its `.ssh` and the
+   modes of its files. On one filesystem, the moves take no time. The
+   `chown` goes by the number of files, and not by their size: a test VM on an SSD did 250,000
+   files a second. So 80 GB of clones takes seconds there, and minutes on a slow disk. To
+   count the files before you start: `sudo find /home/m8r | wc -l`.
+
+4. Keep the secret, so that the sessions and the links that are open stay good. Without this
+   step, the container makes a new secret, and you sign in again.
+
+   ```sh
+   sudo grep -q "^M8R_SECRET=." m8r/.env &&
+     sudo sed -n "s/^M8R_SECRET=//p" m8r/.env |
+     sudo setpriv --reuid=1001000 --regid=1001000 --clear-groups \
+       sh -c 'cd /var/lib/m8r/data && umask 077 && rm -rf secret.new && cat >secret.new &&
+         test -f secret.new && test -s secret.new && mv -T secret.new secret' &&
+     sudo rm m8r/.env
+   ```
+
+   The container's account writes the file, and not root: an agent could have left a link
+   at that name. The secret gets its name only when it is a file with something in it, and
+   `m8r/.env` goes only after that. The first line stops the block when `m8r/.env` has no
+   secret, so a second run changes nothing.
+
+5. Load the firewall and the site, as in "Deploying", step 2. The new site sends requests
+   to the container, and passes a WebSocket on to m8r, which a terminal's page needs.
+
+6. Run `sudo ./install`. It builds the image, which takes a few minutes, writes
+   `/etc/default/m8r` with your username and m8r's address in it, for the first start, and
+   starts the container. Before that start, it copies the database to `/var/lib/m8r/backup`.
+   The new m8r migrates the database as it starts. From here on, an enabled task starts at
+   its time, with the tools that the account's home has.
+
+7. Check. `m8r status` shows the container, and the pages show your tasks and runs. In
+   `m8r shell`, you are `gns` in `/home/gns`, with your clones (`git worktree list` in one
+   shows its worktrees at their old paths), and each tool is there and logged in:
+   `gh auth status`, `glab auth status`, `claude --version`. A tool that was a Debian package
+   of the host isn't in the container: see "Deploying", step 4. A headless browser now needs
+   `--no-sandbox` (see [Security](#security)): give it that where a tool or a prompt of yours
+   starts one. **Settings** shows the SSH public key of the account: the one of the home's
+   `~/.ssh/id_ed25519`, if the home has that key. With no key there, m8r made a new one, and
+   your forges need it. m8r takes no key that has a passphrase (see [Settings](#settings)).
+
+8. Remove what's left on the host: the user, the build directory, and Rust, which the host
+   needed only for m8r. First, `sudo find / -xdev -user m8r` shows what the user still owns
+   outside the directories that you moved. The copy of step 1 is among it: remove it when
+   you no longer need a way back. What it shows under `/var/lib/containers` is the image's
+   own: leave it.
+
+   ```sh
+   sudo userdel m8r
+   rm -rf m8r/target
+   ~/.cargo/bin/rustup self uninstall
+   ```
+
+   `install` put rustup in your home and left your `PATH` alone, so the last command names it
+   by its path. It asks before it removes anything.
+
+If a step goes wrong and you can't put it right, go back to the m8r on the host, which you
+can until step 8. Paste this whole, as `gns` in `/srv/hyperion`, with the commit that step 2
+printed in place of `the-commit-of-step-2`. `git reflog` shows that commit too, in the entry
+before the pull.
+
+```sh
+sudo systemctl stop m8r m8r-network m8r-backup.timer
+sudo podman rmi --ignore localhost/m8r localhost/m8r:next &&
+  git checkout the-commit-of-step-2 &&
+  sudo sh -ec '
+    if [ -f /var/lib/m8r/m8r.sqlite ] && [ -d /home/m8r ]; then exit 0; fi
+    if [ ! -f /var/lib/m8r/data/m8r.sqlite ] || [ ! -d /var/lib/m8r/home/gns ] ||
+      [ ! -f /var/lib/m8r-before/m8r.sqlite ] || [ -e /home/m8r ] ||
+      [ -e /var/lib/m8r-new ]; then
+      echo "Nothing is moved: this needs the layout of step 3 and the copy of step 1," \
+        "and no /home/m8r and no /var/lib/m8r-new." >&2
+      exit 1
+    fi
+    mv /var/lib/m8r /var/lib/m8r-new
+    mv /var/lib/m8r-new/data /var/lib/m8r
+    mv /var/lib/m8r-new/home/gns /home/m8r
+    chown -R m8r:m8r /var/lib/m8r /home/m8r
+    mv /var/lib/m8r/m8r.sqlite* /var/lib/m8r-new/
+    cp -a /var/lib/m8r-before/m8r.sqlite* /var/lib/m8r/
+    [ -e m8r/.env ] || (umask 077 &&
+      echo "M8R_SECRET=$(runuser -u m8r -- head -n 1 /var/lib/m8r/secret)" >m8r/.env)
+  ' &&
+  sudo ./install &&
+  sudo nft -c -f /etc/nftables.conf && sudo systemctl reload-or-restart nftables &&
+  sudo nginx -t && sudo systemctl reload nginx
+```
+
+The first line says "Failed to stop" for a unit that isn't there, and the block goes on. The
+image goes, so that the next try copies the database before the new m8r migrates it:
+`install` makes that copy only when the container gets another image than the one it has.
+The part in quotes is step 3 backwards. It moves nothing unless the layout is as step 3 left
+it, and does nothing where step 3 didn't run. It puts the database of step 1 back, and keeps
+the one that the new m8r had in `/var/lib/m8r-new`. If step 4 took the secret out of
+`m8r/.env`, it goes back in: the `m8r` user reads it, and not root, as in step 4.
+
+Before another try, `git checkout master`. Step 2 then prints the new commit, so keep the
+one that you noted the first time: the way back needs that one. `/var/lib/m8r-new` and
+`/etc/containers/networks/m8r.json` are left over: you may remove them.
+
+### The database, the pages and the API
+
 A schedule is a task now: it runs at its times, or when asked. The update gives it that name
 everywhere, and nothing answers to the old one. Back up SQLite before updating. Update when no
 run is in progress: the m8r that's still running doesn't know the new names.
@@ -807,14 +988,14 @@ What goes with that:
   finds it: it got `~/git/group/project`, and it gets `group/project`. A run starts in its
   clone, so take the directory out of the prompt.
 - **Passkeys** is a tab under Settings. Its pages stay at `/passkeys`.
-- **`M8R_MANAGED`** is `false` unless you set it: m8r keeps the settings, and manages no
-  account. Where you set it to `true`, a start sees to the account (see
-  [Settings](#settings)).
+- **`M8R_MANAGED`** is `true` in m8r's image, so m8r manages its account from its first
+  start in the container (see [Settings](#settings)). Elsewhere it's `false` unless you set
+  it: m8r keeps the settings, and manages no account.
 - **`HOST`** is the first start's value, where m8r manages its account. On hyperion it's
   `https://m8r.schmit.net`. The first start there puts `m8r.schmit.net` in the record as its
   FQDN, with no step of yours, and writes the file `fqdn`. After that the record rules: change
-  the name on the Settings page, and not in [/etc/default/m8r](../src/etc/default/m8r). The
-  memory limit GB starts with no value, which is 62.5% of the system's memory.
+  the name on the Settings page, and not in `/etc/default/m8r`. The memory limit GB starts
+  with no value, which is 62.5% of the system's memory.
 
 Before you roll this migration back, give each task that has a blank `when` a time, or remove
 it: the release before never runs such a schedule, and can't save it unchanged.
@@ -831,8 +1012,7 @@ until you approve it, and your tokens work as they did. To move a client such as
 OAuth, add its connector again with no request header, approve it on the consent page, and
 revoke its token: `m8r task revoke name:duet`. For a consent page, m8r now reads the client's
 document at the client's host, over HTTPS, on port 443 unless the document's address names
-another: the firewall allows that as it is. Rolling the migration back drops both tables, and
-each client then signs in anew.
+another. Rolling the migration back drops both tables, and each client then signs in anew.
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
@@ -845,101 +1025,221 @@ task's action filter and replace `action_watchlist` or `requested_watchlist` wit
 `watchlist` in its prompt. Use `watchlist_items` for loops and `item.action` for each
 item's action. The built-in midnight cleanup also applies to existing done items.
 
-As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` restarts nothing. When it
-says that it rebuilt m8r, and nothing is running, restart it:
+### Every update
+
+As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` builds the new image.
+If no run is in progress or waits, it then copies the database to `/var/lib/m8r/backup`, and
+starts the container again with the new image. The new m8r migrates the database as it
+starts, so an older m8r never serves a newer database. If a run is in progress, `install`
+says so, and the container keeps the image that it has, over a reboot too, until you give it
+the new one:
 
 ```sh
-sudo systemctl restart m8r-web m8r-scheduler
+m8r restart          # waits for the runs to end, and then does the same
+m8r restart --now    # doesn't wait: the run in progress fails
 ```
 
-Don't wait long. `install` also migrates the database, and the m8r that's still running may
-not know the new tables: its pages fail until the restart. A restart of `m8r-scheduler` ends
-the run in progress, and the next tick marks it failed.
+If the update changed the firewall or the nginx site, load them as in "Deploying", step 2.
 
-If the update changed the firewall or the nginx site, load them as in "Deploying", step 2. An
-agent that the firewall keeps from m8r's API can't change the watchlist, and every page then
-says so.
-
-The terminals need both of the host's changes that come with them. The nginx site now passes
-a WebSocket on to m8r: reload nginx, or a terminal's page says that it lost its terminal. The
-`m8r-web` unit no longer keeps the home read-only and no longer has a `/tmp` of its own, since
-a terminal's shell is its child: run `sudo systemctl daemon-reload` before the restart above.
-
-A migration can move data so that it can't be taken back. To be able to go back, copy
-`/var/lib/m8r/m8r.sqlite` before `install`, with m8r stopped.
+A migration can move data so that it can't be taken back. The copy from before the update
+is `/var/lib/m8r/backup/m8r-update-<time>.sqlite`: to go back to it, see
+[When something is wrong](#when-something-is-wrong).
 
 ## On hyperion
 
 The app is in `m8r/` in this repo, and its host files are in `src/` like everything else.
 
-- **Two units, one binary.** `m8r-web` runs `m8r-cli start`, and `m8r-scheduler` runs
-  `m8r-cli scheduler`. Both run as `m8r`, and keep the database and the locks in
-  `/var/lib/m8r`. The agents are children of the scheduler unit. It sets them no limits: the
-  system shares the box's memory and CPU between them and everything else. To see how much
-  memory they took at most since the unit started: `systemctl show m8r-scheduler -p MemoryPeak`.
-  A terminal's shell is a child of `m8r-web`, so a restart of that unit ends the terminals.
-- **The settings** are in [/etc/default/m8r](../src/etc/default/m8r): where m8r is reached,
-  where it keeps its data, and the agent's command (`M8R_AGENT`). Both units load it.
-- **The secret,** `M8R_SECRET` in `m8r/.env`, signs the links, the sessions and the runs'
-  tokens. The file is ignored by git and root's alone.
-- **The `m8r` command** (`src/usr/bin/m8r`) runs `m8r-cli` as the `m8r` user, with the same
-  settings and secret: `m8r task link`, `m8r task tick`, `m8r doctor`.
+- **One container, one unit.** `m8r.service` runs the image `localhost/m8r` with podman, as
+  root's container: podman makes the unit from
+  [m8r.container](../src/etc/containers/systemd/m8r.container). In it, one
+  `m8r-cli start --scheduler` serves the pages and runs the ticks. The agents are its
+  children, and so are the terminals' shells: a restart ends the terminals. systemd starts
+  the container at boot, and again whenever it ends.
+- **The account.** The container starts in its [entrypoint](container/entrypoint), as its
+  root. The entrypoint makes the account, with uid 1000 and bash as its login shell, and then
+  becomes it for good: from then on nothing in the container is root, and nothing can become
+  root. There's no `sudo`. The account's name is your username: `M8R_USERNAME` in the
+  settings, until m8r writes another to `/var/lib/m8r/data/username`. Its home is
+  `/home/<username>`. When the name changes, m8r ends, the container starts again, and the
+  entrypoint moves the home and leaves a link at the old path.
+- **On the host, the account is nobody.** The container has ids of its own. Its root is uid
+  1000000 on the host, and the account is 1001000: no user of the host.
+- **What stays** is two directories of the host: `/var/lib/m8r/data`, which is `/data` in the
+  container (the database, the locks, the secret, and what a run prints while it's in
+  progress), and `/var/lib/m8r/home`, which is `/home`. All else in the container comes from
+  the image, new at each start.
+- **The image** is a Debian with git, a C compiler, Python and the like (see the
+  [Containerfile](Containerfile)), and m8r. `install` builds it. `M8R_PACKAGES` in the
+  settings adds Debian packages. `install` asks for Debian's newest base image each time,
+  and builds on it: that is how the packages in the image get their updates.
+- **The settings** are in `/etc/default/m8r`, which `install` writes once and then leaves to
+  you: where m8r is reached (`HOST`), the account's name (`M8R_USERNAME`), the agent's
+  command (`M8R_AGENT`), and the packages (`M8R_PACKAGES`). They are the container's
+  environment. After a change, run `m8r restart`. `HOST` and `M8R_USERNAME` are the first
+  start's values: m8r then keeps the name that it's reached at (FQDN) and the username on
+  its Settings page, and those rule. The container reads them at each start, from
+  `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`, which m8r writes. m8r takes
+  the name from a `HOST` that is `https://` and a name, and no more. A `HOST` with a port
+  or a path stays m8r's address until the Settings page has an FQDN.
+- **The secret** signs the links, the sessions and the runs' tokens. The entrypoint makes it
+  at the first start, in `/var/lib/m8r/data/secret`. `M8R_SECRET` in the container's
+  environment takes its place.
+- **Limits.** The container's memory limit is the one on m8r's Settings page (Memory limit
+  GB), or else 62.5% of the router's memory. m8r writes it to
+  `/var/lib/m8r/data/memory_limit_gb`, and the unit reads it before each start of the
+  container, so a change takes a restart. The account can write that file: the host takes
+  1 to 5 digits from its first line, and for all else the automatic limit. `m8r status`
+  shows the limit in force and where it comes from. From 90% of the limit, the kernel holds
+  the container back: all in it gets slow, m8r's pages too, for minutes if a process goes on
+  taking memory. At the limit, the kernel ends a process in the container, and the router's
+  other services go on. That holds while the limit leaves them the memory that they need:
+  with a limit near or above the router's memory, the router runs out first. The limit is
+  on memory: of the router's swap, the container can take as much again. To see how much
+  memory the container took at most since it started:
+  `systemctl show m8r -p MemoryPeak`. The container also gets 16384 processes and threads,
+  and 2 GiB of `/dev/shm`.
+- **The `m8r` command** (`src/usr/bin/m8r`) is for root, and runs itself with `sudo`:
+  `m8r shell` (a login shell as the account), `m8r shell root`, `m8r link`, `m8r status`,
+  `m8r logs`, `m8r restart` and `m8r backup`. Any other command is `m8r-cli`'s, in the
+  container, as the account: `m8r task tick`, `m8r doctor`.
+- **The network.** The container is on a bridge of its own, `m8r0`, at `10.51.50.2`, with
+  IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
+  bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
+  full name: `nas.home.arpa`, and not `nas`.
 - **nginx** serves `m8r.schmit.net` with a Let's Encrypt certificate, and passes requests to
-  `m8r-web` on `127.0.0.1:5150`. It keeps requests that carry a link's token out of its log,
-  and passes a terminal's WebSocket on.
-- **The firewall** lets the `m8r` user reach the internet, the router's DNS and m8r's own
-  pages, and nothing else: not the LAN, the guest networks, the rXg's network, or the router's
-  other services. The `m8r` chain in [nftables.conf](../src/etc/nftables.conf) does it, and
-  `test/check` proves it. It rejects rather than drops, so a blocked call fails at once.
+  the container at `10.51.50.2:5150`. It keeps requests that carry a link's token out of its
+  log. It passes a WebSocket on, and it leaves a connection on which m8r says nothing open
+  for a day. The name and its certificate are in
+  [the site's file](../src/etc/nginx/conf.d/m8r.schmit.net.conf) by themselves: after a
+  change of the FQDN on the Settings page, change them there by hand, and add the name to
+  public DNS.
+- **The firewall** knows the container by its bridge. The rules are in
+  [nftables.conf](../src/etc/nftables.conf), and `test/check` proves them:
+
+  | | |
+  | :-- | :-- |
+  | From the container | Anything that the router routes to: the internet, the LAN, the guest networks, the rXg's network, another container's bridge, and the router's own services (its DNS, its sites, SSH) |
+  | To the container | Only the router opens a connection to it, as nginx does: any process on the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
+  | To the container's address while it's down | Nothing leaves the router, and the request fails at once. nginx holds to that with no firewall loaded too: it sends from the bridge's address, which is gone with the bridge |
+
+  The container starts only while the firewall's unit (`nftables.service`) is up. Podman
+  turns the router's routing on when it starts a container, and the router routes nothing
+  while no firewall is loaded. A restart or a reload of the firewall leaves the container
+  alone, and a run in progress with it. While that unit is down, a container that runs goes
+  on, and reaches nothing past the router. Podman has rules of its own for the container's
+  network, in a table of its own, which a load of `nftables.conf` leaves alone. After
+  `nft flush ruleset`, `m8r restart` makes them again.
+- **Copies of the database.** `m8r-backup.timer` copies the database each day to
+  `/var/lib/m8r/backup`, which the container doesn't get: no agent can change a copy.
+  `m8r restart`, which `install` runs, adds a copy before the container starts with a new
+  image, and `m8r backup` adds one now. The newest 14 of each kind stay. On the host, only
+  root and the container's account read the database and its copies.
 
 ## When something is wrong
 
 - The Errors page says what m8r knows is wrong, and since when.
-- `journalctl -u m8r-scheduler` shows the ticks, and `journalctl -u m8r-web` the requests.
-- `journalctl -k -g "m8r blocked"` shows what the firewall turned away.
-- `m8r doctor` checks the config and the database. It calls the loopback binding unsafe. Here
-  that's on purpose: nginx is in front.
+- `m8r status` shows the container's unit and its processes, with the agents of the runs in
+  progress and the shells of the terminals among them, and the runs that aren't over.
+- `m8r logs` shows what the container printed: the entrypoint, the requests and the ticks. It
+  takes journalctl's options: `m8r logs -f`, `m8r logs --since today`.
+- `m8r doctor` checks the config and the database.
 - `m8r task tick` does now what the scheduler does every minute.
 - `m8r task runs` lists the runs that aren't over, and `m8r task output id:12` prints what one
   prints, as it comes.
-- `systemctl status m8r-scheduler` shows the processes of the runs in progress: the agents are
-  the unit's children. `systemctl status m8r-web` shows those of the terminals.
-- To stop one task's runs, disable the task. To stop them all:
-  `sudo systemctl stop m8r-scheduler`. To take back one run that waits, use "Remove" on its
-  page.
+- `m8r shell` is a shell as the account, to see what an agent sees. `m8r shell root` is one
+  as the container's root, to look at the system. What root changes outside `/data` and
+  `/home` is gone at the next start.
+- **The container doesn't start.** `m8r logs` says why. "m8r starts only while the firewall
+  is up": start the firewall, with `sudo systemctl start nftables`, and m8r starts within
+  seconds. "/data isn't the account's to write": on the host, `/var/lib/m8r/data` must be uid
+  and gid 1001000's, and so must the account's home and all in it. "there's no database": an
+  m8r that had a database doesn't start without it, so that it doesn't start with nothing. Go
+  back to a copy, as below.
+- To stop one task's runs, disable the task. To stop them all, and the pages with them:
+  `sudo systemctl stop m8r`. To take back one run that waits, use "Remove" on its page.
+- **To go back to a copy of the database,** stop m8r, keep a copy of the database that you
+  leave, and put the older copy in its place, as the container's account
+  (`sudo ls /var/lib/m8r/backup` lists the copies):
+
+  ```sh
+  sudo systemctl stop m8r && m8r backup &&
+    sudo setpriv --reuid=1001000 --regid=1001000 --clear-groups sh -c '
+      cd /var/lib/m8r && rm -f data/m8r.sqlite.new &&
+        cp backup/m8r-update-<time>.sqlite data/m8r.sqlite.new &&
+        rm -f data/m8r.sqlite-wal data/m8r.sqlite-shm &&
+        mv -T data/m8r.sqlite.new data/m8r.sqlite' &&
+    sudo systemctl start m8r
+  ```
+
+  Each step needs the one before it. If one fails, the rest don't run, m8r stays stopped,
+  and the copy that `m8r backup` made has the database as it was. If the database itself is
+  gone, there's nothing to keep: leave `m8r backup &&` out.
+
+  An m8r that's older than the database doesn't start. To go back to an older m8r too,
+  check its commit out and run `sudo ./install` in place of `sudo systemctl start m8r`: it
+  builds the older image, and starts the container with it. That holds for an m8r that runs
+  in the container, and not for the one from before it, which kept its files in other
+  places.
 
 ## Security
 
 Hyperion is also the home router, and the agents read issues and PRs/MRs that other people
 wrote. Expect a prompt injection someday.
 
-- **An agent is `m8r`.** It runs as the same user as m8r, with no questions asked of anyone, so
-  it can use every login in that home, change m8r's database, and read its secret. m8r adds no
-  sandbox: the limits are what the `m8r` user can do on the box, and what its logins can do
-  elsewhere. Use forge tokens that cover only the repos to maintain, and don't put your own
-  SSH key there.
-- **The firewall** keeps that user off the LAN and the router's other services.
+What isolates the agents is the container: a filesystem of its own, an account that is no
+user of the host, no `sudo`, and a memory limit. The network isolates nothing: the container
+reaches the LAN and the router's own services, Redis among them.
+
+- **An agent is the account.** It runs as the same account as m8r, with no questions asked of
+  anyone, so it can use every login in that home, change m8r's database, and read its secret.
+  m8r adds no sandbox of its own: the limits are the container's, and what the account's
+  logins can do elsewhere. Use forge tokens that cover only the repos to maintain, and don't
+  put your own SSH key there.
+- **The container keeps the account off the box.** The account isn't root in the container,
+  and can't become root: there's no `sudo`, and no program gets more rights than the one
+  that started it. The container's root is itself an id with no rights on the host, and the
+  account is no user there. Of the host's files, the container has its two directories. It
+  has the host's kernel, though: a container isn't a virtual machine, and a bug in the
+  kernel can open it.
+- **The network doesn't keep the account in.** The container opens a connection to
+  anything that the router reaches: the internet, every device on the LAN and the guest
+  networks, the rXg's network, and the router's own services (SSH, Postgres, Redis, the
+  UniFi controller). What it sends to a device comes from the router's own address. So an
+  agent that an issue has turned is on your LAN, and only a service's own login keeps it
+  out. The router's Redis has none (see [redis.conf](../src/etc/redis/redis.conf)): such an
+  agent reads and changes all that is in it, and can fill the router's memory through it.
+  The container reaches nothing over IPv6: it has no IPv6 address. Nothing but the router
+  opens a connection to the container.
+- **The memory limit protects the router from an accident,** and is no boundary against an
+  agent. At the limit, the kernel ends a process in the container, and not one of the
+  router's, as long as the limit leaves the router the memory that it needs (see
+  [On hyperion](#on-hyperion)). So it stops a run that takes too much. It doesn't stop an
+  agent that an issue has turned: the agent runs as the account, which writes the settings
+  record and the file that the host reads for the next start, and it can end m8r, which
+  then starts again.
+- **The address is the account's to change too.** A session or a token with scope `all` can
+  change the FQDN and the memory limit GB, and such a change restarts m8r. An agent can do
+  the same with no token, since it writes the record and the files that a start reads. With
+  a wrong FQDN, the passkeys and the links that m8r prints don't work until the name is put
+  right.
+- **The database has copies that no agent reaches** (see [On hyperion](#on-hyperion)). An
+  agent can change the database itself, and the run's reports in it.
 - **m8r's SSH key is in its database.** Where m8r manages its account, the settings record
   has the account's key pair, so that a new home gets the same key. Whoever can read the
   database, or a backup of it, has the private key, and so does every agent: it runs as the
   account. Give the key the least rights on each forge. m8r itself shows the private key
   nowhere: no page, API answer, MCP tool, error or log line has it. The settings are for a
   session or a token with scope `all`.
-- **The address and the memory limit are the account's.** A session or a token with scope `all`
-  can change the FQDN and the memory limit GB, and such a change restarts m8r. An agent can do
-  the same with no token: it runs as the account, which writes the record and the files that a
-  start reads. So the memory limit stops a run that grows by accident, and not an agent that
-  wants more. With a wrong FQDN, the passkeys and the links that m8r prints don't work until
-  the name is put right.
 - **A session is the keys.** Whoever holds a live link or session can change the prompts and
-  the tasks' commands, and so run anything as `m8r`. So can a token whose scope has
+  the tasks' commands, and so run anything as the account. So can a token whose scope has
   `tasks`. Keep links short-lived, and give a token the least that its holder needs.
 - **Another site can't use your session.** Its cookie is `SameSite=Lax`, and m8r also refuses
   a change on a session unless the request comes from one of m8r's own pages. It refuses a
   WebSocket the same way. The second rule covers the other hosts of `schmit.net`, which a
   browser counts as the same site.
-- **A terminal is the whole account.** It's a shell as `m8r`, with every login in that home and
-  with m8r's database and secret within reach: all that an agent has, with someone at the keys.
+- **A terminal is the whole account.** It's a shell as the account, with every login in its
+  home and with m8r's database and secret within reach: all that an agent has, with someone at
+  the keys.
   Only a session opens one, or a token of scope `all`. No other token does, a run's own and a
   connection's included, and no share link. What a terminal prints and what you type in it go to
   the pages that show the terminal, and nowhere else: not to m8r's log, at any log level, and
@@ -985,15 +1285,16 @@ wrote. Expect a prompt injection someday.
   ends nothing. A connection ends by itself after 30 days with no refresh, at its next
   refresh when m8r's secret changed, and at once when you revoke it.
 - **A stranger chooses the address of a client's document.** m8r reads it only for a
-  signed-in browser, over HTTPS with a certificate from a public authority, at an address of
-  the public internet that it looked up itself, with no redirect. It gives up after 5 KiB or
-  5 seconds. That check goes by the address alone: a LAN whose devices have public IPv6
-  addresses is the public internet to it, and so is the router's own public address, where
-  its other sites are. There the firewall decides: it lets m8r out by the WAN and nowhere
-  else. Without that rule, such a request makes m8r start a TLS connection to one of those,
-  and send its one `GET` if it gets a public authority's certificate for the name. Only the
-  signed-in browser sees why a read failed. A client with no connection is forgotten a day
-  after m8r last read its document.
+  signed-in browser, and m8r's own check is the only guard. It asks over HTTPS only, and
+  takes only a certificate that the public roots sign. It connects only to an address of the
+  public internet, the very one that it checked, and follows no redirect. It gives up after
+  5 seconds or 5 KiB. That check goes by the address alone: the router's own public address,
+  where its other sites are, is the public internet to it. The container reaches the router
+  and the LAN, so nothing behind m8r's check stops such a request: m8r starts a TLS
+  connection there, and sends its one `GET` if it gets a public authority's certificate for
+  the name. A device of the LAN with a public IPv6 address would be the public internet to
+  the check too, but the container has no IPv6. Only the signed-in browser sees why a read
+  failed. A client with no connection is forgotten a day after m8r last read its document.
 - **The watchlist is text from outside.** An agent or Duet can write an item's note, and the
   note goes into the next prompts. A token or a connection for `watchlist_items` can do that
   and no more.
@@ -1026,9 +1327,10 @@ Know these too, before you rely on it:
 - **Disk and cost.** Clones and worktrees grow on the router's root filesystem, and each run
   is a full agent session. Set the model and the effort in each task's command.
 - **Subscription terms.** Check that your plan allows scheduled `claude -p` runs. An
-  `ANTHROPIC_API_KEY` in the `m8r` user's environment works in its place.
-- **`develop` needs more than the firewall allows:** a server on localhost for tests, or a lab
-  rXg. Each needs a rule of its own.
+  `ANTHROPIC_API_KEY` in the account's environment works in its place.
+- **No sandbox inside the container.** A program there can't make a user namespace, so
+  Chrome's own sandbox doesn't start: run a headless browser with `--no-sandbox`. For the
+  same reason, an agent can't run a container of its own.
 - **A client that misses the answer to a refresh must sign in again.** Its refresh token is
   used up by then, and when the client sends it once more, the connection ends. Approve the
   client again on the consent page.

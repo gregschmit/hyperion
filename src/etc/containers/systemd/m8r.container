@@ -1,0 +1,82 @@
+# m8r in its container: the pages, the scheduler, and the agents that it starts (see
+# /srv/hyperion/m8r/README.md). install builds the image, and starts this unit, m8r.service.
+# Podman reads this file when systemd loads its units, at boot and on a daemon-reload.
+[Unit]
+Description=m8r, with its agents, in a container
+Wants=network-online.target
+# After the firewall's unit, which turns the router's routing on: the container needs that to
+# reach past the router. m8r doesn't stop with that unit, so a restart or a reload of the
+# firewall leaves a run in progress alone.
+After=network-online.target nftables.service
+# No limit on how often it starts: after any number of starts, m8r still starts again.
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=m8r
+HostName=m8r
+Image=localhost/m8r:latest
+# install builds the image here. No registry has it.
+Pull=never
+
+# The container's root is nobody on the host: its ids are the host's from 1000000 up. So the
+# account, 1000 in the container, owns its files as 1001000 here (install and the m8r command
+# go by that).
+UIDMap=0:1000000:65536
+GIDMap=0:1000000:65536
+# No NoNewPrivileges= here: the entrypoint sets that itself when it becomes the account. Set
+# from here, it makes AppArmor refuse every signal that one process in the container sends to
+# another (the container's profile and crun's stack), so a stop would end nothing.
+
+# What stays: m8r's data, and the account's home with its clones, logins and tools. All else
+# is new at each start.
+Volume=/var/lib/m8r/data:/data
+Volume=/var/lib/m8r/home:/home
+# Where m8r is reached, the account's first name, and the agent's command.
+EnvironmentFile=/etc/default/m8r
+# A task's times are on the router's clock.
+Timezone=local
+
+# nginx reaches the pages at this address (see nginx/conf.d/m8r.schmit.net.conf). For names,
+# the container asks podman's resolver on the bridge, which asks the router's (see
+# m8r.network).
+Network=m8r.network
+IP=10.51.50.2
+# IPv4 only: with no IPv6 address at all, an agent tries none.
+Sysctl=net.ipv6.conf.all.disable_ipv6=1
+# ping works for the account, which has no right to a raw socket.
+Sysctl="net.ipv4.ping_group_range=0 65535"
+
+# Room for agents that compile, and that run headless browsers: Chrome keeps its pages' memory
+# in /dev/shm, and every thread counts as a process.
+PidsLimit=16384
+ShmSize=2g
+# The memory limit, on the container's own cgroup too: m8r reads it there for its Settings
+# page (/sys/fs/cgroup/memory.max). The number is from `m8r memory` (see [Service] below).
+PodmanArgs=--memory=${M8R_MEMORY}
+# A stop ends the run in progress. m8r then gets this long to keep the run's report.
+StopTimeout=30
+
+[Service]
+# Podman turns the router's routing on when it starts a container. The router leaves that to
+# the firewall's unit, so that it routes nothing while no firewall is loaded (see
+# nftables.service.d/router.conf). So m8r starts only while that unit is up, and tries again
+# until it is. That unit can stop between the check and podman's start, so the check runs
+# again once the container is up, and then also turns the routing off (see `m8r firewall`
+# in /usr/bin/m8r).
+ExecStartPre=/usr/bin/m8r firewall
+ExecStartPost=/usr/bin/m8r firewall started
+# The memory limit of this unit, from m8r's settings, or else a part of the router's memory
+# (see `m8r memory` in /usr/bin/m8r). Past it, the kernel ends something in the container, and
+# not on the router. With no limit set, m8r doesn't start. The command also writes the limit
+# to the file below, which systemd reads again before it starts podman.
+ExecStartPre=/usr/bin/m8r memory
+EnvironmentFile=-/run/m8r-memory.env
+# Also when m8r ends by itself: it does, to start again as an account with a new name.
+Restart=always
+RestartSec=10
+# The container's own limit counts (PidsLimit= above). systemd's for a unit is lower on a
+# small box.
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

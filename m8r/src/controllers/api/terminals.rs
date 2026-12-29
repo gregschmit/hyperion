@@ -20,8 +20,9 @@ use crate::{
 /// What a caller must cover to have a terminal (see `tokens::covers`).
 const RESOURCE: &str = "terminals";
 
-/// How often m8r sends a ping. nginx ends a connection that says nothing for a minute, and
-/// a terminal can say nothing for hours.
+/// How often m8r sends a ping. A terminal can say nothing for hours, and a proxy ends a
+/// connection that says nothing for long enough: nginx after a minute, where its site
+/// gives it no other time.
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
 /// How often m8r asks again whether a page that says nothing may still have the terminal.

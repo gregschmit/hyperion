@@ -1,0 +1,8 @@
+# Copies m8r's database to /var/lib/m8r/backup, which m8r's container doesn't get, so that no
+# agent can reach the copies (see /usr/bin/m8r, and m8r-backup.timer, which starts this).
+[Unit]
+Description=Copy m8r's database out of its container's reach
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/m8r backup daily

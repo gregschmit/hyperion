@@ -1,0 +1,163 @@
+#!/bin/sh
+
+# Where m8r's container starts, as its root (see ../README.md, "On hyperion"). It makes the
+# account that m8r and its agents run as, sees to the account's home and to m8r's secret, and
+# then becomes the account for good: from then on nothing in the container is root, and
+# nothing can become it.
+#
+# The account has uid and gid 1000, and the developer's own username: the first line of
+# /data/username, which m8r writes, or else the name that the account had at the last start,
+# or else $M8R_USERNAME, or else "m8r". Its home is /home/<username>. m8r's address is
+# https://<name>, with the name in the first line of /data/fqdn, which m8r writes too, or
+# else $HOST. /data and /home are directories of the host. All else is new at each start.
+
+set -eu
+
+ID=1000
+# Where this script keeps the name of the account that it made last, to know a change.
+MADE=/data/account
+
+# Whether $1 can be the account's name: one that useradd takes, and that no user of the image
+# has.
+free() {
+  case $1 in "" | [!a-z_]* | *[!a-z0-9_.-]*) return 1 ;; esac
+  [ ${#1} -le 32 ] && ! getent passwd "$1" >/dev/null
+}
+
+# Print the first line of the file $1, or nothing. /data is the account's, so what an agent
+# may have put there in a file's place (a link, a pipe) is not read, no more than 256 bytes
+# are, and a NUL, which the shell would drop, comes out as "?".
+line() {
+  if [ ! -f "$1" ] || [ -L "$1" ]; then return 0; fi
+  dd if="$1" iflag=nofollow,nonblock bs=256 count=1 2>/dev/null | tr '\0' '?' | head -n 1
+}
+
+# ... with no spaces.
+first_line() {
+  line "$1" | tr -d '[:space:]'
+}
+
+# Whether $1 is a host name. m8r's settings take no other: labels of lowercase letters,
+# digits and "-", of 63 characters at most, with a "." between them, one "." at least, and
+# 253 characters in all.
+host_name() {
+  case $1 in
+    *[!a-z0-9.-]* | .* | *. | *..* | -* | *- | *.-* | *-.*) return 1 ;;
+    *.*) ;;
+    *) return 1 ;;
+  esac
+  [ ${#1} -le 253 ] || return 1
+  rest=$1.
+  while [ -n "$rest" ]; do
+    label=${rest%%.*}
+    [ ${#label} -le 63 ] || return 1
+    rest=${rest#*.}
+  done
+}
+
+# Write the line $2 to the file $1, in place of whatever is there.
+write() {
+  rm -rf "$1"
+  echo "$2" >"$1"
+}
+
+if ! setpriv --reuid=$ID --regid=$ID --clear-groups test -w /data; then
+  echo "m8r: /data isn't the account's to write. On the host, give the directory to the" \
+    "container's uid and gid $ID, as install does." >&2
+  exit 1
+fi
+
+# A new m8r has no database, and no $MADE. One that has $MADE had a database: without it,
+# m8r would start with nothing, and the copies of the lost one would go, one each day (see
+# `m8r backup` on the host).
+if [ ! -e /data/m8r.sqlite ] && [ -e $MADE ]; then
+  echo "m8r: there's no database at /data/m8r.sqlite, and this m8r had one. To go back to a" \
+    "copy, see README.md (\"When something is wrong\"). To start with an empty one, remove" \
+    "/var/lib/m8r/data/account on the host." >&2
+  exit 1
+fi
+# Only the account reads the database. sqlite gives the files beside it the same mode.
+if ! setpriv --reuid=$ID --regid=$ID --clear-groups \
+  sh -c 'umask 077 && : >>/data/m8r.sqlite && chmod 600 /data/m8r.sqlite*'; then
+  echo "m8r: the database, /data/m8r.sqlite, and the files beside it aren't the account's. On" \
+    "the host, give them to the container's uid and gid $ID." >&2
+  exit 1
+fi
+
+last=$(first_line $MADE)
+if ! free "$last"; then last=""; fi
+name=$(first_line /data/username)
+# With no name there, the account keeps the one that it has: $M8R_USERNAME is for the first
+# start, and the home would move back to that name.
+name=${name:-${last:-${M8R_USERNAME:-m8r}}}
+if ! free "$name"; then
+  echo "m8r: the username in /data/username, or else in M8R_USERNAME, can't be the account's" \
+    "name: lowercase letters, digits, \".\", \"-\" and \"_\", and not a user that the image" \
+    "has. The account is \"${last:-m8r}\"." >&2
+  name=${last:-m8r}
+fi
+home=/home/$name
+
+# A new name moves the home. Tools and git worktrees keep full paths, so the old path stays,
+# as a link to the new one.
+if [ -n "$last" ] && [ "$last" != "$name" ] && [ -d "/home/$last" ] && [ ! -L "/home/$last" ]; then
+  # A link that an earlier change left at the new path.
+  if [ -L "$home" ]; then rm "$home"; fi
+  if [ -e "$home" ]; then
+    echo "m8r: $home is there already, so /home/$last stays where it is." >&2
+  else
+    echo "m8r: the account \"$last\" is now \"$name\": moving its home to $home"
+    mv "/home/$last" "$home"
+    ln -s "$name" "/home/$last"
+  fi
+fi
+
+# The account's group has the account's name. Where a group of the image has that name
+# ("staff"), that group keeps it, and the account's group is "m8r".
+group=$name
+if getent group "$name" >/dev/null; then group=m8r; fi
+groupadd --gid $ID "$group"
+if [ -d "$home" ]; then
+  useradd --uid $ID --gid $ID --home-dir "$home" --no-create-home --shell /bin/bash "$name"
+else
+  echo "m8r: making the account's home, $home"
+  useradd --uid $ID --gid $ID --home-dir "$home" --create-home --shell /bin/bash "$name"
+fi
+if [ "$(stat -c %u:%g "$home/")" != $ID:$ID ]; then
+  echo "m8r: $home isn't the account's. On the host, give it and all in it to the" \
+    "container's uid and gid $ID (see README.md, \"Updating\")." >&2
+fi
+write $MADE "$name"
+
+# The secret signs the links, the sessions and the runs' tokens, so a new one ends them all.
+if [ -z "${M8R_SECRET:-}" ]; then
+  M8R_SECRET=$(first_line /data/secret)
+  if [ -z "$M8R_SECRET" ]; then
+    echo "m8r: new secret in /data/secret"
+    M8R_SECRET=$(head -c 64 /dev/urandom | base64 -w0)
+    (umask 077 && write /data/secret "$M8R_SECRET")
+  fi
+  export M8R_SECRET
+fi
+
+# Where m8r is reached, for its links and for what belongs to a name (passkeys, connections).
+# The name in m8r's settings rules. With none there, HOST is as the container got it.
+fqdn=$(line /data/fqdn)
+if host_name "$fqdn"; then
+  export HOST="https://$fqdn"
+elif [ -e /data/fqdn ] || [ -L /data/fqdn ]; then
+  echo "m8r: /data/fqdn isn't a file with a host name in its first line, so m8r's address" \
+    "is ${HOST:-not set}, from the container's environment." >&2
+fi
+
+# What a login gives. m8r hands these on to a run's command, and starts it through the shell.
+export HOME="$home" USER="$name" LOGNAME="$name" SHELL=/bin/bash PATH=/usr/local/bin:/usr/bin:/bin
+# The environment that m8r runs with, for the m8r command (see ./m8r), which the account reads.
+(umask 077 && env >/run/m8r.env)
+chown $ID:$ID /run/m8r.env
+
+# catatonit is the container's init: it reaps what the agents leave behind, and it passes a
+# stop on to m8r and its ticks (-g), so that a run in progress ends with its report kept.
+cd /opt/m8r
+exec setpriv --reuid=$ID --regid=$ID --init-groups --inh-caps=-all --bounding-set=-all \
+  --no-new-privs -- catatonit -g -- bin/m8r-cli start --scheduler

@@ -51,8 +51,9 @@ impl Hooks for App {
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
-        // In development, the migrator keeps `migration/schema.sql`, for you to read. The box
-        // runs in its checkout and mustn't write there, and a test leaves the file to you.
+        // In development, the migrator keeps `migration/schema.sql`, for you to read.
+        // Production runs from an image, where the file has no place, and a test leaves the
+        // file to you.
         if ctx.environment == Environment::Development {
             migration::schema::keep();
         }
