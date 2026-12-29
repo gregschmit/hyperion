@@ -59,19 +59,18 @@ install_packages() {
 # the guest networks' bandwidth limits, and the NDP proxy. The new network, and the NIC names from
 # the .link files, take effect at the next boot.
 install_network() {
-  local link mac name nic
+  local link mac name
 
   # Each .link file names the NIC with its MAC address; one that has another name yet gets it at
-  # the next boot. VLANs on a NIC share its MAC address, but come after it.
+  # the next boot. VLANs on a NIC share its MAC address, so ask the name for its address first.
   for link in "$REPO"/src/etc/systemd/network/*.link; do
-    mac=$(sed -n 's/^MACAddress=//p' "$link")
+    mac=$(sed -n 's/^MACAddress=//p' "$link" | tr A-F a-f)
     name=$(sed -n 's/^Name=//p' "$link")
-    nic=$(ip -br link |
-      awk -v mac="$mac" 'tolower($3) == tolower(mac) { sub("@.*", "", $1); print $1; exit }')
-    if [ -z "$nic" ]; then
-      echo "WARNING: No NIC has the MAC address in ${link#"$REPO"/} ($mac)." >&2
-    elif [ "$nic" != "$name" ]; then
+    if [ "$(cat "/sys/class/net/$name/address" 2>/dev/null)" = "$mac" ]; then continue; fi
+    if ip -br link | awk -v mac="$mac" '$3 == mac { found = 1 } END { exit !found }'; then
       REBOOT=1
+    else
+      echo "WARNING: No NIC has the MAC address in ${link#"$REPO"/} ($mac)." >&2
     fi
   done
 

@@ -1,0 +1,7 @@
+# The IPv4 uplink (Metronet): VLAN 2, tagged on wan (see 20-wan.network), named "wan4".
+[NetDev]
+Name=wan4
+Kind=vlan
+
+[VLAN]
+Id=2

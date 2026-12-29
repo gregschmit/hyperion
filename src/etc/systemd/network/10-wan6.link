@@ -1,9 +1,0 @@
-# Name the IPv6 uplink (Comcast) "wan6" by its MAC address, so the other configs can refer to it.
-# Renames apply at the next boot.
-[Match]
-MACAddress=bc:24:11:63:e6:e4
-# Only the NIC itself; VLANs on it share its MAC address.
-Type=ether
-
-[Link]
-Name=wan6

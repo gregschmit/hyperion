@@ -5,10 +5,14 @@ firewall) and runs the UniFi controller.
 
 ## Installation
 
-On a fresh Debian 13 install with a `gns` user, connect each NIC to its network by the MAC address
-in its `.link` file: `wan4` to Metronet, `wan6` to Comcast, and `lan` to the LAN switch, which must
-carry the guest networks (VLANs 20 and 21) and the old rXg's network (VLAN 10), tagged. (On
-Proxmox, put each network device on the right bridge, and give `lan`'s no VLAN tag.)
+On a fresh Debian 13 install with a `gns` user, connect both NICs to the switch, each by the MAC
+address in its `.link` file:
+
+- `wan` carries the uplinks as tagged VLANs: Metronet on VLAN 2 (`wan4`) and Comcast on VLAN 3
+  (`wan6`). Put the switch port of each ISP's modem in its VLAN, untagged. The router takes nothing
+  that comes in on `wan` with no tag, so the native VLAN of its switch port can stay the LAN.
+- `lan` carries the LAN with no tag, and the guest networks (VLANs 20 and 21) and the old rXg's
+  network (VLAN 10) tagged.
 
 `gns` needs sudo. The Debian installer sets that up if you leave the root password empty; if you
 set one, run `su -c 'apt-get install -y sudo && usermod -aG sudo gns'`, and log in again. Then run

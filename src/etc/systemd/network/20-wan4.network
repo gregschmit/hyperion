@@ -1,5 +1,5 @@
-# IPv4 uplink (Metronet): a static address in 209.173.223.176/29. The LAN shares it through NAT
-# (see /etc/nftables.conf).
+# IPv4 uplink (Metronet), VLAN 2 on wan (see 20-wan.network): a static address in
+# 209.173.223.176/29. The LAN shares it through NAT (see /etc/nftables.conf).
 #
 # To carry IPv6 on this uplink too (no wan6), set IPv6AcceptRA=yes below, and number lan and guest6
 # from this ISP's prefix (see 20-lan.network). If the ISP delegates the prefix over DHCPv6, set

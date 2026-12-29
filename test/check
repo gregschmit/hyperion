@@ -7,13 +7,15 @@
 # whose own network namespace is the router. The rest of the network is made of namespaces (veth
 # ends in parentheses):
 #
-#                                                  (c1)---(eth0) c1
-#   isp4 (up4)---(wan4)                            (c2)---(eth0) c2
-#                                                  (c3)---(eth0) c3, a guest on guest4
-#                      router (lan)---(rtr) switch (c4)---(eth0) c4, a guest on guest6
-#   isp6 (up6)---(wan6)                            (c5)---(eth0) c5, a guest on guest6
-#                                                  (c6)---(eth0) c6, on the rXg's network
-#                             (m8r0)---(eth0) m8r, in place of m8r's container
+#   isp4 (up4)---(isp4)        (c1)---(eth0) c1
+#   isp6 (up6)---(isp6)        (c2)---(eth0) c2
+#                       switch (c3)---(eth0) c3, a guest on guest4
+#   router (wan)---(rtw)       (c4)---(eth0) c4, a guest on guest6
+#          (lan)---(rtr)       (c5)---(eth0) c5, a guest on guest6
+#                              (c6)---(eth0) c6, on the rXg's network
+#          (m8r0)---(eth0) m8r, in place of m8r's container
+#
+# The ISPs' ports are in VLANs 2 and 3, which reach the router tagged on wan, as wan4 and wan6.
 #
 # Prints a PASS or FAIL line per check, and exits non-zero if any check fails. The fake hosts'
 # configs and logs are in /run/check.
@@ -91,12 +93,25 @@ within() {
 # checked below). Its namespace is PID 1's; name it.
 ip netns attach router 1
 
-# The IPv4 ISP: the gateway of wan4's static /29 (see 20-wan4.network). Its dnsmasq answers DNS
-# on the upstream addresses that lan.conf names (added to lo below), with some of schmit.net's
-# public records.
+# The switch (no multicast snooping), which everything plugs into.
+ip netns add switch
+ip -n switch link add br0 type bridge mcast_snooping 0 vlan_filtering 1
+ip -n switch link set br0 up
+
+# Take the switch's port $1 out of the LAN, and put it in VLAN $2, untagged.
+access() {
+  bridge -n switch vlan del dev "$1" vid 1
+  bridge -n switch vlan add dev "$1" vid "$2" pvid untagged
+}
+
+# The IPv4 ISP, on a port in VLAN 2: the gateway of wan4's static /29 (see 20-wan4.network). Its
+# dnsmasq answers DNS on the upstream addresses that lan.conf names (added to lo below), with some
+# of schmit.net's public records.
 ip netns add isp4
 ip -n isp4 link set lo up
-ip -n isp4 link add up4 type veth peer name wan4 address "$(mac wan4)"
+ip -n isp4 link add up4 type veth peer name isp4 netns switch
+ip -n switch link set isp4 master br0 up
+access isp4 2
 ip -n isp4 addr add 209.173.223.177/29 dev up4
 ip -n isp4 link set up4 up
 ip netns exec isp4 dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --user=root \
@@ -106,23 +121,23 @@ ip netns exec isp4 dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file
 # Tell clients the address they connect from.
 ip netns exec isp4 socat TCP-LISTEN:7,fork,reuseaddr "SYSTEM:echo \$SOCAT_PEERADDR" \
   </dev/null >/dev/null 2>&1 &
-ip -n isp4 link set wan4 netns router
 
-# The IPv6 ISP, like Comcast's gateway: it has the router's whole /56 on its link, so it routes
-# nothing to the router, and asks on the link who has an address (see /etc/ndppd.conf). Its router
-# advertisements (radvd) offer a /64 of the /56 for the router's own address, and set the managed
-# flag, though it has no DHCPv6 server. 2001:db8::1 on its loopback stands for the internet, and
-# its DNS is like the IPv4 ISP's. radvd needs a link-local address to start, so skip DAD and keep
-# both veth ends here until it runs. radvd warns if the ISP doesn't route.
+# The IPv6 ISP, on a port in VLAN 3, like Comcast's gateway: it has the router's whole /56 on its
+# link, so it routes nothing to the router, and asks on the link who has an address (see
+# /etc/ndppd.conf). Its router advertisements (radvd) offer a /64 of the /56 for the router's own
+# address, and set the managed flag, though it has no DHCPv6 server. 2001:db8::1 on its loopback
+# stands for the internet, and its DNS is like the IPv4 ISP's. radvd needs a link-local address to
+# start, so skip DAD. radvd warns if the ISP doesn't route.
 ip netns add isp6
 ip netns exec isp6 sh -c 'echo 1 >/proc/sys/net/ipv6/conf/all/forwarding'
 ip netns exec isp6 sh -c 'echo 0 >/proc/sys/net/ipv6/conf/default/accept_dad'
 ip -n isp6 link set lo up
 ip -n isp6 addr add 2001:db8::1/128 dev lo
-ip -n isp6 link add up6 type veth peer name wan6 address "$(mac wan6)"
+ip -n isp6 link add up6 type veth peer name isp6 netns switch
+ip -n switch link set isp6 master br0 up
+access isp6 3
 ip -n isp6 addr add 2603:300a:2161:ca00::1/56 dev up6
 ip -n isp6 link set up6 up
-ip -n isp6 link set wan6 up
 for _ in $(seq 50); do
   ip -n isp6 -6 addr show dev up6 scope link | grep -q inet6 && break
   sleep 0.1
@@ -145,7 +160,6 @@ ip netns exec isp6 dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file
   --cname=unifi.schmit.net,schmit.net </dev/null >$LOG/isp6-dnsmasq.log 2>&1 &
 ip netns exec isp6 socat TCP6-LISTEN:7,fork,reuseaddr "SYSTEM:echo \$SOCAT_PEERADDR" \
   </dev/null >/dev/null 2>&1 &
-ip -n isp6 link set wan6 netns router
 
 # The upstream DNS servers that lan.conf names live on the ISPs' loopbacks.
 sed -n 's/^server=//p' /etc/dnsmasq.d/lan.conf | while read -r server; do
@@ -155,20 +169,24 @@ sed -n 's/^server=//p' /etc/dnsmasq.d/lan.conf | while read -r server; do
   esac
 done
 
-# The LAN: a switch (no multicast snooping) with the router and six clients. c2 has the MAC address
-# of rXg runner 144 (see lan.conf). c3 is a guest on guest4, c4 and c5 on guest6, and c6 is on the
-# old rXg's network: their ports are in VLANs 20, 21, and 10, which go to the router tagged, beside
-# the untagged LAN. The switch's end of lan stays down until boot is done, since boot must not wait
-# for a LAN link.
-ip netns add switch
-ip -n switch link add br0 type bridge mcast_snooping 0 vlan_filtering 1
-ip -n switch link set br0 up
+# The router's two ports, wan and lan. Like the real switch's, each one's port carries the LAN with
+# no tag, and every other VLAN tagged. The switch's end of lan stays down until boot is done, since
+# boot must not wait for a LAN link.
+ip -n switch link add rtw type veth peer name wan address "$(mac wan)"
 ip -n switch link add rtr type veth peer name lan address "$(mac lan)"
-ip -n switch link set rtr master br0
-for vid in 10 20 21; do
-  bridge -n switch vlan add dev rtr vid $vid
+for port in rtw rtr; do
+  ip -n switch link set $port master br0
+  for vid in 2 3 10 20 21; do
+    bridge -n switch vlan add dev $port vid $vid
+  done
 done
+ip -n switch link set rtw up
+ip -n switch link set wan netns router
 ip -n switch link set lan netns router
+
+# The LAN's six clients. c2 has the MAC address of rXg runner 144 (see lan.conf). c3 is a guest on
+# guest4, c4 and c5 on guest6, and c6 is on the old rXg's network: their ports are in VLANs 20, 21,
+# and 10.
 for c in c1 c2 c3 c4 c5 c6; do
   ip netns add $c
   ip -n $c link set lo up
@@ -177,8 +195,7 @@ for c in c1 c2 c3 c4 c5 c6; do
 done
 ip -n c2 link set eth0 address $RXG_MAC
 for port in c3:20 c4:21 c5:21 c6:10; do
-  bridge -n switch vlan del dev "${port%:*}" vid 1
-  bridge -n switch vlan add dev "${port%:*}" vid "${port#*:}" pvid untagged
+  access "${port%:*}" "${port#*:}"
 done
 
 ## Boot
@@ -248,7 +265,7 @@ check $? "systemd-networkd logs no warnings about our .network files" || echo "$
 # MAC address. It keeps the current name if no .link file sets one, so the test NIC is "new", in
 # a namespace of its own.
 ip netns add probe
-for nic in wan4 wan6 lan; do
+for nic in wan lan; do
   ip -n probe link add new address "$(mac $nic)" type veth peer name peer
   out=$(ip netns exec probe udevadm test-builtin net_setup_link /sys/class/net/new 2>&1)
   ip -n probe link del new
@@ -280,6 +297,11 @@ lan_ip6=$(addrs -6 dev lan scope global)
 lan_ll=$(addrs -6 dev lan scope link)
 lan_net=$(ip -6 route show dev lan proto kernel | awk '$1 !~ /^fe80/ { print $1 }')
 
+ip -d -o link show wan4 | grep -q 'wan4@wan:.* vlan protocol 802.1Q id 2 ' &&
+  ip -d -o link show wan6 | grep -q 'wan6@wan:.* vlan protocol 802.1Q id 3 '
+check $? "wan4 is VLAN 2 on wan, and wan6 is VLAN 3"
+[ -z "$(ip -o addr show dev wan)" ]
+check $? "wan itself has no address" || ip -o addr show dev wan | sed 's/^/      /'
 [ "$wan4_ip" = 209.173.223.178 ] && [ "$wan4_gw" = 209.173.223.177 ]
 check $? "wan4 has the static $wan4_ip, with a default route via $wan4_gw"
 [ -n "$wan6_gw" ] && [ -n "$wan6_ip" ]
@@ -438,8 +460,8 @@ check $? "c1 reaches the IPv6 ISP from its own address: $peer"
 ## The NDP proxy
 
 # The IPv6 ISP routes nothing to the router. It asks on its link who has c1's address, and ndppd
-# answers with the router's MAC address (see /etc/ndppd.conf).
-ip -n isp6 neigh get "$c1_ip6" dev up6 2>/dev/null | grep -q "lladdr $(mac wan6) "
+# answers with the router's MAC address (see /etc/ndppd.conf), which wan6 has from wan.
+ip -n isp6 neigh get "$c1_ip6" dev up6 2>/dev/null | grep -q "lladdr $(mac wan) "
 check $? "the IPv6 ISP has the router's MAC address for c1's address"
 # Only for the LAN's and the guests' /64s: not for the ISP's own, or for the rest of the /56.
 for addr in 2603:300a:2161:ca00::99 2603:300a:2161:ca03::1; do
@@ -659,6 +681,31 @@ check $? "while it doesn't route, the router still answers LAN hosts as a router
 ln -sfn $repo/src/etc/nftables.conf /etc/nftables.conf
 systemctl reload-or-restart nftables && [ "$(tcp c1 209.173.223.177:7)" = "$wan4_ip" ]
 check $? "reload-or-restart with the good file again brings routing back"
+
+## The WAN port
+
+# The switch gives the router's WAN port the LAN too, with no tag (see 20-wan.network), so what c1
+# broadcasts reaches the router there as well. The router answers on lan alone.
+#
+# The kernel's reverse-path filter refuses the LAN there too, because wan has no address. Turn it
+# off for these checks, so that they test the firewall, which must not depend on it.
+rp_filter=$(cat /proc/sys/net/ipv4/conf/wan/rp_filter)
+echo 0 >/proc/sys/net/ipv4/conf/wan/rp_filter
+macs=$(ip netns exec c1 busybox arping -c 3 -w 5 -I eth0 172.31.0.1 2>/dev/null |
+  sed -n 's/.* reply from [^ ]* \[\([^]]*\)\].*/\1/p' | sort -u)
+[ -n "$macs" ] && [ "$(echo "$macs" | wc -l)" = 1 ] &&
+  ip -n c1 neigh get 172.31.0.1 dev eth0 | grep -q "lladdr $(mac lan) "
+check $? "the router answers c1's ARP request from lan alone" || echo "      answers from: $macs"
+# A host that sends to the WAN port's MAC address all the same gets nowhere.
+ip -n c1 neigh replace 172.31.0.1 lladdr "$(mac wan)" dev eth0 nud permanent
+[ -z "$(tcp c1 172.31.0.1:22)" ]
+check $? "c1 can't reach the router by the WAN port"
+[ -z "$(tcp c1 209.173.223.177:7)" ]
+check $? "c1 can't reach the IPv4 ISP by the WAN port"
+ip -n c1 neigh del 172.31.0.1 dev eth0
+echo "$rp_filter" >/proc/sys/net/ipv4/conf/wan/rp_filter
+[ "$(tcp c1 172.31.0.1:22)" = router ] && [ "$(tcp c1 209.173.223.177:7)" = "$wan4_ip" ]
+check $? "c1 reaches both again by lan"
 
 ## m8r
 

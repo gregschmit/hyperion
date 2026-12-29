@@ -1,0 +1,9 @@
+# Name the WAN port "wan" by its MAC address, so the other configs can refer to it. The uplinks are
+# VLANs on it (see 20-wan.network). Renames apply at the next boot.
+[Match]
+MACAddress=9c:6b:00:fc:68:59
+# Only the NIC itself; VLANs on it share its MAC address.
+Type=ether
+
+[Link]
+Name=wan

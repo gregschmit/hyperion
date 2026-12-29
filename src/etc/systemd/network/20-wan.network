@@ -1,0 +1,20 @@
+# The WAN port: it carries each uplink as a tagged VLAN, wan4 (Metronet, VLAN 2) and wan6 (Comcast,
+# VLAN 3). See their .netdev and .network files.
+#
+# The port itself has no address, and takes none. What comes in there with no tag is the switch
+# port's native VLAN, which is the LAN: the router serves the LAN on lan alone, and nftables.conf
+# drops what comes in here.
+[Match]
+Name=wan
+
+[Network]
+VLAN=wan4
+VLAN=wan6
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+# Like lan (see 20-lan.network): configure it, and make its VLANs, even with no link.
+ConfigureWithoutCarrier=yes
+
+[Link]
+# Don't hold up boot when the port has no link; see the uplinks' own files.
+RequiredForOnline=no

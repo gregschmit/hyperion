@@ -1,9 +1,0 @@
-# Name the IPv4 uplink (Metronet) "wan4" by its MAC address, so the other configs can refer to it.
-# Renames apply at the next boot.
-[Match]
-MACAddress=bc:24:11:37:c0:ab
-# Only the NIC itself; VLANs on it share its MAC address.
-Type=ether
-
-[Link]
-Name=wan4

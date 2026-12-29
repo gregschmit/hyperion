@@ -1,0 +1,7 @@
+# The IPv6 uplink (Comcast): VLAN 3, tagged on wan (see 20-wan.network), named "wan6".
+[NetDev]
+Name=wan6
+Kind=vlan
+
+[VLAN]
+Id=3

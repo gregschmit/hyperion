@@ -1,5 +1,5 @@
-# IPv6 uplink (Comcast): take the default route and an address from the ISP's router
-# advertisements. IPv6 isn't NATed.
+# IPv6 uplink (Comcast), VLAN 3 on wan (see 20-wan.network): take the default route and an address
+# from the ISP's router advertisements. IPv6 isn't NATed.
 #
 # Comcast routes my /56 (2603:300a:2161:ca00::/56) to its gateway, which puts all of it on its own
 # LAN (this link): it advertises ca00::/64 there, and looks for any other address of the /56 by
