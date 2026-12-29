@@ -1,0 +1,13 @@
+<script>
+  {
+    // "Run" asks first. Its button goes to the form's own page. Where this page has a dialog
+    // with that form, the dialog opens, and the page stays.
+    document.addEventListener('submit', (event) => {
+      const id = event.target.dataset.dialog;
+      const dialog = id && document.getElementById(id);
+      if (!dialog || !dialog.showModal) return;
+      event.preventDefault();
+      dialog.showModal();
+    });
+  }
+</script>

@@ -127,7 +127,7 @@ th.rest { width: 100%; }
 .status.running, .status.queued { color: var(--wait); }
 .high { color: var(--bad); font-weight: 600; }
 
-.problem, .alert, .setup {
+.problem, .alert, .setup, .accepted {
   margin: 1rem 0;
   padding: 0.75rem 1rem;
   border: 1px solid var(--line);
@@ -138,12 +138,37 @@ th.rest { width: 100%; }
 .problem pre { margin: 0; padding: 0; border: 0; background: none; }
 .setup h2 { margin-top: 0; }
 .setup { border-left-color: var(--link); }
+/* m8r has the run, and says when it starts. */
+.accepted { border-left-color: var(--good); }
+.accepted p { margin: 0; }
+.accepted form { margin-top: 0.75rem; }
 /* The open errors, one at a time, on every page. */
 .alert { display: flex; gap: 1rem; align-items: baseline; }
 .alert .count { font-weight: 600; white-space: nowrap; color: var(--bad); }
 .alert ol { flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
 /* An error's message can have lines of its own. */
 td.message { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* What "Run" asks: a form on a page of its own, and in a dialog on the tasks' pages. A phone
+   zooms in on a field whose text is smaller than 16px, so this one's isn't. */
+form.run textarea { font: 16px/1.4 system-ui, sans-serif; }
+form.run label.check { white-space: normal; overflow-wrap: anywhere; }
+form.run .buttons { display: flex; gap: 1rem; align-items: center; margin: 1rem 0 0; }
+form.run .buttons button { padding: 0.5rem 1.1rem; }
+dialog.run {
+  width: min(40rem, calc(100vw - 1.5rem));
+  max-width: none;
+  padding: 1rem 1.25rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+dialog.run::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog.run h2 { margin-top: 0; overflow-wrap: anywhere; }
+/* A run's own prompt in the list: the start of its first line. */
+.runs { overflow-x: auto; }
+.run-name small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 
 /* A run's share link: "Share" opens it. */
 details.share { margin: 0.75rem 0; }
@@ -240,6 +265,38 @@ details.share p { margin: 0.5rem 0 0.25rem; }
   .watch-items td { border: 0; padding: 0; }
   .watch-title, .watch-note { flex: 1 0 100%; min-width: 0; }
   .watch-items .actions { margin-left: auto; }
+}
+
+/* On a narrow screen a task is a card: its name, what it is, and its buttons in a row. */
+@media (max-width: 52rem) {
+  .tasks table, .tasks tbody { display: block; }
+  .tasks thead { display: none; }
+  .tasks tr { display: flex; flex-wrap: wrap; gap: 0.35rem 1.25rem; align-items: baseline; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+  .tasks td { border: 0; padding: 0; min-width: 0; }
+  .tasks td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  .tasks .task-name { flex: 1 0 100%; font-size: 1.05rem; font-weight: 600; }
+  .tasks .task-repos, .tasks .actions { flex: 1 0 100%; overflow-wrap: anywhere; }
+  .tasks .actions > div { grid-template-columns: repeat(4, 1fr); justify-content: stretch; margin-top: 0.25rem; }
+  .tasks .actions button { padding: 0.5rem 0.25rem; }
+}
+/* A run is a card there too: its number, its name and its status, then where and when. The
+   number is the link, so it gets room for a finger. */
+@media (max-width: 52rem) {
+  .runs table, .runs tbody { display: block; }
+  .runs thead { display: none; }
+  .runs tr { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: baseline; padding: 0.8rem 0; border-bottom: 1px solid var(--line); }
+  .runs td { border: 0; padding: 0; min-width: 0; }
+  .runs .run-id a { display: inline-block; min-width: 2.5rem; padding: 0.3rem 0; font-weight: 600; }
+  .runs .run-name { flex: 1 1 0; font-weight: 600; }
+  .runs .run-name small { font-weight: 400; }
+  .runs .run-repo, .runs .run-times { order: 1; flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+/* And what a variable means goes under its name, so a task's page is no wider than the
+   screen. */
+@media (max-width: 52rem) {
+  table.variables, table.variables tbody, table.variables tr, table.variables td { display: block; }
+  table.variables td.nowrap { white-space: normal; overflow-wrap: anywhere; }
+  table.variables tr { margin-bottom: 0.35rem; }
 }
 
 /* The dashboard picker and the reports on the selected dashboard. */

@@ -148,10 +148,25 @@ pub async fn unchecked(
     task
 }
 
-/// Queue the runs of a task: one for each of its repos.
+/// Queue the runs of a task, as its time does: one for each of its repos, with no prompt of
+/// their own.
 pub async fn queue_all(db: &DatabaseConnection, task: &tasks::Model) -> Vec<runs::Model> {
     let repos = task.repos(db).await.unwrap();
-    runs::Model::queue(db, task, &repos).await.unwrap()
+    runs::Model::queue(db, task, &repos, "").await.unwrap()
+}
+
+/// Ask for a run of a task that has one repo, with `prompt` for the run's own, as "Run" does.
+pub async fn ask(db: &DatabaseConnection, task: &tasks::Model, prompt: &str) -> runs::Model {
+    let params = runs::Params {
+        prompt: prompt.to_string(),
+        repos: None,
+    };
+    let mut queued = tasks::Model::run(db, task.id, &params)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    queued.remove(0)
 }
 
 /// Queue the run of a task that has one repo.
@@ -161,12 +176,12 @@ pub async fn queue_one(db: &DatabaseConnection, task: &tasks::Model) -> runs::Mo
     queued.remove(0)
 }
 
-/// Start `run` with `prompt`, as a tick does.
-pub async fn start(db: &DatabaseConnection, run: runs::Model, prompt: &str) -> runs::Model {
+/// Start `run` with `input` for its command, as a tick does.
+pub async fn start(db: &DatabaseConnection, run: runs::Model, input: &str) -> runs::Model {
     let (task, _) = tasks::Model::find(db, run.task_id.unwrap()).await.unwrap();
     let repo = repos::Model::find(db, run.repo_id.unwrap()).await.unwrap();
     let run = run.into_active_model();
-    run.started(db, &task, &repo, prompt.to_string())
+    run.started(db, &task, &repo, input.to_string())
         .await
         .unwrap()
 }

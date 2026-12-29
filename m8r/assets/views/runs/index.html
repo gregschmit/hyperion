@@ -22,18 +22,35 @@
 </section>
 {% endif %}
 
+{# The runs that one "Run" made: m8r says that it has them, until all of them are over. #}
+{% if chosen %}
+{% if unfinished %}
+<p class="accepted">m8r accepted these runs{% if queued %}. Each one that waits starts within a
+  minute, or after the runs that are ahead of it.{% else %}, and each has started.{% endif %}
+  A run's page shows what it prints as it comes, and its report and artifacts when it's over.
+  You can leave, and come back to this address.</p>
+{% endif %}
+<p><a href="/runs">All runs</a></p>
+{% endif %}
+
+<div class="runs">
 <table>
-  <tr><th>ID</th><th>Name</th><th>Repo and command</th><th>Status</th><th>Created, started and finished at</th></tr>
+  <thead>
+  <tr><th>ID</th><th>Name and prompt</th><th>Repo and command</th><th>Status</th><th>Created, started and finished at</th></tr>
+  </thead>
+  <tbody>
   {% for run in runs %}
   <tr>
-    <td><a href="/runs/{{ run.id }}">{{ run.id }}</a></td>
-    <td>{{ run.name }}</td>
-    <td class="mono">{{ run.repo }}<br><small>{{ run.command }}</small></td>
+    <td class="run-id"><a href="/runs/{{ run.id }}">{{ run.id }}</a></td>
+    <td class="run-name">{{ run.name }}{% if run.prompt_line %}<br><small>{{ run.prompt_line }}</small>{% endif %}</td>
+    <td class="mono run-repo">{{ run.repo }}<br><small>{{ run.command }}</small></td>
     <td><span class="status {{ run.status }}">{{ run.status }}</span></td>
-    <td class="nowrap">{{ run.times }}{% if run.duration %} ({{ run.duration }}){% endif %}{% if run.waited_since %}<br><small>created at {{ run.waited_since }}</small>{% endif %}</td>
+    <td class="nowrap run-times">{{ run.times }}{% if run.duration %} ({{ run.duration }}){% endif %}{% if run.waited_since %}<br><small>created at {{ run.waited_since }}</small>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">No runs yet. Queue one from a task's "Run now".</td></tr>
+  <tr><td colspan="5" class="muted">{% if chosen %}None of these runs is there any more.{% else %}No runs yet. Queue one from a task's "Run".{% endif %}</td></tr>
   {% endfor %}
+  </tbody>
 </table>
+</div>
 {% endblock content %}

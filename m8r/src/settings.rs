@@ -10,7 +10,7 @@ pub struct Settings {
     pub url: String,
     /// The shell that starts the tools, as a login shell.
     pub shell: String,
-    /// The agent's command, which a new task starts with. A run pipes its prompt to its
+    /// The agent's command, which a new task starts with. A run pipes its input to its
     /// task's own command.
     pub agent: String,
     /// Minutes before a run is killed.

@@ -3,14 +3,17 @@ use std::fs::{self, File};
 use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
-    models::{errors, runs, tasks, watchlist_items},
+    models::{errors, repos, runs, settings as record, task_repos, tasks, watchlist_items},
     settings::Settings,
 };
 use serial_test::serial;
 
 use crate::{
     stream::{STEPS, STREAM},
-    support::{self, queue_all, queue_one, start, task, task_params, watch, Sandbox, GH, REQUESTS},
+    support::{
+        self, ask, queue_all, queue_one, start, task, task_params, watch, Sandbox, GH, ISSUES,
+        REQUESTS,
+    },
 };
 
 async fn tick(ctx: &AppContext) {
@@ -103,20 +106,21 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert!(run.started_at.is_some() && run.finished_at.is_some());
-    // `cat` prints its prompt back.
-    assert_eq!(run.output, run.prompt);
+    // `cat` prints its input back. A time started the run, so it has no prompt of its own.
+    assert_eq!(run.output, run.input);
+    assert_eq!(run.prompt, "");
     assert!(
-        run.prompt.starts_with("You are running in m8r"),
+        run.input.starts_with("You are running in m8r"),
         "{}",
-        run.prompt
+        run.input
     );
     assert!(
-        run.prompt.ends_with(
+        run.input.ends_with(
             "\n\nReview these:\n\
              - item 2 (medium): https://github.com/o/r/pull/2"
         ),
         "{}",
-        run.prompt
+        run.input
     );
     // The file that held what the run printed while it was in progress is gone.
     let printed = Settings::from_context(&ctx).unwrap().output_file(run.id);
@@ -225,9 +229,9 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     );
     // Its token cannot change tasks.
     assert!(run.output.ends_with("tasks: 403\n"), "{}", run.output);
-    // The prompt, which the run's page shows, holds neither the address nor the token.
-    assert!(!run.prompt.contains("http://127.0.0.1"), "{}", run.prompt);
-    assert!(!run.prompt.contains("eyJ"), "{}", run.prompt);
+    // The input, which the run's page shows, holds neither the address nor the token.
+    assert!(!run.input.contains("http://127.0.0.1"), "{}", run.input);
+    assert!(!run.input.contains("eyJ"), "{}", run.input);
 
     let mut left: Vec<_> =
         watchlist_items::Model::list(&ctx.db, watchlist_items::Filter::default())
@@ -369,6 +373,19 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
     broken.update(&ctx.db).await.unwrap();
     let error = failed(ctx.clone(), run).await;
     assert!(error.starts_with("The prompt doesn't compile."), "{error}");
+
+    // The task left the repo at the moment when the run was queued, so the change to the task
+    // found no run to drop. The task's command doesn't start in a repo that isn't its own.
+    let run = queue(&ctx, &sandbox, "Triage.").await;
+    task_repos::Entity::delete_many()
+        .filter(task_repos::Column::TaskId.eq(run.task_id.unwrap()))
+        .exec(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        failed(ctx.clone(), run).await,
+        "The run's task stopped running in this repo before the run started."
+    );
 }
 
 #[tokio::test]
@@ -421,7 +438,7 @@ async fn a_task_that_is_not_enabled_runs_only_when_asked() {
     assert!(runs::Model::recent(&ctx.db, 10).await.unwrap().is_empty());
     assert!(errors(&ctx).await.is_empty());
 
-    // "Run now" queues its run all the same, and a tick starts it.
+    // "Run" queues its run all the same, and a tick starts it.
     queue_one(&ctx.db, &off).await;
     tick(&ctx).await;
     let ran = runs::Model::recent(&ctx.db, 10).await.unwrap();
@@ -539,7 +556,7 @@ async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
     assert_eq!(ran.len(), 1);
     assert_eq!(ran[0].status, "done", "{}", ran[0].error);
     assert_eq!(ran[0].command, command);
-    assert_eq!(ran[0].prompt, "");
+    assert_eq!(ran[0].input, "");
     assert_eq!(
         ran[0].output,
         "arguments: Update the changelog.\nstdin: \napi: there there\n"
@@ -556,6 +573,265 @@ async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
         ran[0].output,
         "arguments: Update the changelog.\nstdin: For []: (nothing)\napi: there there\n"
     );
+}
+
+/// An agent that keeps what it got on stdin, in its clone, and reports.
+const AGENT: &str = r#"
+cat > got
+echo "I did what the prompt said."
+"#;
+
+#[tokio::test]
+#[serial]
+async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-run-prompt");
+    sandbox.tool("agent", AGENT);
+    let ctx = sandbox.context(&boot.app_context, "agent");
+    // A task with no times, for work that someone asks for. It takes its repo's issues, and
+    // the watchlist has none.
+    repo(&ctx, &sandbox.repo(), "https://github.com/o/r").await;
+    let params = tasks::Params {
+        name: "ad hoc".to_string(),
+        when: "".into(),
+        category: ISSUES.to_string(),
+        command: "agent".to_string(),
+        ..task_params(
+            &sandbox.repo(),
+            "{{ m8r_prompt }}\n\nThis time:\n{{ run_prompt }}\n\nThe watchlist now:\n\
+             {{ watchlist }}",
+        )
+    };
+    let ad_hoc = task(&ctx, &params).await;
+    let got = || fs::read_to_string(sandbox.repo().join("got")).unwrap();
+
+    // Nobody asked, so a tick starts nothing.
+    tick(&ctx).await;
+    assert!(runs::Model::recent(&ctx.db, 10).await.unwrap().is_empty());
+
+    // Someone asks, and says what to do this time.
+    let asked = ask(&ctx.db, &ad_hoc, "Fix the flaky test.\nIt's the one in CI.").await;
+    tick(&ctx).await;
+    let run = runs::Model::find(&ctx.db, asked.id).await.unwrap();
+    assert_eq!(run.status, "done", "{}", run.error);
+    assert_eq!(run.output, "I did what the prompt said.\n");
+    // The run keeps its own prompt. Its input is what its agent got: the task's prompt, with
+    // the run's where that names it. Nothing is on the watchlist, and the run started all
+    // the same.
+    assert_eq!(run.prompt, "Fix the flaky test.\nIt's the one in CI.");
+    assert_eq!(run.input, got());
+    assert!(
+        run.input.starts_with("You are running in m8r"),
+        "{}",
+        run.input
+    );
+    assert!(
+        run.input.ends_with(
+            "\n\nThis time:\nFix the flaky test.\nIt's the one in CI.\n\n\
+             The watchlist now:\n(nothing)"
+        ),
+        "{}",
+        run.input
+    );
+    // Once: the prompt named it, so m8r adds nothing at the end.
+    assert_eq!(run.input.matches("Fix the flaky test.").count(), 1);
+
+    // A run with no prompt of its own gets nothing there.
+    let unprompted = queue_one(&ctx.db, &ad_hoc).await;
+    tick(&ctx).await;
+    let run = runs::Model::find(&ctx.db, unprompted.id).await.unwrap();
+    assert_eq!(run.status, "done", "{}", run.error);
+    assert_eq!((run.prompt.as_str(), run.input.as_str()), ("", &*got()));
+    assert!(
+        run.input
+            .ends_with("\n\nThis time:\n\n\nThe watchlist now:\n(nothing)"),
+        "{}",
+        run.input
+    );
+    assert!(errors(&ctx).await.is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-run-prompt-end");
+    sandbox.tool("agent", AGENT);
+    let ctx = sandbox.context(&boot.app_context, "agent");
+    // A task with times, whose prompt says nothing of a run's own.
+    let params = tasks::Params {
+        when: "every minute".into(),
+        command: "agent".to_string(),
+        ..task_params(
+            &sandbox.repo(),
+            "{{ m8r_prompt }}\n\nUpdate the changelog.\n",
+        )
+    };
+    let changelog = task(&ctx, &params).await;
+    let got = || fs::read_to_string(sandbox.repo().join("got")).unwrap();
+
+    // Someone asks for a run of it with a prompt, in the minute before its time comes.
+    let asked = ask(&ctx.db, &changelog, "Only the entries since v2.").await;
+    tick(&ctx).await;
+
+    // The run that was asked for went first, and its agent got its prompt after the task's,
+    // with a blank line between them.
+    let run = runs::Model::find(&ctx.db, asked.id).await.unwrap();
+    assert_eq!(run.status, "done", "{}", run.error);
+    assert_eq!(run.prompt, "Only the entries since v2.");
+    assert_eq!(run.input, got());
+    assert!(
+        run.input
+            .ends_with("\n\nUpdate the changelog.\n\nOnly the entries since v2."),
+        "{}",
+        run.input
+    );
+    // The time's run is another one, which waited behind it: one run of a task at a time
+    // works in a clone.
+    let all = runs::Model::recent(&ctx.db, 10).await.unwrap();
+    assert_eq!(all.len(), 2);
+    let timed = &all[0];
+    assert_eq!(
+        (timed.status.as_str(), timed.prompt.as_str()),
+        ("queued", "")
+    );
+
+    // The next tick starts it. It gets the task's prompt, and no more.
+    tick(&ctx).await;
+    let timed = runs::Model::find(&ctx.db, timed.id).await.unwrap();
+    assert_eq!(timed.status, "done", "{}", timed.error);
+    assert_eq!(timed.input, got());
+    assert!(
+        timed.input.ends_with("\n\nUpdate the changelog.\n"),
+        "{}",
+        timed.input
+    );
+    assert!(!timed.input.contains("Only the entries since v2."));
+}
+
+#[tokio::test]
+#[serial]
+async fn runs_that_were_asked_for_start_in_the_order_asked() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-run-order");
+    let ctx = sandbox.context(&boot.app_context, "cat");
+    // The task's own prompt is blank, so `cat` gets a run's own prompt and prints it back.
+    let params = tasks::Params {
+        name: "ad hoc".to_string(),
+        when: "".into(),
+        ..task_params(&sandbox.repo(), "")
+    };
+    let ad_hoc = task(&ctx, &params).await;
+    let statuses = || async {
+        let mut all = runs::Model::recent(&ctx.db, 10).await.unwrap();
+        all.reverse();
+        let status = |run: runs::Model| (run.prompt, run.status, run.output);
+        all.into_iter().map(status).collect::<Vec<_>>()
+    };
+    let state = |prompt: &str, status: &str, output: &str| {
+        (prompt.to_string(), status.to_string(), output.to_string())
+    };
+
+    // Three are asked for, one after the other. The last one's form went twice.
+    let first = ask(&ctx.db, &ad_hoc, "Fix the flaky test.").await;
+    let wrong = ask(&ctx.db, &ad_hoc, "Delete the tests.").await;
+    let last = ask(&ctx.db, &ad_hoc, "Update the changelog.").await;
+    assert_eq!(
+        ask(&ctx.db, &ad_hoc, "Update the changelog.").await.id,
+        last.id
+    );
+    assert!(first.id < wrong.id && wrong.id < last.id);
+    // The second one was a mistake: it's taken back while it waits.
+    assert!(runs::Model::remove(&ctx.db, wrong.id).await.unwrap());
+
+    // Each tick starts the one that has waited the longest, and the others wait.
+    tick(&ctx).await;
+    assert_eq!(
+        statuses().await,
+        [
+            state("Fix the flaky test.", "done", "Fix the flaky test."),
+            state("Update the changelog.", "queued", ""),
+        ]
+    );
+    tick(&ctx).await;
+    assert_eq!(
+        statuses().await,
+        [
+            state("Fix the flaky test.", "done", "Fix the flaky test."),
+            state("Update the changelog.", "done", "Update the changelog."),
+        ]
+    );
+    // That's all: the one that was removed never starts.
+    tick(&ctx).await;
+    assert_eq!(statuses().await.len(), 2);
+    assert!(errors(&ctx).await.is_empty());
+}
+
+/// An agent that keeps what it got, and says where it works.
+const WHERE: &str = r#"
+cat > got
+echo "I work in $(pwd)."
+"#;
+
+#[tokio::test]
+#[serial]
+async fn a_run_that_was_asked_by_a_path_from_the_repos_dir_starts_in_that_clone() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("tick-run-repos-dir");
+    sandbox.tool("agent", WHERE);
+    let ctx = sandbox.context(&boot.app_context, "agent");
+    // The clones are in a repos dir of their own, and m8r has each repo by its path from it.
+    let clones = sandbox.another_repo("clones");
+    let moved = record::Changes {
+        repos_dir: Some(clones.to_string_lossy().into_owned()),
+        ..record::Changes::default()
+    };
+    let moved = record::Model::change(&ctx.db, None, moved).await;
+    moved.unwrap().unwrap();
+    for path in ["o/r", "o/s"] {
+        sandbox.another_repo(&format!("clones/{path}"));
+        let params = repos::Params {
+            path: path.to_string(),
+            url: String::new(),
+        };
+        let made = repos::Model::create(&ctx.db, &sandbox.shell(), &params).await;
+        assert_eq!(made.unwrap().unwrap().path, path);
+    }
+    let params = tasks::Params {
+        name: "ad hoc".to_string(),
+        repos: "o/r\no/s".into(),
+        when: "".into(),
+        command: "agent".to_string(),
+        prompt: "The task's prompt, in {{ repo }}.".to_string(),
+        ..tasks::Params::default()
+    };
+    let (ad_hoc, _) = tasks::Model::create(&ctx.db, &params)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Someone asks for a run in one of the two, by that path.
+    let asked = runs::Params {
+        prompt: "Say hello.".to_string(),
+        repos: Some("o/r".into()),
+    };
+    let queued = tasks::Model::run(&ctx.db, ad_hoc.id, &asked).await;
+    let queued = queued.unwrap().unwrap();
+    assert_eq!(queued.len(), 1);
+    tick(&ctx).await;
+
+    // The run worked in that repo's clone, with the task's prompt and its own.
+    let run = runs::Model::find(&ctx.db, queued[0].id).await.unwrap();
+    assert_eq!(run.status, "done", "{}", run.error);
+    let clone = fs::canonicalize(clones.join("o/r")).unwrap();
+    assert_eq!(run.output, format!("I work in {}.\n", clone.display()));
+    assert_eq!(run.repo, "o/r");
+    assert_eq!(run.input, "The task's prompt, in o/r.\n\nSay hello.");
+    assert_eq!(fs::read_to_string(clone.join("got")).unwrap(), run.input);
+    // Nothing ran in the other repo.
+    assert!(!clones.join("o/s/got").exists());
+    assert_eq!(runs::Entity::find().count(&ctx.db).await.unwrap(), 1);
+    assert!(errors(&ctx).await.is_empty());
 }
 
 #[tokio::test]

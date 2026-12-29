@@ -332,6 +332,7 @@ async fn each_page_names_the_brands_files() {
             "/watchlist",
             "/tasks",
             "/tasks/new",
+            "/tasks/1/run",
             "/repos",
             "/settings",
             "/passkeys",

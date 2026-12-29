@@ -1,5 +1,7 @@
 #![allow(clippy::missing_errors_doc)]
+use axum::body::Bytes;
 use loco_rs::prelude::*;
+use serde_json::{json, Map, Value};
 
 use super::saved;
 use crate::{
@@ -41,12 +43,27 @@ pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Resul
     format::empty_json()
 }
 
-/// Queue the task's runs now. The answer is the runs that wait: one for each repo.
+/// Queue the task's runs now. A body is optional: it can hold the runs' own `prompt`, and
+/// the `repos` to run in, which are all of the task's when it names none. The answer is the
+/// runs that wait: one for each repo.
 #[debug_handler]
-pub async fn run(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    let (task, repos) = Model::find(&ctx.db, id).await?;
-    let queued = runs::Model::queue(&ctx.db, &task, &repos).await?;
-    format::json(queued.iter().map(api::run).collect::<Vec<_>>())
+pub async fn run(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Response> {
+    // The `Json` extractor refuses a request with no body, and "run it" needs none.
+    let params = if body.is_empty() {
+        runs::Params::default()
+    } else {
+        // An object, and nothing else. Serde would take an array for the fields in their
+        // order: `["o/r"]` would be a prompt, for a run in each of the task's repos.
+        let _object = axum::Json::<Map<String, Value>>::from_bytes(&body)?;
+        axum::Json::<runs::Params>::from_bytes(&body)?.0
+    };
+    saved(Model::run(&ctx.db, id, &params).await?, |queued| {
+        json!(queued.iter().map(api::run).collect::<Vec<_>>())
+    })
 }
 
 pub fn routes() -> Routes {

@@ -186,7 +186,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert!(kept[1].cleared_at.is_some());
 
     // And the task runs with what's there.
-    let queued = runs::Model::queue(&db, review, in_repos).await.unwrap();
+    let queued = runs::Model::queue(&db, review, in_repos, "").await.unwrap();
     assert_eq!((queued[0].id, queued[0].status.as_str()), (3, "queued"));
 
     // Go back to just before the rename of the run status. The runs have the columns of that
@@ -1120,4 +1120,183 @@ async fn two_repos_that_are_one_clone_stop_the_update() {
         .unwrap();
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(paths(&db).await, ["rxg", "m8r"]);
+}
+
+/// As many runs as the box has, for the task that `BEFORE_TASKS` made first, by the names of
+/// the release before tasks. Each has a text of its own in `prompt`, which is what its
+/// command got, and in `output`. A text has more than one line, a quote, and a template's
+/// braces.
+const RUNS_ON_THE_BOX: &str = r#"
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 1150)
+    INSERT INTO runs (name, repo, command, status, schedule_id, repo_id, prompt, output)
+    SELECT 'review', '~/git/m8r', 'claude -p', 'done', 1, 1,
+           'You are running in m8r.' || char(10) || char(10) || 'It''s review ' || n
+             || ' of {{ watchlist }}.',
+           'Report ' || n || '.'
+    FROM numbers"#;
+
+/// What each run holds as text, a line to a run, with the command's text read from `column`:
+/// that's `prompt` before the update, and `input` after it.
+async fn run_texts(db: &DatabaseConnection, column: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT runs.id || ' ' || runs.status || ' [' || runs.{column} || '] [' || runs.output
+             || ']'
+         FROM runs ORDER BY runs.id"
+    );
+    texts(db, &sql).await
+}
+
+/// The columns of `runs`, in the table's order.
+async fn run_columns(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT info.name FROM pragma_table_info('runs') AS info ORDER BY info.cid",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
+    let db = empty("back-with-asked-runs").await;
+    Migrator::up(&db, None).await.unwrap();
+    db.execute_unprepared(
+        "INSERT INTO repos (path, url) VALUES ('group/project', '');
+         INSERT INTO tasks (name, command, prompt) VALUES ('ad hoc', 'claude -p', 'Review.');
+         INSERT INTO task_repos (task_id, repo_id) VALUES (1, 1);",
+    )
+    .await
+    .unwrap();
+    let (task, in_repos) = tasks::Model::find(&db, 1).await.unwrap();
+    let ask = |prompt: &'static str| {
+        let (db, task, in_repos) = (&db, &task, &in_repos);
+        async move {
+            let asked = runs::Model::queue(db, task, in_repos, prompt).await;
+            asked.unwrap().remove(0)
+        }
+    };
+    // One run with a prompt of its own has started, and one is over. Two more wait, and so
+    // does a run with no prompt of its own, as a time queues it.
+    for (prompt, over) in [("Only !12.", false), ("Only !13.", true)] {
+        let started = ask(prompt).await.into_active_model();
+        let started = started.started(&db, &task, &in_repos[0], format!("Review. {prompt}"));
+        let started = started.await.unwrap();
+        if over {
+            let over = started.into_active_model();
+            let over = over.finished(
+                &db,
+                runs::Status::Done,
+                "Reviewed.".to_string(),
+                String::new(),
+            );
+            over.await.unwrap();
+        }
+    }
+    for prompt in ["Review only.", "Deploy.", ""] {
+        ask(prompt).await;
+    }
+    let all = "SELECT runs.id || ' ' || runs.status || ' [' || runs.prompt || ']'
+               FROM runs ORDER BY runs.id";
+    assert_eq!(
+        texts(&db, all).await,
+        [
+            "1 running [Only !12.]",
+            "2 done [Only !13.]",
+            "3 queued [Review only.]",
+            "4 queued [Deploy.]",
+            "5 queued []",
+        ]
+    );
+
+    // The release before knows no prompt of a run's own: it would start a run that waits
+    // with the task's prompt alone, which is not what was asked. So those two go. A run that
+    // has started keeps what its command got, under the old name, and the one with no prompt
+    // waits on.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(
+        texts(&db, all).await,
+        [
+            "1 running [Review. Only !12.]",
+            "2 done [Review. Only !13.]",
+            "5 queued []",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
+    let db = empty("before-run-prompts").await;
+    // The release before: a run's `prompt` is what its command got.
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
+    db.execute_unprepared(RUNS_ON_THE_BOX).await.unwrap();
+    let before = run_texts(&db, "prompt").await;
+    assert_eq!(before.len(), 5 + 1150);
+    assert_eq!(before[0], "1 done [] []");
+    assert_eq!(
+        before[5],
+        "6 done [You are running in m8r.\n\nIt's review 1 of {{ watchlist }}.] [Report 1.]"
+    );
+    let columns_before = run_columns(&db).await;
+    let at = |columns: &[String], name: &str| columns.iter().position(|column| column == name);
+    assert_eq!(at(&columns_before, "input"), None);
+
+    Migrator::up(&db, None).await.unwrap();
+
+    // Every run has its text, under the name that says what it is. None has a prompt of its
+    // own: nobody typed one.
+    assert_eq!(run_texts(&db, "input").await, before);
+    let with_prompt = "SELECT runs.id || '' FROM runs WHERE runs.prompt <> ''";
+    assert_eq!(texts(&db, with_prompt).await, [""; 0]);
+    // `input` is where `prompt` was, and the run's own prompt is the table's last column.
+    let columns = run_columns(&db).await;
+    assert_eq!(at(&columns, "input"), at(&columns_before, "prompt"));
+    assert_eq!(at(&columns, "prompt"), Some(columns_before.len()));
+    // The models read them so.
+    let first = runs::Model::find(&db, 6).await.unwrap();
+    assert_eq!(
+        (
+            first.input.as_str(),
+            first.prompt.as_str(),
+            first.output.as_str()
+        ),
+        (
+            "You are running in m8r.\n\nIt's review 1 of {{ watchlist }}.",
+            "",
+            "Report 1."
+        )
+    );
+    let last = runs::Model::recent(&db, 1).await.unwrap().remove(0);
+    assert_eq!((last.id, last.output.as_str()), (1155, "Report 1150."));
+    assert!(last.input.ends_with("It's review 1150 of {{ watchlist }}."));
+
+    // A run that someone asks for now has a prompt of its own, beside its input.
+    let (review, in_repos) = tasks::Model::find(&db, 1).await.unwrap();
+    let asked = runs::Model::queue(&db, &review, &in_repos[..1], "Only !12.");
+    let asked = asked.await.unwrap().remove(0);
+    assert_eq!((asked.id, asked.prompt.as_str()), (1156, "Only !12."));
+    let started = asked.into_active_model();
+    let started = started.started(&db, &review, &in_repos[0], "Review. Only !12.".to_string());
+    let started = started.await.unwrap();
+    assert_eq!(
+        (started.prompt.as_str(), started.input.as_str()),
+        ("Only !12.", "Review. Only !12.")
+    );
+
+    // Back: a run has one text again, what its command got, under the old name. Each run
+    // that was there has what it had, and the new one keeps what its command got.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    let mut back = run_texts(&db, "prompt").await;
+    assert_eq!(back.pop().unwrap(), "1156 running [Review. Only !12.] []");
+    assert_eq!(back, before);
+    assert_eq!(run_columns(&db).await, columns_before);
+    assert_eq!(named(&db, "input").await, [""; 0]);
+
+    // And forward again: the same, and the new run's own prompt is gone with the column
+    // that held it.
+    Migrator::up(&db, None).await.unwrap();
+    let mut again = run_texts(&db, "input").await;
+    assert_eq!(again.pop().unwrap(), "1156 running [Review. Only !12.] []");
+    assert_eq!(again, before);
+    assert_eq!(texts(&db, with_prompt).await, [""; 0]);
+    assert_eq!(run_columns(&db).await, columns);
 }

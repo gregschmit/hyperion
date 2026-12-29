@@ -45,7 +45,9 @@ pub enum Change {
         tool: bool,
         open: bool,
     },
-    /// The run was waiting, and has started.
+    /// The run is in progress. A watch says so once: when a run that waited starts, or at
+    /// its first look at a run that had started before. So a page that still shows the run
+    /// as waiting learns that it's behind.
     Started,
     /// The run is over. A watch says this last.
     Over,
@@ -326,8 +328,8 @@ pub struct Watch {
     follower: Follower,
     /// The changes to hand out next.
     ready: VecDeque<Change>,
-    /// Whether the run was waiting when the watch last looked at its row.
-    queued: bool,
+    /// Whether the watch has said that the run is in progress.
+    started: bool,
     over: bool,
     /// How long to wait before the next look at the file.
     wait: Duration,
@@ -352,7 +354,7 @@ impl Watch {
             run_id: run.id,
             follower: Follower::new(file),
             ready,
-            queued: run.status == runs::Status::Queued.as_str(),
+            started: false,
             over: run.is_over(),
             wait: POLL,
             looked: None,
@@ -390,8 +392,8 @@ impl Watch {
     async fn look(&mut self) {
         match runs::Model::find(&self.db, self.run_id).await {
             Ok(run) if !run.is_over() => {
-                if self.queued && run.status == runs::Status::Running.as_str() {
-                    self.queued = false;
+                if !self.started && run.status == runs::Status::Running.as_str() {
+                    self.started = true;
                     self.ready.push_back(Change::Started);
                 }
             }

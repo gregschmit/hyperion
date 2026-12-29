@@ -8,7 +8,7 @@ use m8r::{
         tasks::Items,
         watchlist_items::{self, Action, Category},
     },
-    prompts::{Context, STARTER, VARIABLES},
+    prompts::{self, Context, RUN_PROMPT, STARTER, VARIABLES},
 };
 use serial_test::serial;
 
@@ -348,11 +348,16 @@ async fn every_variable_that_the_pages_name_is_one_that_compiles() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let (repo, _) = watchlist(ctx).await;
-    let context = context(ctx, Some(&repo), Items::All, 0).await;
+    // A run that someone asked for, so each variable has something to say.
+    let context = Context {
+        run_prompt: "Fix the flaky test.".to_string(),
+        ..context(ctx, Some(&repo), Items::All, 0).await
+    };
 
     let names: Vec<_> = VARIABLES.iter().map(|(name, _)| *name).collect();
     assert_eq!(names[..2], ["{{ m8r_prompt }}", "{{ watchlist }}"]);
     assert!(names.contains(&"{{ max_items }}"));
+    assert!(names.contains(&RUN_PROMPT));
     for (variable, meaning) in VARIABLES {
         // The loop's page text has an ellipsis for its body.
         let template = variable.replace('…', "{{ item.url }}");
@@ -361,4 +366,289 @@ async fn every_variable_that_the_pages_name_is_one_that_compiles() {
         assert!(!compiled.unwrap().is_empty(), "{variable}");
         assert!(meaning.ends_with('.'), "{variable}");
     }
+}
+
+/// What a prompt gets for a run that has `run_prompt` for its own, and nothing else.
+fn asked(run_prompt: &str) -> Context {
+    Context {
+        run_prompt: run_prompt.to_string(),
+        ..Context::default()
+    }
+}
+
+#[test]
+fn a_runs_own_prompt_goes_where_the_tasks_prompt_writes_it() {
+    let context = asked("Fix the flaky test.\nThen say why it was flaky.");
+
+    assert_eq!(
+        context
+            .compile("Do this first:\n{{ run_prompt }}\n\nThen report.")
+            .unwrap(),
+        "Do this first:\nFix the flaky test.\nThen say why it was flaky.\n\nThen report."
+    );
+    // A template can tell a run that someone asked for from one that a time started. Where
+    // its part for the first kind writes the prompt, nothing is added at the end.
+    let either = "{% if run_prompt %}Do only this: {{ run_prompt }}{% else %}Triage.{% endif %}";
+    assert_eq!(
+        context.compile(either).unwrap(),
+        "Do only this: Fix the flaky test.\nThen say why it was flaky."
+    );
+    assert_eq!(asked("").compile(either).unwrap(), "Triage.");
+    // So does a part that tests what the prompt says, and then writes it.
+    for tested in [
+        "{% if run_prompt is containing(pat=\"flaky\") %}Tests first. {{ run_prompt }}{% endif %}",
+        "{% if run_prompt != \"review\" %}Tests first. {{ run_prompt }}{% endif %}",
+    ] {
+        assert_eq!(
+            context.compile(tested).unwrap(),
+            "Tests first. Fix the flaky test.\nThen say why it was flaky.",
+            "{tested}"
+        );
+    }
+    // The template writes it when a filter leaves the text as it was typed, when it joins
+    // the text to its own, and when it keeps a part to write later.
+    for (template, written) in [
+        ("Asked: {{ run_prompt | trim }}", "Asked: review"),
+        ("{{ run_prompt | safe }}", "review"),
+        ("{{ \"Do: \" ~ run_prompt }}", "Do: review"),
+        (
+            "{% set task %}Please {{ run_prompt }}.{% endset %}{{ task }}",
+            "Please review.",
+        ),
+        (
+            "{{ run_prompt }} Again: {{ run_prompt }}",
+            "review Again: review",
+        ),
+    ] {
+        assert_eq!(
+            asked("review").compile(template).unwrap(),
+            written,
+            "{template}"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_runs_own_prompt_always_gets_to_the_command() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let typed = "Fix the flaky test.\nThen say why it was flaky.";
+    let added = |before: &str| format!("{before}\n\n{typed}");
+    // In a repo that has nothing on the watchlist.
+    let repo = support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
+    let context = Context {
+        run_prompt: typed.to_string(),
+        ..context(ctx, Some(&repo), Items::All, 0).await
+    };
+
+    // The template names it in a part that doesn't apply this time: a condition that
+    // isn't met, or a loop over nothing. So it goes at the end.
+    for (template, before) in [
+        (
+            "Review.{% if watchlist_items %} {{ run_prompt }}{% endif %}",
+            "Review.",
+        ),
+        (
+            "Review.{% for item in watchlist_items %} {{ run_prompt }}{% endfor %}",
+            "Review.",
+        ),
+        (
+            "{% if max_items %}{{ run_prompt }}{% else %}All of them.{% endif %}",
+            "All of them.",
+        ),
+        // It only asks whether there's one, or what's in it, and writes none of it.
+        (
+            "{% if run_prompt %}Someone asked.{% else %}On time.{% endif %}",
+            "Someone asked.",
+        ),
+        (
+            "{% if run_prompt is containing(pat=\"flaky\") %}Tests first.{% endif %}",
+            "Tests first.",
+        ),
+        (
+            "It has {{ run_prompt | length }} characters.",
+            "It has 46 characters.",
+        ),
+        // It changes it: the command gets it that way, and as it was typed.
+        (
+            "{{ run_prompt | upper }}",
+            "FIX THE FLAKY TEST.\nTHEN SAY WHY IT WAS FLAKY.",
+        ),
+        ("{{ run_prompt | truncate(length=7) }}", "Fix the…"),
+        // It writes it after a test of how the prompt ends. m8r can't tell that it's written,
+        // so the command gets it twice.
+        (
+            "{% if run_prompt is ending_with(pat=\"flaky.\") %}{{ run_prompt }}{% endif %}",
+            "Fix the flaky test.\nThen say why it was flaky.",
+        ),
+    ] {
+        assert_eq!(
+            context.compile(template).unwrap(),
+            added(before),
+            "{template}"
+        );
+    }
+
+    // The compiled text can hold a run's words and not its prompt: m8r's part has "review"
+    // in it. The run's prompt is still added.
+    let context = Context {
+        run_prompt: "review".to_string(),
+        ..context
+    };
+    let compiled = context.compile("{{ m8r_prompt }}").unwrap();
+    assert!(compiled.matches("review").count() > 1, "{compiled}");
+    assert!(
+        compiled.ends_with("private links out of them.\n\nreview"),
+        "{compiled}"
+    );
+    // Also when the template would write it, but not this prompt.
+    let other = "{{ m8r_prompt }}{% if run_prompt != \"review\" %}{{ run_prompt }}{% endif %}";
+    let compiled = context.compile(other).unwrap();
+    assert!(
+        compiled.ends_with("private links out of them.\n\nreview"),
+        "{compiled}"
+    );
+    // Another value can be the same text, whole: the task's action here. That isn't the
+    // run's prompt either.
+    let review = Context {
+        action: Some(Action::Review),
+        ..context.clone()
+    };
+    assert_eq!(
+        review.compile("Filter by {{ action }}.").unwrap(),
+        "Filter by review.\n\nreview"
+    );
+    // A part that the template keeps and then tests reads the same in both compiles, so a
+    // prompt that the template doesn't write this time is added.
+    let kept = "{% set mode %}{{ action }}{% endset %}{% if mode == \"review\" %}Review the \
+                changes.{% else %}{{ run_prompt }}{% endif %}";
+    assert_eq!(
+        review.compile(kept).unwrap(),
+        "Review the changes.\n\nreview"
+    );
+    let ask = "{% set ask %}{{ run_prompt }}{% endset %}\
+               {% if ask == \"review\" %}Checklist.{% else %}{{ ask }}{% endif %}";
+    assert_eq!(review.compile(ask).unwrap(), "Checklist.\n\nreview");
+    // Where the template writes it, it's there once. Also when it tests it whole first: m8r
+    // can't tell that it's written then, so the command gets it twice.
+    let compiled = context.compile("Now: {{ run_prompt }}.").unwrap();
+    assert_eq!(compiled, "Now: review.");
+    let whole = "{% if run_prompt == \"review\" %}Please {{ run_prompt }}.{% endif %}";
+    assert_eq!(context.compile(whole).unwrap(), "Please review.\n\nreview");
+    // A prompt that has m8r's own mark in it is written as any other.
+    for marks in ["a \u{e000}b c", "ends with \u{e000}", "\u{e000}"] {
+        assert_eq!(asked(marks).compile("{{ run_prompt }}").unwrap(), marks);
+        let twice = asked(marks).compile("{{ run_prompt }}{{ run_prompt }}");
+        assert_eq!(twice.unwrap(), marks.repeat(2));
+    }
+}
+
+#[test]
+fn a_runs_own_prompt_goes_at_the_end_of_a_prompt_that_does_not_name_it() {
+    let context = asked("Fix the flaky test.\nThen say why it was flaky.");
+    let added = "Review the open MRs.\n\nFix the flaky test.\nThen say why it was flaky.";
+
+    // After a blank line, however the task's prompt ends.
+    for template in [
+        "Review the open MRs.",
+        "Review the open MRs.\n",
+        "Review the open MRs.\n\n\n",
+    ] {
+        assert_eq!(context.compile(template).unwrap(), added, "{template:?}");
+    }
+    // Its name as text, or in a comment, names nothing.
+    assert_eq!(
+        context
+            .compile("Review the open MRs.{# {{ run_prompt }} goes last. #}")
+            .unwrap(),
+        added
+    );
+    assert_eq!(
+        context.compile("About run_prompt.").unwrap(),
+        "About run_prompt.\n\nFix the flaky test.\nThen say why it was flaky."
+    );
+    // A new task's prompt doesn't name it, so the run's own comes after the watchlist.
+    let starter = context.compile(STARTER).unwrap();
+    assert!(
+        starter.ends_with(
+            "\n\nThe watchlist now:\n(nothing)\n\n\
+             Fix the flaky test.\nThen say why it was flaky."
+        ),
+        "{starter}"
+    );
+    // With a task's prompt that's blank, the run's own is all that the command gets.
+    for blank in ["", " \n\n"] {
+        assert_eq!(
+            context.compile(blank).unwrap(),
+            "Fix the flaky test.\nThen say why it was flaky.",
+            "{blank:?}"
+        );
+    }
+}
+
+#[test]
+fn a_runs_own_prompt_is_text_and_no_template() {
+    // What someone typed is never compiled, and never escaped: a prompt isn't HTML.
+    let typed = "Say what {{ watchlist }} and {% if %} do in <b>\"m8r\"</b> & why.";
+    let context = asked(typed);
+
+    assert_eq!(context.compile("{{ run_prompt }}").unwrap(), typed);
+    assert_eq!(
+        context.compile("Explain.").unwrap(),
+        format!("Explain.\n\n{typed}")
+    );
+}
+
+#[test]
+fn a_run_with_no_prompt_of_its_own_gets_its_tasks_prompt_and_no_more() {
+    let context = asked("");
+
+    // Where the template names it, there's nothing.
+    assert_eq!(
+        context
+            .compile("Do this first:\n{{ run_prompt }}\nThen report.")
+            .unwrap(),
+        "Do this first:\n\nThen report."
+    );
+    assert_eq!(
+        context
+            .compile("{% if run_prompt %}Someone asked.{% else %}On time.{% endif %}")
+            .unwrap(),
+        "On time."
+    );
+    // And nothing is added, or taken from the end.
+    assert_eq!(
+        context.compile("Review the open MRs.\n\n").unwrap(),
+        "Review the open MRs.\n\n"
+    );
+    assert_eq!(context.compile("").unwrap(), "");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_prompt_compiles_with_the_watchlist_and_the_runs_own_prompt() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let (_, two) = watchlist(ctx).await;
+    let compile = |template: &'static str, run_prompt: &'static str| {
+        let repo = Some(&two);
+        async move {
+            prompts::compile(&ctx.db, repo, Items::All, "all", 0, template, run_prompt)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+
+    let item = "- item 5 (medium): https://github.com/o/r/pull/5 Theirs";
+    assert_eq!(
+        compile("{{ run_prompt }}\n{{ watchlist }}", "Start with this one:").await,
+        format!("Start with this one:\n{item}")
+    );
+    assert_eq!(
+        compile("{{ watchlist }}", "Rebase it.").await,
+        format!("{item}\n\nRebase it.")
+    );
+    assert_eq!(compile("{{ watchlist }}", "").await, item);
 }

@@ -65,7 +65,7 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
     })
 }
 
-/// A run in a list: all but its prompt and what it printed, which are long.
+/// A run in a list: all but what its command got and what it printed, which are long.
 #[must_use]
 pub fn run(run: &runs::Model) -> Value {
     json!({
@@ -75,6 +75,8 @@ pub fn run(run: &runs::Model) -> Value {
         "repo_id": run.repo_id,
         "repo": run.repo,
         "command": run.command,
+        // The run's own. Blank when it has none.
+        "prompt": run.prompt,
         "status": run.status,
         "error": run.error,
         "created_at": time(Some(&run.created_at)),
@@ -87,7 +89,7 @@ pub fn run(run: &runs::Model) -> Value {
 #[must_use]
 pub fn run_whole(run: &runs::Model) -> Value {
     let mut whole = self::run(run);
-    whole["prompt"] = json!(run.prompt);
+    whole["input"] = json!(run.input);
     whole["output"] = json!(run.output);
     whole
 }

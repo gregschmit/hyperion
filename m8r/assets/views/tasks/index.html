@@ -4,19 +4,24 @@
 <h1>Tasks</h1>
 <p class="muted">When each task runs, in which repos, with which command, and with which
   prompt. A task has a run for each of its repos, and they start together. A run starts the
-  command in its repo's clone, through the login shell of m8r's user, and pipes the prompt to it.
-  Each prompt gets that repo's watchlist filtered by category and action, up to the item limit.
+  command in its repo's clone, through the login shell of the account that m8r runs as, and
+  pipes its input to it: the task's prompt, compiled. Each run gets its repo's watchlist
+  filtered by category and action, up to the item limit.
   A limit of 0 includes all matches. A task that is disabled or has no times only runs when you
-  choose "Run now".</p>
+  choose "Run", which asks first for a prompt of the run's own. The tasks with no times come
+  first.</p>
 <p><a href="/tasks/new">New task</a></p>
 <div class="tasks">
 <table>
+  <thead>
   <tr><th>Name</th><th>Enabled</th><th>Category</th><th>Repos and command</th><th>When</th><th></th></tr>
+  </thead>
+  <tbody>
   {% for task in tasks %}
   <tr>
-    <td><a href="/tasks/{{ task.id }}">{{ task.name }}</a></td>
-    <td>{% if task.enabled %}yes{% else %}<span class="status queued">no</span>{% endif %}</td>
-    <td class="nowrap">
+    <td class="task-name"><a href="/tasks/{{ task.id }}">{{ task.name }}</a></td>
+    <td data-label="Enabled">{% if task.enabled %}yes{% else %}<span class="status queued">no</span>{% endif %}</td>
+    <td class="nowrap" data-label="Category">
       {% if task.category %}
       {{ task.category }}<br><small>action: {% if task.action %}{{ task.action }}{% else %}done{% endif %}</small><br>
       <small>max items: {{ task.max_items }}</small>
@@ -24,8 +29,8 @@
       <span class="muted">none</span>
       {% endif %}
     </td>
-    <td class="mono">{% for repo in task.repos %}{{ repo }}<br>{% endfor %}<small>{{ task.command }}</small></td>
-    <td class="task-times">
+    <td class="mono task-repos">{% for repo in task.repos %}{{ repo }}<br>{% endfor %}<small>{{ task.command }}</small></td>
+    <td class="task-times" data-label="When">
       {% for time in task.when %}
       {% if time.cron %}
       <div><code title="{{ time.text }}">{{ time.cron }}</code>{% if time.zone %} <small>{{ time.zone }}</small>{% endif %}</div>
@@ -42,8 +47,8 @@
       {% endif %}
     </td>
     <td class="actions"><div>
+      <form method="get" action="/tasks/{{ task.id }}/run" data-dialog="run-{{ task.id }}"><button>Run</button></form>
       <form method="get" action="/tasks/{{ task.id }}"><button>Edit</button></form>
-      <form method="post" action="/tasks/{{ task.id }}/run"><button>Run now</button></form>
       {% if task.enabled %}
       <form method="post" action="/tasks/{{ task.id }}/disable"><button>Disable</button></form>
       {% else %}
@@ -55,6 +60,11 @@
   {% else %}
   <tr><td colspan="6" class="muted">No tasks.</td></tr>
   {% endfor %}
+  </tbody>
 </table>
 </div>
+{% for run_form in run_forms %}
+{% include "tasks/run_dialog.html" %}
+{% endfor %}
+{% include "tasks/run_script.html" %}
 {% endblock content %}

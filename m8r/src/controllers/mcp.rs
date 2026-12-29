@@ -145,14 +145,16 @@ const TOOLS: [Spec; 7] = [
         "List the runs",
         "runs",
         Effect::Reads,
-        "List the latest runs, newest first: the queue and the history, each with its status.",
+        "List the latest runs, newest first: the queue and the history, each with its status \
+         and its own prompt, which is blank when a time started it.",
     ),
     spec(
         "get_run",
         "Get a run",
         "runs",
         Effect::Reads,
-        "Get one run, with the prompt it got and what its command printed.",
+        "Get one run, with its own prompt, its input (what its command got on stdin) and its \
+         output (what its command printed).",
     ),
 ];
 

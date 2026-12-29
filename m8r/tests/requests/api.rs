@@ -584,8 +584,8 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let why = refused["description"].as_str().unwrap();
         assert!(why.starts_with("The prompt doesn't compile."), "{why}");
 
-        // "Run now": the answer is the runs that wait, one for each repo, and again the same
-        // ones.
+        // "Run", with nothing more: the answer is the runs that wait, one for each repo, and
+        // again the same ones.
         let res = request
             .post(&format!("{tasks}/1/run"))
             .authorization_bearer(&token)
@@ -654,7 +654,7 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
 
         // One of its runs starts, and the other waits.
         let first = m8r::models::runs::Model::find(&ctx.db, 1).await.unwrap();
-        start(&ctx.db, first, "The prompt.").await;
+        start(&ctx.db, first, "The input.").await;
         let res = request
             .delete(&format!("{tasks}/1"))
             .authorization_bearer(&token)
@@ -733,10 +733,180 @@ async fn a_task_with_no_times_runs_when_the_api_asks() {
 
 #[tokio::test]
 #[serial]
+async fn a_tasks_run_takes_a_prompt_of_its_own_and_a_choice_of_repos() {
+    with_token(|request, ctx, token| async move {
+        let here = std::env::current_dir().unwrap();
+        let here = here.to_string_lossy();
+        let (src, tests) = (format!("{here}/src"), format!("{here}/tests"));
+        support::unchecked(&ctx.db, "ad hoc", &format!("{src}\n{tests}"), "cat").await;
+        // Ask for the task's runs, with a body or with none. The answer's status, and of
+        // each run its id, the path of its repo and its own prompt. Or why there are none.
+        let run = |body: Option<Value>| {
+            let (request, token) = (&request, token.clone());
+            async move {
+                let asked = request
+                    .post("/api/tasks/1/run")
+                    .authorization_bearer(&token);
+                let res = match body {
+                    Some(body) => asked.json(&body).await,
+                    None => asked.await,
+                };
+                let (status, answer) = answer(&res);
+                let Some(runs) = answer.as_array() else {
+                    return (status, answer["description"].clone());
+                };
+                let runs: Vec<_> = runs
+                    .iter()
+                    .map(|run| json!([run["id"], run["repo"], run["prompt"], run["status"]]))
+                    .collect();
+                (status, json!(runs))
+            }
+        };
+
+        // Nothing more: a run in each repo, with no prompt of its own. An empty body says
+        // the same, and so does one whose `repos` is null, so it's those runs again.
+        let blank = json!([[1, src, "", "queued"], [2, tests, "", "queued"]]);
+        assert_eq!(run(None).await, (200, blank.clone()));
+        assert_eq!(run(Some(json!({}))).await, (200, blank.clone()));
+        assert_eq!(run(Some(json!({ "repos": null }))).await, (200, blank));
+
+        // A prompt is the runs' own. They wait behind the others.
+        let fix = "Fix the flaky test.\nThen say why it was flaky.";
+        let asked = json!([[3, src, fix, "queued"], [4, tests, fix, "queued"]]);
+        assert_eq!(
+            run(Some(json!({ "prompt": fix }))).await,
+            (200, asked.clone())
+        );
+        // The same prompt again, while they wait, is a retry: the answer is those runs. The
+        // blank lines before a prompt and the space after it don't count.
+        let spaced = format!(" \n{fix}\n\n");
+        assert_eq!(run(Some(json!({ "prompt": spaced }))).await, (200, asked));
+        // Another prompt is another run. `repos` chooses where: a list, or text.
+        assert_eq!(
+            run(Some(
+                json!({ "prompt": "Update the changelog.", "repos": [tests] })
+            ))
+            .await,
+            (200, json!([[5, tests, "Update the changelog.", "queued"]]))
+        );
+        assert_eq!(
+            run(Some(json!({ "repos": src }))).await,
+            (200, json!([[1, src, "", "queued"]]))
+        );
+
+        // A choice of no repo, or of one that isn't the task's, queues nothing.
+        assert_eq!(
+            run(Some(json!({ "prompt": "Nowhere.", "repos": [] }))).await,
+            (400, json!("Choose a repo to run in."))
+        );
+        assert_eq!(
+            run(Some(
+                json!({ "prompt": "Elsewhere.", "repos": [src, here] })
+            ))
+            .await,
+            (
+                400,
+                json!(format!("\"{here}\" isn't one of the task's repos."))
+            )
+        );
+        // Neither does a body that isn't what a run takes. That's also one with a field
+        // that m8r doesn't know: `repo` for `repos` would else run the task in each repo.
+        let (status, _) = run(Some(json!({ "prompt": 5 }))).await;
+        assert_eq!(status, 422);
+        let (status, _) = run(Some(json!({ "prompt": "Deploy.", "repo": tests }))).await;
+        assert_eq!(status, 422);
+        // And one that's no object: a list isn't the fields in their order, and not "all".
+        for body in [json!([tests]), json!([]), json!("Deploy."), json!(null)] {
+            let (status, _) = run(Some(body.clone())).await;
+            assert_eq!(status, 422, "{body}");
+        }
+        let all = m8r::models::runs::Model::recent(&ctx.db, 10).await.unwrap();
+        assert_eq!(all.len(), 5);
+
+        // One run, whole: its own prompt, and no input until it starts.
+        let res = request
+            .get("/api/runs/5")
+            .authorization_bearer(&token)
+            .await;
+        let (_, whole) = answer(&res);
+        assert_eq!(
+            (&whole["prompt"], &whole["input"], &whole["output"]),
+            (&json!("Update the changelog."), &json!(""), &json!(""))
+        );
+        // No task, no run.
+        let res = request
+            .post("/api/tasks/9/run")
+            .authorization_bearer(&token)
+            .json(&json!({ "prompt": fix }))
+            .await;
+        assert_eq!(answer(&res), not_found());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn only_who_covers_the_tasks_asks_for_a_run() {
+    request::<App, _, _>(|request, ctx| async move {
+        let task = support::unchecked(&ctx.db, "ad hoc", "/a", "cat").await;
+        let waits = support::ask(&ctx.db, &task, "The first.").await;
+        let running = queue(&ctx.db, "review", "/b", "cat").await;
+        let running = start(&ctx.db, running, "").await;
+        let body = json!({ "prompt": "Fix the flaky test." });
+        let status = |bearer: Option<String>| {
+            let (request, body) = (&request, body.clone());
+            async move {
+                let asked = request.post("/api/tasks/1/run").json(&body);
+                let res = match bearer {
+                    Some(bearer) => asked.authorization_bearer(bearer).await,
+                    None => asked.await,
+                };
+                res.status_code().as_u16()
+            }
+        };
+
+        // Nobody, and the tokens for other things: the runs, a run's own, a share link's.
+        assert_eq!(status(None).await, 401);
+        let reader = token(&ctx, "reader", "runs,repos,watchlist_items").await;
+        assert_eq!(status(Some(reader)).await, 403);
+        let own = m8r::initializers::access::run_token(&ctx, running.id, 60).unwrap();
+        assert_eq!(status(Some(own)).await, 403);
+        let share = support::share_path(&ctx, waits.id, 60);
+        let share = share.split_once("token=").unwrap().1.to_string();
+        assert_eq!(status(Some(share.clone())).await, 401);
+        let res = request
+            .post("/api/tasks/1/run")
+            .add_query_param("token", &share)
+            .json(&body)
+            .await;
+        assert_eq!(res.status_code(), 401);
+        assert_eq!(
+            m8r::models::runs::Model::recent(&ctx.db, 10)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // The token for the tasks, and no other scope with it.
+        let tasks = token(&ctx, "phone", "tasks").await;
+        assert_eq!(status(Some(tasks)).await, 200);
+        let queued = m8r::models::runs::Model::find(&ctx.db, 3).await.unwrap();
+        assert_eq!(
+            (queued.prompt.as_str(), queued.status.as_str()),
+            ("Fix the flaky test.", "queued")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn runs_are_listed_and_shown() {
     with_token(|request, ctx, token| async move {
-        let first = queue(&ctx.db, "review", "/home/m8r/git/rxg", "claude -p").await;
-        let first = start(&ctx.db, first, "The prompt.").await;
+        let review = support::unchecked(&ctx.db, "review", "/home/m8r/git/rxg", "claude -p").await;
+        let first = support::ask(&ctx.db, &review, "Start with MR 7.").await;
+        let first = start(&ctx.db, first, "The input.").await;
         let first = first
             .into_active_model()
             .finished(
@@ -767,9 +937,12 @@ async fn runs_are_listed_and_shown() {
             .await;
         assert_eq!(res.json::<Value>().as_array().unwrap().len(), 1);
 
-        // A list leaves out the prompt and what the run printed. One run has them.
+        // A list has each run's own prompt, which is blank for a run that has none. It leaves
+        // out what the command got and what it printed. One run has them.
         let listed = &runs[1];
-        assert_eq!(listed.get("prompt"), None);
+        assert_eq!(listed["prompt"], json!("Start with MR 7."));
+        assert_eq!(runs[0]["prompt"], json!(""));
+        assert_eq!(listed.get("input"), None);
         assert_eq!(listed.get("output"), None);
         assert_eq!(listed["status"], json!("done"));
         assert_eq!(
@@ -787,8 +960,12 @@ async fn runs_are_listed_and_shown() {
         let (status, whole) = answer(&res);
         assert_eq!(status, 200);
         assert_eq!(
-            (&whole["prompt"], &whole["output"]),
-            (&json!("The prompt."), &json!("What it printed."))
+            (&whole["prompt"], &whole["input"], &whole["output"]),
+            (
+                &json!("Start with MR 7."),
+                &json!("The input."),
+                &json!("What it printed.")
+            )
         );
         // Its times are moments, by the names of their columns.
         for time in ["created_at", "started_at", "finished_at"] {

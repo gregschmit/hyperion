@@ -70,7 +70,8 @@ impl Task for Tick {
         runs::Model::fail_running(&ctx.db, "m8r stopped while the run was in progress").await?;
 
         // One task's runs start together, one in each of its repos. Another task's
-        // wait for a later tick, so two tasks never work in the same clone at once.
+        // wait for a later tick, and so does a second run of this one in a repo, so two
+        // runs never work in the same clone at once.
         // They all get one look at the settings record: with a `repos_dir` that changed
         // between two looks, two of them could start in one clone.
         let record = Arc::new(record::Model::get(&ctx.db).await?);
@@ -100,11 +101,12 @@ pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Queue the runs of each task whose time has come: one for each of its repos.
+/// Queue the runs of each task whose time has come: one for each of its repos. A time asks
+/// for nothing of its own, so they have no prompt.
 async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
     for (task, repos) in tasks::Model::list(&ctx.db).await? {
         if task.is_due(now) {
-            runs::Model::queue(&ctx.db, &task, &repos).await?;
+            runs::Model::queue(&ctx.db, &task, &repos, "").await?;
         }
     }
     Ok(())
@@ -142,19 +144,23 @@ async fn execute(
     run: runs::Model,
 ) -> Result<()> {
     let ctx = &ctx;
-    let (task, repo, dir, prompt) = match prepare(ctx, &record, &run).await? {
+    let (task, repo, dir, input) = match prepare(ctx, &record, &run).await? {
         Ok(ready) => ready,
         Err(why) => {
-            run.into_active_model()
+            let failed = run
+                .into_active_model()
                 .finished(&ctx.db, runs::Status::Failed, String::new(), why)
-                .await?;
-            return Ok(());
+                .await;
+            return still_there(failed).map(|_| ());
         }
     };
-    let run = run
+    let started = run
         .into_active_model()
-        .started(&ctx.db, &task, &repo, prompt.clone())
-        .await?;
+        .started(&ctx.db, &task, &repo, input.clone())
+        .await;
+    let Some(run) = still_there(started)? else {
+        return Ok(());
+    };
 
     // What m8r's part of the prompt tells the agent to use (see `prompts`). The token ends
     // with the run.
@@ -179,7 +185,7 @@ async fn execute(
         &settings.shell,
         &run.command,
         &dir,
-        &prompt,
+        &input,
         &printed,
         limit,
         &env,
@@ -208,9 +214,18 @@ async fn execute(
     Ok(())
 }
 
+/// The run as `saved` left it. None when its row is gone: someone removed the run while this
+/// tick got it ready, so there's nothing to start, and nothing to fail.
+fn still_there(saved: ModelResult<runs::Model>) -> Result<Option<runs::Model>> {
+    match saved {
+        Err(ModelError::DbErr(DbErr::RecordNotUpdated)) => Ok(None),
+        saved => Ok(Some(saved?)),
+    }
+}
+
 /// The run's task and its repo as they are now, the directory of the repo's clone with the
-/// settings `record`, and the compiled prompt, which the command gets on stdin. Or why the
-/// run can't start.
+/// settings `record`, and its input: the task's prompt compiled, with the run's own, which
+/// the command gets on stdin. Or why the run can't start.
 async fn prepare(
     ctx: &AppContext,
     record: &record::Model,
@@ -226,8 +241,15 @@ async fn prepare(
             "The run's repo was removed before the run started.".to_string()
         ));
     };
-    let (task, _) = tasks::Model::find(&ctx.db, task_id).await?;
-    let repo = repos::Model::find(&ctx.db, repo_id).await?;
+    let (task, repos) = tasks::Model::find(&ctx.db, task_id).await?;
+    // A change to the task drops its runs that wait in a repo that it leaves. This is for a
+    // run that was queued at that same moment: the task's command never starts in a repo
+    // that isn't the task's.
+    let Some(repo) = repos.into_iter().find(|repo| repo.id == repo_id) else {
+        return Ok(Err(
+            "The run's task stopped running in this repo before the run started.".to_string(),
+        ));
+    };
     let dir = repo.dir(record);
     if !dir.is_dir() {
         return Ok(Err(format!("{} isn't a directory.", dir.display())));
@@ -239,9 +261,10 @@ async fn prepare(
         &task.action,
         task.max_items(),
         &task.prompt,
+        &run.prompt,
     )
     .await?;
-    Ok(compiled.map(|prompt| (task, repo, dir, prompt)))
+    Ok(compiled.map(|input| (task, repo, dir, input)))
 }
 
 /// The start of what the run printed: all of it, unless it's huge.

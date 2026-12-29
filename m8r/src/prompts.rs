@@ -1,6 +1,6 @@
-//! What a run's command gets on stdin: its task's prompt.
+//! What a run's command gets on stdin: its task's prompt, with the run's own.
 //!
-//! A prompt is a Tera template. This is what it can use, and how m8r compiles it.
+//! A task's prompt is a Tera template. This is what it can use, and how m8r compiles it.
 
 use loco_rs::prelude::*;
 use serde_json::{json, Value};
@@ -90,8 +90,8 @@ dark modes. Scripts and network assets are blocked.
 Show when the dashboard was updated and flag gaps. If the source is unavailable, keep \
 the last report.
 
-Anyone with a run's share link sees its prompt, output and attachments. Keep sensitive \
-content and private links out of them.
+Anyone with a run's share link sees its prompt, input, output and attachments. Keep \
+sensitive content and private links out of them.
 ";
 
 /// What a new task's prompt starts as: m8r's part, and the watchlist. After them, you say
@@ -104,8 +104,19 @@ The watchlist now:
 
 ";
 
+/// The variable for the run's own prompt, as a template names it. On a task's page, it also
+/// stands for a run's prompt, so the compiled text shows where one goes.
+pub const RUN_PROMPT: &str = "{{ run_prompt }}";
+
+/// The name that the template to compile goes by, where Tera asks for one.
+const TEMPLATE: &str = "prompt";
+
+/// Goes after a run's prompt in a second compile, which shows whether the template writes the
+/// prompt. Unicode keeps the character for private use.
+const MARK: char = '\u{e000}';
+
 /// What a prompt can use, for the pages to say.
-pub const VARIABLES: [(&str, &str); 8] = [
+pub const VARIABLES: [(&str, &str); 9] = [
     (
         "{{ m8r_prompt }}",
         "Run context, reports and artifacts. Includes watchlist instructions when a \
@@ -115,6 +126,11 @@ pub const VARIABLES: [(&str, &str); 8] = [
         "{{ watchlist }}",
         "Items in the run's repo matching the category and action, one per line. Pending items \
          come first, in priority order. Max items limits this list.",
+    ),
+    (
+        RUN_PROMPT,
+        "The run's own prompt: what \"Run\" asked for. Blank when a time started the run. A \
+         prompt that doesn't write it gets it at the end, after a blank line.",
     ),
     (
         "{{ repo }}",
@@ -144,6 +160,7 @@ pub const VARIABLES: [(&str, &str); 8] = [
     ),
 ];
 
+/// Compile `prompt`, a task's, for a run that has `run_prompt` for its own (blank: none).
 /// Preview and execution use the same watchlist filters and item limit.
 ///
 /// # Errors
@@ -155,12 +172,14 @@ pub async fn compile(
     action: &str,
     max_items: u32,
     prompt: &str,
+    run_prompt: &str,
 ) -> ModelResult<Checked<String>> {
     let action = match items.action(action) {
         Ok(action) => action,
         Err(reason) => return Ok(Err(reason)),
     };
-    let context = Context::load(db, repo, items, action, max_items).await?;
+    let mut context = Context::load(db, repo, items, action, max_items).await?;
+    context.run_prompt = run_prompt.to_string();
     Ok(context.compile(prompt))
 }
 
@@ -178,6 +197,8 @@ pub struct Context {
     pub max_items: u32,
     /// The run's repo. None when no run is at hand, and no repo is chosen yet.
     pub repo: Option<repos::Model>,
+    /// The run's own prompt. Blank when it has none.
+    pub run_prompt: String,
 }
 
 impl Context {
@@ -211,16 +232,18 @@ impl Context {
             action,
             max_items,
             repo: repo.cloned(),
+            run_prompt: String::new(),
         })
     }
 
-    /// Compile `prompt`, which says where m8r's part and the watchlist go.
+    /// Compile `prompt`, which says where m8r's part and the watchlist go. It can say where
+    /// the run's own prompt goes too. If it doesn't write that one whole, as the run has it,
+    /// it goes at the end, after a blank line: what someone asked of a run always gets to its
+    /// command.
     ///
     /// # Errors
     /// Tera's message, when the prompt doesn't compile.
     pub fn compile(&self, prompt: &str) -> std::result::Result<String, String> {
-        // Not HTML: nothing in a prompt is escaped.
-        let autoescape = false;
         let (repo, repo_url) = self
             .repo
             .as_ref()
@@ -235,8 +258,37 @@ impl Context {
         context.insert("repo", repo);
         context.insert("repo_url", repo_url);
         context.insert("m8r_prompt", self.m8r_prompt().trim_end());
-        tera::Tera::one_off(prompt, &context, autoescape)
-            .map_err(|err| format!("The prompt doesn't compile.\n{err}"))
+        context.insert("run_prompt", &self.run_prompt);
+
+        let mut tera = tera::Tera::default();
+        // Not HTML: nothing in a prompt is escaped.
+        tera.autoescape_on(Vec::<&str>::new());
+        let compiled = tera
+            .add_raw_template(TEMPLATE, prompt)
+            .and_then(|()| tera.render(TEMPLATE, &context))
+            .map_err(|err| format!("The prompt doesn't compile.\n{err}"))?;
+        if self.run_prompt.is_empty() {
+            return Ok(compiled);
+        }
+        // The text can hold the run's words and not its prompt: "review" is in m8r's part
+        // too, and it can be the task's action. So this compiles once more, with a mark after
+        // the prompt. The template writes the prompt when the mark comes out with it, and the
+        // text is the same but for the mark. It isn't the same when the template reads
+        // another way with the mark there, because it tests what the prompt says: m8r can't
+        // tell then, and adds the prompt. Twice is better than not at all.
+        let marked = format!("{}{MARK}", self.run_prompt);
+        context.insert("run_prompt", &marked);
+        let writes = tera.render(TEMPLATE, &context).is_ok_and(|text| {
+            text.contains(&marked) && text.replace(&marked, &self.run_prompt) == compiled
+        });
+        if writes {
+            return Ok(compiled);
+        }
+        let before = compiled.trim_end();
+        if before.is_empty() {
+            return Ok(self.run_prompt.clone());
+        }
+        Ok(format!("{before}\n\n{}", self.run_prompt))
     }
 
     /// A task can use the watchlist even when its queue is empty.

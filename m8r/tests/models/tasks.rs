@@ -251,6 +251,21 @@ async fn a_task_needs_a_name_a_repo_and_a_command() {
         broken.starts_with("The prompt doesn't compile."),
         "{broken}"
     );
+    // A run may have a prompt of its own, or none. The task's prompt compiles both ways, or
+    // it isn't saved: a run must not be the first to find out.
+    assert!(saved(prompted("asked", "Do this: {{ run_prompt }}"))
+        .await
+        .is_ok());
+    for (name, prompt) in [
+        ("with one", "{% if run_prompt %}{{ items }}{% endif %}"),
+        ("with none", "{% if not run_prompt %}{{ items }}{% endif %}"),
+    ] {
+        let broken = saved(prompted(name, prompt)).await.unwrap_err();
+        assert!(
+            broken.starts_with("The prompt doesn't compile."),
+            "{broken}"
+        );
+    }
     let names: Vec<String> = tasks::Model::list(db)
         .await
         .unwrap()
@@ -261,6 +276,7 @@ async fn a_task_needs_a_name_a_repo_and_a_command() {
     assert_eq!(
         names,
         [
+            "asked",
             "blank",
             "everything",
             "nightly docs",
@@ -383,21 +399,30 @@ async fn a_task_that_is_not_enabled_starts_nothing_at_its_times() {
     assert!(task.enabled && task.is_due(&monday));
     assert!(task.next(&monday).is_some());
 
-    // In one clone its run is in progress, and in the other one waits.
+    // In one clone its run is in progress, and in the other one waits. Behind them waits
+    // a run that someone asked for, with a prompt of its own.
     let mut queued = queue_all(db, &task).await;
     let in_progress = start(db, queued.remove(0), "p").await;
     let waiting = queued.remove(0);
+    let only_src = runs::Params {
+        prompt: "Fix the flaky test.".to_string(),
+        repos: Some(src.as_str().into()),
+    };
+    let with_prompt = tasks::Model::run(db, task.id, &only_src).await;
+    let with_prompt = with_prompt.unwrap().unwrap().remove(0);
+    assert_eq!(status(&with_prompt).await.as_deref(), Some("queued"));
 
-    // Off: its time comes and goes. The run that waited is dropped, and the one in progress
-    // goes on.
+    // Off: its time comes and goes. The runs that waited are dropped, whoever asked for
+    // them, and the one in progress goes on.
     let (off, repos) = tasks::Model::switch(db, task.id, false).await.unwrap();
     assert!(!off.enabled && !off.is_due(&monday));
     assert_eq!(off.next(&monday), None);
     assert_eq!(repos.len(), 2);
     assert_eq!(status(&waiting).await, None);
+    assert_eq!(status(&with_prompt).await, None);
     assert_eq!(status(&in_progress).await.as_deref(), Some("running"));
 
-    // "Run now" is still yours to press. Its runs wait, also when the task is saved again
+    // "Run" is still yours to press. Its runs wait, also when the task is saved again
     // as it is, which is off.
     let asked_for = queue_all(db, &off).await;
     let renamed = Changes {
@@ -477,9 +502,25 @@ async fn a_task_with_no_times_runs_only_when_asked() {
     let monday = chicago(16, 6, 30, 0);
     assert!(task.enabled && !task.is_due(&monday));
     assert_eq!(task.next(&monday), None);
-    // Someone asks, and its run waits like any other.
-    let asked_for = runs::Model::queue(db, &task, &repos).await.unwrap();
+    // Someone asks, and its run waits like any other. As a rule, whoever asks such a task
+    // says what to do this time: that's a run of its own.
+    let asked_for = runs::Model::queue(db, &task, &repos, "").await.unwrap();
     assert_eq!(asked_for[0].status, "queued");
+    let this_time = runs::Params {
+        prompt: "Deploy the docs.".to_string(),
+        repos: None,
+    };
+    let with_prompt = tasks::Model::run(db, task.id, &this_time).await;
+    let with_prompt = with_prompt.unwrap().unwrap();
+    assert_eq!(with_prompt.len(), 1);
+    assert_ne!(with_prompt[0].id, asked_for[0].id);
+    assert_eq!(
+        (
+            with_prompt[0].status.as_str(),
+            with_prompt[0].prompt.as_str()
+        ),
+        ("queued", "Deploy the docs.")
+    );
 
     // It can get times, and lose them again. The run that was asked for waits all along.
     let timed = Changes {
@@ -501,8 +542,48 @@ async fn a_task_with_no_times_runs_only_when_asked() {
         .unwrap();
     assert_eq!(untimed.when, "");
     assert!(!untimed.is_due(&monday));
-    let waits = runs::Model::find(db, asked_for[0].id).await.unwrap();
-    assert_eq!(waits.status, "queued");
+    for run in [&asked_for[0], &with_prompt[0]] {
+        let waits = runs::Model::find(db, run.id).await.unwrap();
+        assert_eq!(waits.status, "queued");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn the_tasks_with_no_times_come_first_in_the_list() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let here = repo_here(db).await;
+    for (name, when) in [
+        ("triage", "every weekday at 6:00"),
+        ("investigate", ""),
+        ("backup", "every day at 3:00"),
+        ("ad hoc", ""),
+    ] {
+        let made = tasks::Model::create(db, &params(name, &here, when)).await;
+        made.unwrap().unwrap();
+    }
+    let names = || async move {
+        let listed = tasks::Model::list(db).await.unwrap();
+        let names = listed.into_iter().map(|(task, _)| task.name);
+        names.collect::<Vec<_>>()
+    };
+    // Someone must ask for their runs, so they're the ones to find. Then the rest, by name.
+    assert_eq!(names().await, ["ad hoc", "investigate", "backup", "triage"]);
+
+    // On or off makes no difference: that's about a task's times, and where it stands is
+    // about whether it has any.
+    let (backup, _) = tasks::Model::list(db).await.unwrap().remove(2);
+    tasks::Model::switch(db, backup.id, false).await.unwrap();
+    assert_eq!(names().await, ["ad hoc", "investigate", "backup", "triage"]);
+    let untimed = Changes {
+        when: Some("".into()),
+        ..Changes::default()
+    };
+    let (triage, _) = tasks::Model::list(db).await.unwrap().remove(3);
+    let changed = tasks::Model::change(db, triage.id, untimed).await;
+    changed.unwrap().unwrap();
+    assert_eq!(names().await, ["ad hoc", "investigate", "triage", "backup"]);
 }
 
 #[tokio::test]

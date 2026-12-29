@@ -64,14 +64,15 @@ CREATE TABLE "runs" (
   "name" varchar NOT NULL,
   "repo" varchar NOT NULL,
   "status" varchar NOT NULL DEFAULT 'queued',
-  "prompt" text NOT NULL DEFAULT '',
+  "input" text NOT NULL DEFAULT '',
   "output" text NOT NULL DEFAULT '',
   "error" text NOT NULL DEFAULT '',
   "started_at" timestamp_with_timezone_text NULL,
   "finished_at" timestamp_with_timezone_text NULL,
   "command" varchar NOT NULL DEFAULT '',
   "task_id" bigint REFERENCES "tasks" (id) ON DELETE SET NULL,
-  repo_id bigint REFERENCES repos (id) ON DELETE SET NULL
+  repo_id bigint REFERENCES repos (id) ON DELETE SET NULL,
+  "prompt" text NOT NULL DEFAULT ''
 );
 CREATE INDEX "idx_runs_status" ON "runs" ("status");
 

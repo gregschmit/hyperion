@@ -7,7 +7,7 @@ use loco_rs::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    errors, repos, runs, task_repos,
+    errors, repos, runs, settings, task_repos,
     watchlist_items::{Action, Category},
     Checked,
 };
@@ -277,10 +277,17 @@ impl Params {
         }
         // By path, as a list has them.
         repos.sort_by(|one, other| one.path.cmp(&other.path));
-        Ok(self.compile(db, repos.first()).await?.map(|_| repos))
+        // A run may have a prompt of its own or none, and a template can tell the two apart.
+        for run_prompt in ["", prompts::RUN_PROMPT] {
+            if let Err(problem) = self.compile(db, repos.first(), run_prompt).await? {
+                return Ok(Err(problem));
+            }
+        }
+        Ok(Ok(repos))
     }
 
-    /// Compile the prompt for this repo, or explain why it cannot be saved.
+    /// Compile the prompt for this repo, as a run with `run_prompt` for its own gets it, or
+    /// explain why it cannot be saved.
     ///
     /// # Errors
     /// When a query fails.
@@ -288,9 +295,19 @@ impl Params {
         &self,
         db: &DatabaseConnection,
         repo: Option<&repos::Model>,
+        run_prompt: &str,
     ) -> ModelResult<Checked<String>> {
         let items = Items::parse(&self.category).unwrap_or(Items::None);
-        prompts::compile(db, repo, items, &self.action, self.max_items, &self.prompt).await
+        prompts::compile(
+            db,
+            repo,
+            items,
+            &self.action,
+            self.max_items,
+            &self.prompt,
+            run_prompt,
+        )
+        .await
     }
 }
 
@@ -360,7 +377,8 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
-    /// Every task with its repos, by name.
+    /// Every task with its repos, by name. The ones with no times come first: someone must
+    /// ask for their runs, so they're the ones to find.
     ///
     /// # Errors
     /// When the query fails.
@@ -369,7 +387,10 @@ impl Model {
             .find_with_related(repos::Entity)
             .all(db)
             .await?;
-        tasks.sort_by(|(one, _), (other, _)| one.name.cmp(&other.name));
+        tasks.sort_by(|(one, _), (other, _)| {
+            let timed = |task: &Self| task.times().next().is_some();
+            (timed(one), &one.name).cmp(&(timed(other), &other.name))
+        });
         for (_, repos) in &mut tasks {
             repos.sort_by(|one, other| one.path.cmp(&other.path));
         }
@@ -498,6 +519,31 @@ impl Model {
         txn.commit().await?;
         // No run of it can go well any more, so its errors are over.
         errors::Model::clear_task(db, id, []).await
+    }
+
+    /// Queue runs of task `id` now, because someone asked: one in each of the repos that
+    /// `params` choose, with the prompt that they hold. The next tick starts them, whether
+    /// the task is on or off, which is about its times alone.
+    ///
+    /// # Errors
+    /// `ModelError::EntityNotFound` when there's no such task, or when a query fails.
+    pub async fn run(
+        db: &DatabaseConnection,
+        id: i64,
+        params: &runs::Params,
+    ) -> ModelResult<Checked<Vec<runs::Model>>> {
+        let (task, repos) = Self::find(db, id).await?;
+        let record = settings::Model::get(db).await?;
+        let repos = match params.chosen(&record, &repos) {
+            Ok(repos) => repos,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let queued = runs::Model::queue(db, &task, &repos, &params.prompt).await?;
+        if queued.is_empty() {
+            // Someone changed the task at this moment, and it left the chosen repos.
+            return Ok(Err("The task no longer runs in those repos.".to_string()));
+        }
+        Ok(Ok(queued))
     }
 
     /// Make `repos` the ones that the task runs in.

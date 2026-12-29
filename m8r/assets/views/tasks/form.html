@@ -2,6 +2,13 @@
 {% block title %}{% if is_new %}New task{% else %}{{ form.name }}{% endif %} · m8r{% endblock title %}
 {% block content %}
 <h1>{% if is_new %}New task{% else %}{{ form.name }}{% endif %}</h1>
+{% if not is_new %}
+<form class="row" method="get" action="/tasks/{{ id }}/run" data-dialog="run-{{ id }}">
+  <button>Run</button> <small>the task as it's saved</small>
+</form>
+{% include "tasks/run_dialog.html" %}
+{% include "tasks/run_script.html" %}
+{% endif %}
 {% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
 <form method="post" action="{% if is_new %}/tasks{% else %}/tasks/{{ id }}{% endif %}">
   <label for="name">Name <small>what the task is for, in your words</small></label>
@@ -14,7 +21,7 @@
   <p class="muted">m8r has no repos yet. <a href="/repos">Add one</a> first.</p>
   {% endfor %}
 
-  <label for="category">Category <small>which watchlist items of its repo a run's prompt gets</small></label>
+  <label for="category">Category <small>which watchlist items of its repo a run gets</small></label>
   <select id="category" name="category">
     {% for choice in choices %}
     <option data-actions="{{ choice.actions }}" value="{{ choice.value }}"{% if form.category == choice.value %} selected{% endif %}>{{ choice.name }}</option>
@@ -58,7 +65,7 @@
   <textarea id="when" name="when" rows="3" placeholder="every weekday at 06:00">{{ form.when }}</textarea>
 
   <label for="enabled">Enabled <small>it runs at its times. Uncheck it to stop the task for a
-    while: it then starts nothing by itself, and "Run now" still works.</small></label>
+    while: it then starts nothing by itself, and "Run" still works.</small></label>
   <input type="checkbox" id="enabled" name="enabled" value="true"{% if form.enabled %} checked{% endif %}>
 
   <label for="command">Command <small>the exact line that a run starts, in its repo, through the
@@ -67,8 +74,9 @@
     it writes it, and the run's page shows that as it comes.</small></label>
   <input type="text" id="command" name="command" class="wide mono" value="{{ form.command }}" placeholder="claude -p &quot;Update the changelog.&quot;" required>
 
-  <label for="prompt">Prompt <small>what the command gets on stdin. It's a template: m8r puts
-    these in when the run starts, and then you say what to do.</small></label>
+  <label for="prompt">Prompt <small>a template for what the command gets on stdin, which is
+    the run's input. m8r puts these in when the run starts, and then you say what to
+    do.</small></label>
   <textarea id="prompt" name="prompt" rows="14">{{ form.prompt }}</textarea>
   <table class="variables">
     {% for variable in variables %}
@@ -80,15 +88,15 @@
 </form>
 
 <h2>Compiled</h2>
-<p class="muted">The prompt as the next run would get it{% if compiled_in %} in
+<p class="muted">The prompt as a run would get it now{% if compiled_in %} in
   <span class="mono">{{ compiled_in }}</span>{% endif %}, with the watchlist as it is
   now.{% if not compiled_in %} With no repo chosen, it gets no items.{% endif %}
-  Save to see your changes here.</p>
+  <code>{{ run_prompt }}</code> stands for a run's own prompt, where it goes. A run that has
+  none gets nothing there, or the part that the prompt keeps for such a run. Save to see
+  your changes here.</p>
 {% if not compiles %}
 <div class="problem"><pre>{{ compiled }}</pre></div>
-{% elif compiled %}
-<pre>{{ compiled }}</pre>
 {% else %}
-<p class="muted">Blank: the command gets nothing on stdin.</p>
+<pre>{{ compiled }}</pre>
 {% endif %}
 {% endblock content %}

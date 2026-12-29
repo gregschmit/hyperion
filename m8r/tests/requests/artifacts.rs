@@ -115,7 +115,7 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
         let query = link.split_once('?').unwrap().1;
         let live = request.get(link).await.text();
         assert!(live.contains(r#"<div id="run-artifacts">"#));
-        assert!(live.contains("'run-prompt', 'run-artifacts'"));
+        assert!(live.contains("'run-error', 'output', 'run-artifacts'"));
 
         let publish = |id| {
             let bearer = access::run_token(&ctx, id, 120).unwrap();

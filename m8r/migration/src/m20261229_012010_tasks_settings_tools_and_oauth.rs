@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use loco_rs::schema::{drop_table, rename_column, table_auto_tz};
+use loco_rs::schema::{
+    add_column, drop_table, remove_column, rename_column, table_auto_tz, ColType,
+};
 use sea_orm_migration::{prelude::*, schema::*};
 
 /// What names a unit of work: its table, the table of its repos, the column that points at
@@ -41,10 +43,12 @@ impl MigrationTrait for Migration {
         default_when_to_blank(m).await?;
         settings(m).await?;
         write_paths(m, &from_repos_dir).await?;
+        run_prompts(m).await?;
         Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        no_run_prompts(m).await?;
         // The record says where the clones are, so it goes after the paths are back.
         let repos_dir = repos_dir(m).await?;
         write_paths(m, &|path| from_home(path, &repos_dir)).await?;
@@ -416,4 +420,20 @@ async fn put(
         .await?;
     }
     Ok(())
+}
+
+/// A run can carry a prompt of its own, so `prompt` is that one. What the command got on
+/// stdin is `input`: each run keeps there the text that it has.
+async fn run_prompts(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    rename_column(m, "runs", "prompt", "input").await?;
+    add_column(m, "runs", "prompt", ColType::TextWithDefault(String::new())).await
+}
+
+/// A run has one text again: what its command got. Its own prompt goes. So does a run that
+/// waits with one: the release before would start it without what it was asked.
+async fn no_run_prompts(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let asked = "DELETE FROM runs WHERE runs.status = 'queued' AND runs.prompt <> ''";
+    m.get_connection().execute_unprepared(asked).await?;
+    remove_column(m, "runs", "prompt").await?;
+    rename_column(m, "runs", "input", "prompt").await
 }

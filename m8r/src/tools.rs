@@ -127,7 +127,7 @@ impl End {
     }
 }
 
-/// Run a run's `command`, a line for the shell, in `dir`, with `prompt` on its stdin and `env`
+/// Run a run's `command`, a line for the shell, in `dir`, with `input` on its stdin and `env`
 /// in its environment, and wait for it to end. What it prints, stdout and stderr together,
 /// goes to the file `output`.
 ///
@@ -137,7 +137,7 @@ pub async fn run_command(
     shell: &str,
     command: &str,
     dir: &Path,
-    prompt: &str,
+    input: &str,
     output: &Path,
     limit: Duration,
     env: &[(&str, String)],
@@ -164,7 +164,7 @@ pub async fn run_command(
             // The command may read slowly, or not at all, so feed it while waiting for it.
             let feed = async {
                 if let Some(mut stdin) = stdin {
-                    let _ = stdin.write_all(prompt.as_bytes()).await;
+                    let _ = stdin.write_all(input.as_bytes()).await;
                     let _ = stdin.shutdown().await;
                 }
             };

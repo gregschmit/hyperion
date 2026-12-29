@@ -1,9 +1,73 @@
+use std::collections::HashSet;
+
 pub use super::_entities::runs::{ActiveModel, Column, Entity, Model};
 use loco_rs::prelude::*;
+use sea_orm::{SqliteTransactionMode, TransactionOptions};
+use serde::Deserialize;
 
-use super::{errors, repos, task_repos, tasks};
+use super::{
+    errors, repos, settings, task_repos,
+    tasks::{self, Lines},
+    Checked,
+};
 
 pub type Runs = Entity;
+
+/// What "Run" sends for a task, from its form or through the API. m8r refuses a field that
+/// it doesn't know: with `repo` for `repos`, the task would run in each of its repos.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Params {
+    /// The run's own prompt: what to do this time. Blank: the run has none.
+    pub prompt: String,
+    /// Which of the task's repos to run in: the repos' paths. None: all of them.
+    pub repos: Option<Lines>,
+}
+
+impl Params {
+    /// Whether these choose `repo`, one of the task's. With no choice, that's each of them.
+    /// The settings `record` says where a path's clone is.
+    #[must_use]
+    pub fn chooses(&self, record: &settings::Model, repo: &repos::Model) -> bool {
+        let Some(paths) = &self.repos else {
+            return true;
+        };
+        paths.iter().any(|path| repo.is_at(record, path))
+    }
+
+    /// The ones of `repos`, a task's, that the runs start in. Or why none can start.
+    pub(crate) fn chosen(
+        &self,
+        record: &settings::Model,
+        repos: &[repos::Model],
+    ) -> Checked<Vec<repos::Model>> {
+        let paths = self.repos.iter().flat_map(Lines::iter);
+        for path in paths {
+            if !repos.iter().any(|repo| repo.is_at(record, path)) {
+                return Err(format!("\"{path}\" isn't one of the task's repos."));
+            }
+        }
+        let chosen: Vec<repos::Model> = repos
+            .iter()
+            .filter(|repo| self.chooses(record, repo))
+            .cloned()
+            .collect();
+        if chosen.is_empty() {
+            return Err("Choose a repo to run in.".to_string());
+        }
+        Ok(chosen)
+    }
+}
+
+/// A run's own prompt as m8r keeps it: as typed, without the blank lines before it and the
+/// space after it, which say nothing. Its first line keeps its indent.
+fn typed(prompt: &str) -> &str {
+    let prompt = prompt.trim_end();
+    let indent = prompt.len() - prompt.trim_start().len();
+    // The first line starts after the last line break that has only space before it.
+    let first = prompt[..indent].rfind('\n').map_or(0, |at| at + 1);
+    &prompt[first..]
+}
 
 /// Where a run is. The table is both the queue and the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +127,21 @@ impl Model {
             .await?)
     }
 
+    /// The runs that `ids` name, newest first. One that's gone is left out.
+    ///
+    /// # Errors
+    /// When the query fails.
+    pub async fn among(
+        db: &DatabaseConnection,
+        ids: impl IntoIterator<Item = i64>,
+    ) -> ModelResult<Vec<Self>> {
+        Ok(Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .order_by_desc(Column::Id)
+            .all(db)
+            .await?)
+    }
+
     /// The runs that aren't over, oldest first: the ones in progress, and the ones that wait.
     ///
     /// # Errors
@@ -105,8 +184,13 @@ impl Model {
             .await?)
     }
 
-    /// Queue a run of `task` in each of `repos`, which are its own, and give them back.
-    /// Where one already waits, that's the one.
+    /// Queue a run of `task` in each of `repos`, and give them back. Each has `prompt` for
+    /// its own: blank when a time starts it, or when nobody typed one. Where a run with that
+    /// same prompt already waits, that's the one: whoever asks twice gets one run. Another
+    /// prompt is another run, which starts after it.
+    ///
+    /// One of `repos` that the task no longer runs in gets no run: someone can change the
+    /// task after the caller read its repos.
     ///
     /// # Errors
     /// When a query fails.
@@ -114,14 +198,32 @@ impl Model {
         db: &DatabaseConnection,
         task: &tasks::Model,
         repos: &[repos::Model],
+        prompt: &str,
     ) -> ModelResult<Vec<Self>> {
-        let txn = db.begin().await?;
+        let prompt = typed(prompt);
+        // Two who ask at the same moment must not both find that nothing waits. So this
+        // takes SQLite's write lock before it looks, and the second waits for the first.
+        let options = TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..TransactionOptions::default()
+        };
+        let txn = db.begin_with_options(options).await?;
+        // Under that lock, the task's repos are what they are: no change can come between.
+        let own = task_repos::Entity::find()
+            .filter(task_repos::Column::TaskId.eq(task.id))
+            .all(&txn)
+            .await?;
         let mut runs = Vec::new();
         for repo in repos {
+            if !own.iter().any(|row| row.repo_id == repo.id) {
+                continue;
+            }
             let waiting = Entity::find()
                 .filter(Column::Status.eq(Status::Queued.as_str()))
                 .filter(Column::TaskId.eq(task.id))
                 .filter(Column::RepoId.eq(repo.id))
+                .filter(Column::Prompt.eq(prompt))
+                .order_by_asc(Column::Id)
                 .one(&txn)
                 .await?;
             if let Some(run) = waiting {
@@ -132,10 +234,30 @@ impl Model {
             run.task_id = Set(Some(task.id));
             run.copy(task, repo);
             run.status = Set(Status::Queued.as_str().to_string());
+            run.prompt = Set(prompt.to_string());
             runs.push(run.insert(&txn).await?);
         }
         txn.commit().await?;
         Ok(runs)
+    }
+
+    /// Take back run `id`, which waits: it goes, and never starts. False for a run that has
+    /// started: that one stays.
+    ///
+    /// # Errors
+    /// `ModelError::EntityNotFound` when there's no such run, or when a query fails.
+    pub async fn remove(db: &DatabaseConnection, id: i64) -> ModelResult<bool> {
+        // One statement asks and removes: a tick may start the run at this moment.
+        let removed = Entity::delete_many()
+            .filter(Column::Id.eq(id))
+            .filter(Column::Status.eq(Status::Queued.as_str()))
+            .exec(db)
+            .await?;
+        if removed.rows_affected > 0 {
+            return Ok(true);
+        }
+        Self::find(db, id).await?;
+        Ok(false)
     }
 
     /// Drop the queued runs of task `task_id` in repos that aren't among `kept`: the task
@@ -175,7 +297,8 @@ impl Model {
     }
 
     /// The runs that start next, together: the one that has waited the longest, and the other
-    /// queued runs of its task, which has one for each of its repos.
+    /// queued runs of its task, one for each of its repos. Where several wait in one repo,
+    /// each with a prompt of its own, that's the oldest of them: the others start after it.
     ///
     /// # Errors
     /// When a query fails.
@@ -187,12 +310,18 @@ impl Model {
         let Some(task_id) = first.task_id else {
             return Ok(vec![first]);
         };
-        Ok(Entity::find()
+        let queued = Entity::find()
             .filter(Column::Status.eq(Status::Queued.as_str()))
             .filter(Column::TaskId.eq(task_id))
             .order_by_asc(Column::Id)
             .all(db)
-            .await?)
+            .await?;
+        // Two runs mustn't work in one clone at once. A run whose repo is gone works in none.
+        let mut repos = HashSet::new();
+        Ok(queued
+            .into_iter()
+            .filter(|run| run.repo_id.is_none_or(|repo| repos.insert(repo)))
+            .collect())
     }
 
     /// Fail the runs that are marked as running. Only the tick that holds the run lock calls
@@ -225,20 +354,21 @@ impl ActiveModel {
         self.repo = Set(repo.path.clone());
     }
 
-    /// The run starts, with this prompt. It takes its task and its repo as they are now.
+    /// The run starts, with this input: what its command gets on stdin. It takes its task and
+    /// its repo as they are now.
     ///
     /// # Errors
-    /// When the update fails.
+    /// When the update fails: `DbErr::RecordNotUpdated` when the run is gone.
     pub async fn started(
         mut self,
         db: &DatabaseConnection,
         task: &tasks::Model,
         repo: &repos::Model,
-        prompt: String,
+        input: String,
     ) -> ModelResult<Model> {
         self.copy(task, repo);
         self.status = Set(Status::Running.as_str().to_string());
-        self.prompt = Set(prompt);
+        self.input = Set(input);
         self.started_at = Set(Some(chrono::Utc::now().into()));
         Ok(self.update(db).await?)
     }

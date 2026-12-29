@@ -14,7 +14,9 @@ use serial_test::serial;
 
 use crate::{
     stream::STREAM,
-    support::{queue, share_from_page, share_path, signed_in, start, token, unchecked},
+    support::{
+        ask, location, queue, share_from_page, share_path, signed_in, start, token, unchecked,
+    },
 };
 
 /// Where the review's comment is, which the run's report has a link to.
@@ -24,7 +26,7 @@ const COMMENT: &str = "https://git.example.com/g/p/-/merge_requests/1#note_5";
 /// a script.
 async fn reviewed(db: &DatabaseConnection, name: &str) -> runs::Model {
     let run = queue(db, name, "/home/m8r/git/rxg", "claude -p").await;
-    let run = start(db, run, "The <prompt>.").await;
+    let run = start(db, run, "The <input>.").await;
     let printed = format!(
         "# Review\n\nLooks **good**. See [my comment]({COMMENT}).\n\n<script>alert(1)</script>\n"
     );
@@ -68,7 +70,7 @@ async fn the_runs_page_lists_the_queue_and_the_history() {
         let page = request.get("/runs").await.text();
         assert!(
             page.contains(
-                "<th>ID</th><th>Name</th><th>Repo and command</th><th>Status</th>\
+                "<th>ID</th><th>Name and prompt</th><th>Repo and command</th><th>Status</th>\
                  <th>Created, started and finished at</th></tr>"
             ),
             "{page}"
@@ -81,11 +83,15 @@ async fn the_runs_page_lists_the_queue_and_the_history() {
             page.contains(r#"<span class="status queued">queued</span>"#),
             "{page}"
         );
-        assert!(page.contains("<td>triage</td>"), "{page}");
+        // A time's run has no prompt of its own, so its name is all that its cell has.
+        assert!(
+            page.contains(r#"<td class="run-name">triage</td>"#),
+            "{page}"
+        );
         assert!(page.contains("/home/m8r/git/rxg"), "{page}");
         // It waits, so all that's known is when it was created.
         assert!(
-            page.contains(r#"<td class="nowrap">created at 20"#),
+            page.contains(r#"<td class="nowrap run-times">created at 20"#),
             "{page}"
         );
         assert!(
@@ -94,10 +100,10 @@ async fn the_runs_page_lists_the_queue_and_the_history() {
         );
 
         // While a run is in progress, its page says how to read what it prints.
-        let run = start(db, run, "The <prompt>.").await;
+        let run = start(db, run, "The <input>.").await;
         let page = request.get("/runs").await.text();
         assert!(
-            page.contains(r#"<td class="nowrap">started at 20"#),
+            page.contains(r#"<td class="nowrap run-times">started at 20"#),
             "{page}"
         );
         let page = request.get("/runs/1").await.text();
@@ -122,14 +128,16 @@ async fn the_runs_page_lists_the_queue_and_the_history() {
         assert!(page.contains(r#"<a href="/runs/1">1</a>"#), "{page}");
         // And when it ran, and for how long. It started at once, so the list leaves out when
         // it was created.
-        let times = page.split_once(r#"<td class="nowrap">20"#).unwrap().1;
+        let times = page.split_once(r#"<td class="nowrap run-times">20"#);
+        let times = times.unwrap().1;
         let times = times.split_once("</td>").unwrap().0;
         assert!(
             times.contains(" – ") && times.ends_with(" (0 s)"),
             "{times}"
         );
 
-        // A run's page shows its command, what it printed and the prompt it got.
+        // A run's page shows its command, what it printed and its input: what the command
+        // got. It has no prompt of its own to show.
         let res = request.get("/runs/1").await;
         assert_eq!(res.status_code(), 200);
         let page = res.text();
@@ -137,8 +145,13 @@ async fn the_runs_page_lists_the_queue_and_the_history() {
             page.contains("<pre>claude -p --model &lt;opus&gt;</pre>"),
             "{page}"
         );
-        assert!(page.contains("<h2>Prompt</h2>"), "{page}");
-        assert!(page.contains("The &lt;prompt&gt;."), "{page}");
+        assert!(
+            page.contains(
+                "<h2>Input</h2>\n<div id=\"run-input\">\n<pre>The &lt;input&gt;.</pre>\n</div>"
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("<h2>Prompt</h2>"), "{page}");
         assert!(page.contains("the command exited with status 3"), "{page}");
         assert!(!page.contains("m8r task output"), "{page}");
         assert!(page.contains(" · finished at 20"), "{page}");
@@ -249,7 +262,7 @@ async fn a_share_link_opens_its_runs_page_and_nothing_else() {
             )),
             "{page}"
         );
-        assert!(page.contains("The &lt;prompt&gt;."), "{page}");
+        assert!(page.contains("The &lt;input&gt;."), "{page}");
         assert!(!page.contains("<script"), "{page}");
         // And nothing of the rest of m8r: no way to another page, no stylesheet to ask for,
         // no errors, and no link to hand on.
@@ -389,12 +402,19 @@ async fn a_runs_page_follows_the_run_while_it_is_in_progress() {
         assert!(page.contains("Nothing yet."), "{page}");
         assert!(page.contains("--include-partial-messages"), "{page}");
         // The script takes these parts from the page when the run starts and when it ends.
-        for part in ["run-status", "run-error", "output", "run-prompt"] {
+        for part in [
+            "run-heading",
+            "run-status",
+            "run-error",
+            "run-command",
+            "output",
+            "run-input",
+        ] {
             assert!(page.contains(&format!(r#" id="{part}""#)), "{part}: {page}");
         }
 
         // A guest, who holds the run's share link, watches the same way.
-        let run = start(db, run, "The prompt.").await;
+        let run = start(db, run, "The input.").await;
         let shared = request.get(&share_path(&ctx, run.id, 60)).await.text();
         assert!(shared.contains("new EventSource("), "{shared}");
         assert!(!shared.contains("m8r task output"), "{shared}");
@@ -437,7 +457,7 @@ async fn the_api_sends_what_a_run_prints_as_it_comes() {
     signed_in(|request, ctx| async move {
         let db = &ctx.db;
         let run = queue(db, "review", "/home/m8r/git/rxg", "claude -p").await;
-        let run = start(db, run, "The prompt.").await;
+        let run = start(db, run, "The input.").await;
         // Where the run's command prints while the run is in progress.
         let printed = Settings::from_context(&ctx).unwrap().output_file(run.id);
         std::fs::create_dir_all(printed.parent().unwrap()).unwrap();
@@ -460,7 +480,8 @@ async fn the_api_sends_what_a_run_prints_as_it_comes() {
         assert_eq!(res.header("x-accel-buffering"), "no");
 
         // First that all comes anew. Then the text, as it was written, and each step as
-        // HTML: what the agent said, and the tools that it used. Last, that the run is over.
+        // HTML: what the agent said, and the tools that it used. Then that the run is in
+        // progress, for a page that shows it as waiting. Last, that the run is over.
         let bash = "command: glab mr view 12 --comments, description: Read MR 12";
         let agent = "description: Review MR 12, prompt: Review it.";
         let tool = |id: u64, name: &str, input: &str| {
@@ -485,6 +506,7 @@ async fn the_api_sends_what_a_run_prints_as_it_comes() {
                 ),
                 ("step".to_string(), tool(1, "Bash", bash)),
                 ("step".to_string(), tool(2, "Agent", agent)),
+                ("started".to_string(), json!({})),
                 ("over".to_string(), json!({})),
             ]
         );
@@ -546,15 +568,302 @@ async fn a_page_that_is_open_on_a_run_that_is_dropped_can_say_that_it_is_gone() 
         assert_eq!(told, ["start", "over"]);
 
         // The script then asks for the page again, and m8r has none. That answer has no part
-        // for the page to take, so the script takes none, and shows the line.
+        // for the page to take, so the script takes none. It puts the line where the page
+        // said that the run waits, starts soon and can be removed, and takes the share link
+        // away, which opens nothing now.
         assert_eq!(request.get("/runs/1").await.status_code(), 404);
         assert_eq!(request.get(&link).await.status_code(), 404);
+        // It does the same when m8r refuses the run's output for good: the run went while the
+        // page had no connection, so nothing told the page that the run is over.
+        assert_eq!(request.get("/api/runs/1/output").await.status_code(), 404);
         for step in [
-            "if (!answer.ok) return answer.status;",
-            "refused === 404 ? '.gone' : '.lost'",
+            "if (answer && !answer.ok) return answer.status;",
+            "if (why === 404) gone();",
+            "const line = output.querySelector('.gone');",
+            "document.getElementById('run-status').replaceChildren(line);",
+            "document.querySelector('details.share')?.remove();",
+            "document.querySelector('#run-input p').textContent = 'Nothing.';",
+            "if (events.readyState !== EventSource.CLOSED) return;",
+            "if (answer?.status === 404) gone();",
         ] {
             assert!(page.contains(step), "{step}: {page}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_that_m8r_accepted_says_so_and_shows_its_own_prompt() {
+    signed_in(|request, ctx| async move {
+        let db = &ctx.db;
+        let task = unchecked(db, "ad hoc", "/home/m8r/git/rxg", "claude -p").await;
+        let typed = "Fix the <flaky> test.\nThen say why it was flaky.";
+        let run = ask(db, &task, typed).await;
+
+        // The page of a run that waits says that m8r has it, and when it starts. The part
+        // that says so is one that the page's script takes anew when the run starts.
+        let page = request.get("/runs/1").await.text();
+        let status = page.split_once(r#"<div id="run-status">"#).unwrap().1;
+        let status = status.split_once("<div id=\"run-error\">").unwrap().0;
+        assert!(
+            status.contains(r#"<span class="status queued">queued</span>"#),
+            "{status}"
+        );
+        assert!(
+            status.contains(
+                "m8r accepted this run. It starts within a minute, or after the runs that are \
+                 ahead of it."
+            ),
+            "{status}"
+        );
+        assert!(status.contains("come back to this address"), "{status}");
+        // m8r says when the run is in progress. The page then takes that part anew, if it
+        // still shows the run as waiting, and with it the heading, the command and the input:
+        // the run gets its name and its command from its task when it starts.
+        let heading = "<div id=\"run-heading\">\n<h1>Run 1: ad hoc in ";
+        assert!(page.contains(heading), "{page}");
+        let command = "<h2>Command</h2>\n<div id=\"run-command\">\n<pre>claude -p</pre>\n</div>";
+        assert!(page.contains(command), "{page}");
+        for step in [
+            "const begun = ['run-heading', 'run-status', 'run-command', 'run-input'];",
+            "on('started', async () => {\n      \
+             if (document.querySelector('#run-status .status.queued')) failed(await refresh(begun));",
+            "failed(await refresh([...begun, 'run-error', 'output', 'run-artifacts']));",
+            // Without an answer the page says to load it again, and no error stops the script.
+            "const turn = ++asked;\n      \
+             const answer = await fetch(location.href, { cache: 'no-store' }).catch(() => null);",
+            "if (text === null) return 'no answer';",
+            "else if (why) output.querySelector('.lost').hidden = false;",
+            // An answer that comes after the page asked again is behind, so it is dropped.
+            "if (turn !== asked) return;",
+        ] {
+            assert!(page.contains(step), "{step}: {page}");
+        }
+        // Its own prompt is there, as it was typed. Its input isn't yet.
+        assert!(
+            page.contains(
+                "<h2>Prompt</h2>\n<pre>Fix the &lt;flaky&gt; test.\nThen say why it was flaky.</pre>"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("None yet: m8r compiles it when the run starts."),
+            "{page}"
+        );
+
+        // The list has the first line of it under the run's name.
+        let page = request.get("/runs").await.text();
+        assert!(
+            page.contains(
+                r#"<td class="run-name">ad hoc<br><small>Fix the &lt;flaky&gt; test.</small></td>"#
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("Then say why"), "{page}");
+        // Each run of a task has its own, so the list tells them apart.
+        ask(db, &task, "Update the changelog.").await;
+        let page = request.get("/runs").await.text();
+        assert!(
+            page.contains("<small>Update the changelog.</small>"),
+            "{page}"
+        );
+        // The list of all the runs is the queue and the history: it says nothing of who
+        // asked for which.
+        assert!(!page.contains("m8r accepted"), "{page}");
+
+        // The run starts: its page says that no more, and has what the command got. A guest
+        // sees its prompt too.
+        let run = start(db, run, "Review the open MRs.\n\nFix the <flaky> test.").await;
+        let page = request.get("/runs/1").await.text();
+        assert!(!page.contains("m8r accepted"), "{page}");
+        assert!(
+            page.contains("<pre>Review the open MRs.\n\nFix the &lt;flaky&gt; test.</pre>"),
+            "{page}"
+        );
+        let shared = request.get(&share_path(&ctx, run.id, 60)).await.text();
+        assert!(
+            shared.contains("<h2>Prompt</h2>\n<pre>Fix the &lt;flaky&gt; test."),
+            "{shared}"
+        );
+        // And the link's words name what a guest reads.
+        let page = request.get("/runs/1").await.text();
+        assert!(
+            page.contains("including the prompt, input, output and all artifacts"),
+            "{page}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_that_waits_can_be_removed() {
+    signed_in(|request, ctx| async move {
+        let db = &ctx.db;
+        let task = unchecked(db, "ad hoc", "/home/m8r/git/rxg", "claude -p").await;
+        let mistake = ask(db, &task, "Delete the tests.").await;
+        let kept = ask(db, &task, "Fix the tests.").await;
+
+        // The page of a run that waits has the way to take it back.
+        let page = request.get("/runs/1").await.text();
+        let remove = r#"<form method="post" action="/runs/1/remove">"#;
+        assert!(page.contains(remove), "{page}");
+        assert!(
+            page.contains(r#"<button class="danger">Remove</button>"#),
+            "{page}"
+        );
+        // A guest reads the same page, and has no such way.
+        let link = share_path(&ctx, mistake.id, 60);
+        let shared = request.get(&link).await.text();
+        assert!(shared.contains("m8r accepted this run."), "{shared}");
+        assert!(!shared.contains("/remove"), "{shared}");
+        assert!(!shared.contains("<form"), "{shared}");
+
+        // It goes, and never starts. The other one waits on.
+        let res = request.post("/runs/1/remove").await;
+        assert_eq!(res.status_code(), 303);
+        assert_eq!(location(&res), "/runs");
+        assert_eq!(request.get("/runs/1").await.status_code(), 404);
+        let next = runs::Model::next_batch(db).await.unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].id, kept.id);
+        let page = request.get("/runs").await.text();
+        assert!(!page.contains("Delete the tests."), "{page}");
+        // There's nothing to remove twice.
+        assert_eq!(request.post("/runs/1/remove").await.status_code(), 404);
+        assert_eq!(request.post("/runs/9/remove").await.status_code(), 404);
+
+        // While a run waits, its page says nothing of a removal that m8r refused, whatever
+        // its address says.
+        let refused = "This run has started, so m8r can't remove it.";
+        let page = request.get("/runs/2?remove=refused").await.text();
+        assert!(page.contains("m8r accepted this run."), "{page}");
+        assert!(!page.contains(refused), "{page}");
+
+        // A run that has started stays: its page has no such way. If someone asks all the
+        // same, as a page that's still open can, the browser goes to the run's own address,
+        // and the page there says why the run is still there. That address is one that the
+        // page's script can take anew while the run goes on.
+        let started = start(db, kept, "Fix the tests.").await;
+        let page = request.get("/runs/2").await.text();
+        assert!(!page.contains("/remove"), "{page}");
+        assert!(!page.contains(refused), "{page}");
+        let res = request.post("/runs/2/remove").await;
+        assert_eq!(res.status_code(), 303);
+        assert_eq!(location(&res), "/runs/2?remove=refused");
+        let res = request.get("/runs/2?remove=refused").await;
+        assert_eq!(res.status_code(), 200);
+        let page = res.text();
+        assert!(
+            page.contains(&format!(r#"<div class="problem">{refused}</div>"#)),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<span class="status running">running</span>"#),
+            "{page}"
+        );
+        assert!(page.contains("fetch(location.href, "), "{page}");
+        let run = runs::Model::find(db, started.id).await.unwrap();
+        assert_eq!(run.status, "running");
+        // And so does one that's over.
+        run.into_active_model()
+            .finished(db, Status::Done, "Fixed.".to_string(), String::new())
+            .await
+            .unwrap();
+        let res = request.post("/runs/2/remove").await;
+        assert_eq!(location(&res), "/runs/2?remove=refused");
+        assert!(runs::Model::find(db, 2).await.is_ok());
+        // The page says that the run has started only while it is in progress. The page's
+        // script takes the status from this same address when the run ends.
+        let page = request.get("/runs/2?remove=refused").await.text();
+        assert!(
+            page.contains(r#"<span class="status done">done</span>"#),
+            "{page}"
+        );
+        assert!(!page.contains(refused), "{page}");
+        // A run that failed before it started never did start.
+        let missing = "The repo's directory is missing.".to_string();
+        let never = ask(db, &task, "Run the tests.").await;
+        let never = never.into_active_model();
+        let never = never.finished(db, Status::Failed, String::new(), missing);
+        let never = never.await.unwrap();
+        let res = request.post(&format!("/runs/{}/remove", never.id)).await;
+        assert_eq!(location(&res), "/runs/3?remove=refused");
+        let page = request.get("/runs/3?remove=refused").await.text();
+        assert!(
+            page.contains(r#"<span class="status failed">failed</span>"#),
+            "{page}"
+        );
+        assert!(!page.contains(refused), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn only_who_covers_the_tasks_removes_a_run_that_waits() {
+    request::<App, _, _>(|request, ctx| async move {
+        let db = &ctx.db;
+        let task = unchecked(db, "ad hoc", "/home/m8r/git/rxg", "claude -p").await;
+        let run = ask(db, &task, "Fix the tests.").await;
+        let remove = |bearer: Option<String>| {
+            let request = &request;
+            async move {
+                let asked = request.post("/runs/1/remove");
+                let res = match bearer {
+                    Some(bearer) => asked.authorization_bearer(bearer).await,
+                    None => asked.await,
+                };
+                res.status_code().as_u16()
+            }
+        };
+
+        // Not nobody, and not a guest: a share link reads, and changes nothing.
+        assert_eq!(remove(None).await, 401);
+        let link = share_path(&ctx, run.id, 60);
+        assert_eq!(request.post(&link).await.status_code(), 401);
+        let query = link.split_once('?').unwrap().1;
+        let res = request.post(&format!("/runs/1/remove?{query}")).await;
+        assert_eq!(res.status_code(), 401);
+
+        // A token for the runs reads them. Taking a run back undoes a task's "Run", so that
+        // needs the tasks too: the page has no button for less, and m8r refuses the request.
+        let reader = token(&ctx, "reader", "runs,artifacts").await;
+        let page = request
+            .get("/runs/1")
+            .authorization_bearer(&reader)
+            .await
+            .text();
+        assert!(page.contains("m8r accepted this run."), "{page}");
+        assert!(!page.contains("/remove"), "{page}");
+        let res = request
+            .post("/runs/1/remove")
+            .authorization_bearer(&reader)
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert_eq!(
+            res.json::<serde_json::Value>(),
+            serde_json::json!({
+                "error": "forbidden",
+                "description": "To remove a run that waits, a token must cover the tasks too.",
+            })
+        );
+        // A token for the tasks alone doesn't cover a run's page.
+        let tasks_only = token(&ctx, "tasks", "tasks").await;
+        assert_eq!(remove(Some(tasks_only)).await, 403);
+        assert!(runs::Model::find(db, run.id).await.is_ok());
+
+        // With both, the page has the button, and the run goes.
+        let both = token(&ctx, "phone", "runs,tasks").await;
+        let page = request
+            .get("/runs/1")
+            .authorization_bearer(&both)
+            .await
+            .text();
+        assert!(page.contains(r#"action="/runs/1/remove""#), "{page}");
+        assert_eq!(remove(Some(both)).await, 303);
+        assert!(runs::Model::find(db, run.id).await.is_err());
     })
     .await;
 }

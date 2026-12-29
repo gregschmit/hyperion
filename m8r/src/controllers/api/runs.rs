@@ -29,7 +29,7 @@ pub async fn list(State(ctx): State<AppContext>, Query(filter): Query<Filter>) -
     format::json(runs.iter().map(api::run).collect::<Vec<_>>())
 }
 
-/// One run, with its prompt and what it printed.
+/// One run, with its own prompt, its input and what it printed.
 #[debug_handler]
 pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
     format::json(api::run_whole(&Model::find(&ctx.db, id).await?))
@@ -42,7 +42,8 @@ pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<
 /// - `raw`: `text`, which is more of the text as it was written.
 /// - `step`: a step that's new, or that changed. Its `id`, the step as `html`, whether it's
 ///   a `tool` that the agent used, and whether it's still `open`: the agent is writing it.
-/// - `started`: the run, which waited, has started.
+/// - `started`: the run is in progress. Once: when a run that waited starts, or after the
+///   first events of a run that had started before.
 /// - `over`: the run is over. The last event.
 #[debug_handler]
 pub async fn output(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {

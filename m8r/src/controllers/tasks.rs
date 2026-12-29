@@ -59,6 +59,26 @@ impl Sent {
     }
 }
 
+/// What "Run" sends from its form. A repo's checkbox sends `repos` once, so a form can send it
+/// several times, or not at all.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    prompt: String,
+    repos: Vec<String>,
+}
+
+impl Asked {
+    /// What was sent, as a task takes it. The form always chooses: no box checked is no repo,
+    /// and not all of them.
+    fn params(self) -> runs::Params {
+        runs::Params {
+            prompt: self.prompt,
+            repos: Some(self.repos.join("\n").as_str().into()),
+        }
+    }
+}
+
 /// When each task runs, where, with which command, and with which prompt.
 #[debug_handler]
 pub async fn index(
@@ -66,17 +86,21 @@ pub async fn index(
     State(ctx): State<AppContext>,
     Extension(caller): Extension<Caller>,
 ) -> Result<Response> {
-    let rows: Vec<_> = tasks::Model::list(&ctx.db)
-        .await?
+    let record = record::Model::get(&ctx.db).await?;
+    let tasks = tasks::Model::list(&ctx.db).await?;
+    let rows: Vec<_> = tasks.iter().map(views::task).collect();
+    // "Run" asks first, in a dialog that's on the page for each task.
+    let nothing = runs::Params::default();
+    let run_forms: Vec<_> = tasks
         .iter()
-        .map(views::task)
+        .map(|task| views::run_form(&record, task, &nothing))
         .collect();
-    let data = json!({ "tasks": rows });
+    let data = json!({ "tasks": rows, "run_forms": run_forms });
     views::page(&v, &ctx, &caller, "tasks/index.html", "tasks", data).await
 }
 
-/// The form for a new task (no `id`) or a saved one, with the prompt compiled as the
-/// next run would get it in the first of its repos.
+/// The form for a new task (no `id`) or a saved one, with the prompt compiled as a run would
+/// get it now in the first of its repos. A saved one has "Run" too, with what that asks.
 async fn form(
     v: &TeraView,
     ctx: &AppContext,
@@ -119,17 +143,28 @@ async fn form(
         .into_iter()
         .map(|(name, meaning)| json!({ "name": name, "meaning": meaning }))
         .collect();
-    // With the watchlist as it is now, in the first repo that the form names.
+    // With the watchlist as it is now, in the first repo that the form names. The variable's
+    // own name stands for a run's prompt, so the text shows where one goes.
     let shown = chosen.first().copied();
-    let compiled = form.compile(&ctx.db, shown).await?;
+    let compiled = form.compile(&ctx.db, shown, prompts::RUN_PROMPT).await?;
+    // "Run" starts the task as it's saved, whatever the form holds now.
+    let run_form = match id {
+        Some(id) => {
+            let saved = tasks::Model::find(&ctx.db, id).await?;
+            Some(views::run_form(&record, &saved, &runs::Params::default()))
+        }
+        None => None,
+    };
     let data = json!({
         "is_new": id.is_none(),
         "id": id.unwrap_or_default(),
         "form": form,
+        "run_form": run_form,
         "repos": repos,
         "choices": choices,
         "actions": Action::ALL.map(Action::as_str),
         "variables": variables,
+        "run_prompt": prompts::RUN_PROMPT,
         "compiled_in": shown.map(|repo| repo.path.as_str()).unwrap_or_default(),
         "compiles": compiled.is_ok(),
         "compiled": compiled.unwrap_or_else(|problem| problem),
@@ -217,13 +252,61 @@ pub async fn disable(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Resu
     format::redirect("/tasks")
 }
 
-/// Queue the task's runs now, one for each repo: someone asked. The next tick starts them,
-/// whether the task is on or off, which is about its times alone.
+/// What "Run" asks of task `id`, as a page: `params` hold what was sent, and `problem` says
+/// why that queued nothing.
+async fn run_form(
+    v: &TeraView,
+    ctx: &AppContext,
+    caller: &Caller,
+    id: i64,
+    params: &runs::Params,
+    problem: Option<String>,
+) -> Result<Response> {
+    let record = record::Model::get(&ctx.db).await?;
+    let task = tasks::Model::find(&ctx.db, id).await?;
+    let data = json!({
+        "run_form": views::run_form(&record, &task, params),
+        "has_problem": problem.is_some(),
+        "problem": problem.unwrap_or_default(),
+    });
+    views::page(v, ctx, caller, "tasks/run.html", "tasks", data).await
+}
+
+/// "Run" asks first: for the runs' own prompt, and which of the task's repos they start in.
+/// This is its form as a page of its own. The dialog on the tasks' pages is the same form,
+/// shown in place.
 #[debug_handler]
-pub async fn run(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    let (task, repos) = tasks::Model::find(&ctx.db, id).await?;
-    runs::Model::queue(&ctx.db, &task, &repos).await?;
-    format::redirect("/runs")
+pub async fn ask(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    run_form(&v, &ctx, &caller, id, &runs::Params::default(), None).await
+}
+
+/// Queue the task's runs now: someone asked. The answer goes where the runs are, and that
+/// page says that m8r accepted them: the run's own page for one run, and a list of them for
+/// several.
+#[debug_handler]
+pub async fn run(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<i64>,
+    axum_extra::extract::Form(asked): axum_extra::extract::Form<Asked>,
+) -> Result<Response> {
+    let params = asked.params();
+    match tasks::Model::run(&ctx.db, id, &params).await? {
+        Ok(queued) => match queued.as_slice() {
+            [run] => format::redirect(&format!("/runs/{}", run.id)),
+            runs => {
+                let ids: Vec<_> = runs.iter().map(|run| run.id.to_string()).collect();
+                format::redirect(&format!("/runs?id={}", ids.join(",")))
+            }
+        },
+        Err(problem) => run_form(&v, &ctx, &caller, id, &params, Some(problem)).await,
+    }
 }
 
 pub fn routes() -> Routes {
@@ -237,5 +320,6 @@ pub fn routes() -> Routes {
         .add("/{id}/enable", post(enable))
         .add("/{id}/disable", post(disable))
         .add("/{id}/remove", post(remove))
+        .add("/{id}/run", get(ask))
         .add("/{id}/run", post(run))
 }

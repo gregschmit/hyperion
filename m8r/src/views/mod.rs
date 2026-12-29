@@ -23,8 +23,8 @@ use crate::{
 /// The scheduler ticks every minute. After this long with no tick, it isn't running.
 const TICK_LATE: Duration = Duration::from_secs(150);
 
-/// A tick starts a run within a minute. One that waited this long waited for another task's
-/// runs to end, so the list says when it was created too.
+/// A tick starts a run within a minute. One that waited this long waited for other runs to
+/// end, so the list says when it was created too.
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
 
 /// The tabs under Settings, in their order: each one's name, and where its page is.
@@ -300,6 +300,9 @@ pub fn run(run: &runs::Model) -> Value {
         "duration": at.duration,
         "waited_since": at.waited_since,
         "prompt": run.prompt,
+        // The list has room for a line of it.
+        "prompt_line": run.prompt.lines().next().unwrap_or_default(),
+        "input": run.input,
         "output": run.output,
         "error": run.error,
     })
@@ -382,6 +385,27 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         // The first of its times to come. Blank while it's off, and with no times.
         "next": next,
         "unreadable": unreadable,
+    })
+}
+
+/// What "Run" asks before it queues a task's runs: the runs' own prompt, and which of the
+/// task's repos they start in. `params` hold what was sent. At first that's nothing: no
+/// prompt, and every repo. The settings `record` says where a path's clone is.
+#[must_use]
+pub fn run_form(
+    record: &record::Model,
+    (task, repos): &tasks::Listed,
+    params: &runs::Params,
+) -> Value {
+    let repos: Vec<Value> = repos
+        .iter()
+        .map(|repo| json!({ "path": repo.path, "checked": params.chooses(record, repo) }))
+        .collect();
+    json!({
+        "id": task.id,
+        "name": task.name,
+        "prompt": params.prompt,
+        "repos": repos,
     })
 }
 

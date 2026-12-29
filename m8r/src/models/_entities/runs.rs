@@ -14,7 +14,7 @@ pub struct Model {
     pub repo: String,
     pub status: String,
     #[sea_orm(column_type = "Text")]
-    pub prompt: String,
+    pub input: String,
     #[sea_orm(column_type = "Text")]
     pub output: String,
     #[sea_orm(column_type = "Text")]
@@ -24,6 +24,8 @@ pub struct Model {
     pub command: String,
     pub task_id: Option<i64>,
     pub repo_id: Option<i64>,
+    #[sea_orm(column_type = "Text")]
+    pub prompt: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -407,8 +407,9 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
         );
 
         // The runs: newest first, and one of them whole.
-        let first = queue(&ctx.db, "review", "~/git/g/p", "claude -p").await;
-        start(&ctx.db, first, "The prompt.").await;
+        let review = support::unchecked(&ctx.db, "review", "~/git/g/p", "claude -p").await;
+        let first = support::ask(&ctx.db, &review, "Start with MR 7.").await;
+        start(&ctx.db, first, "The input.").await;
         queue(&ctx.db, "triage", "~/git/g/p", "claude -p").await;
         let listed = call(&request, &duet, "list_runs", json!({})).await.unwrap();
         let listed = listed.as_array().unwrap();
@@ -422,15 +423,33 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
                 (&json!(1), &json!("review"), &json!("running")),
             ]
         );
-        assert_eq!(listed[1].get("prompt"), None);
+        // A list has each run's own prompt, and not what its command got or printed.
+        assert_eq!(
+            (&listed[0]["prompt"], &listed[1]["prompt"]),
+            (&json!(""), &json!("Start with MR 7."))
+        );
+        assert_eq!(
+            (listed[1].get("input"), listed[1].get("output")),
+            (None, None)
+        );
         let latest = call(&request, &duet, "list_runs", json!({ "limit": 1 })).await;
         assert_eq!(latest.unwrap().as_array().unwrap().len(), 1);
         let whole = call(&request, &duet, "get_run", json!({ "id": 1 }))
             .await
             .unwrap();
         assert_eq!(
-            (&whole["prompt"], &whole["output"], &whole["repo"]),
-            (&json!("The prompt."), &json!(""), &json!("~/git/g/p"))
+            (
+                &whole["prompt"],
+                &whole["input"],
+                &whole["output"],
+                &whole["repo"]
+            ),
+            (
+                &json!("Start with MR 7."),
+                &json!("The input."),
+                &json!(""),
+                &json!("~/git/g/p")
+            )
         );
         let missing = call(&request, &duet, "get_run", json!({ "id": 9 })).await;
         assert_eq!(missing, Err("m8r has nothing with that id.".to_string()));

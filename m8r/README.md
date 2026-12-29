@@ -41,8 +41,8 @@ Everything runs as one user, `m8r`.
 - **Your environment.** A run is a command of yours, as a rule your agent CLI. It starts as the
   `m8r` user, with the tools, logins and skills that you set up in that user's home. m8r
   installs none of them, and looks for none.
-- **Your prompts.** A task's prompt is yours. m8r's own part and the watchlist go where
-  the prompt says, and the pages show exactly what an agent gets.
+- **Your prompts.** A task's prompt is yours. m8r's own part, the watchlist and what you ask
+  of one run go where the prompt says, and the pages show exactly what an agent gets.
 - **m8r knows where, and the prompt says what.** m8r knows the repos, which items are in
   which, and which run gets which, so an agent starts in one repo with that repo's items.
   What to do with them is the prompt's to say.
@@ -98,8 +98,8 @@ this order:
    - Log each of them in.
    - Clone the repos to maintain.
 
-5. In the pages: add the repos, add a task, and press "Run now". Until there's a task, every
-   page says that it's missing.
+5. In the pages: add the repos, add a task, and press "Run", then "Start". Until there's a
+   task, every page says that it's missing.
 
 The agent's command starts as `claude -p --dangerously-skip-permissions`: nobody is there to
 approve a tool call. Each task has a command of its own. To start every new task with another
@@ -180,19 +180,19 @@ runs in some of them, and a watchlist item is in one.
 ### Tasks
 
 A task is a unit of work: a command, the repos that it runs in, and its prompt. It runs at
-its times, or when asked: "Run now" queues its runs at once.
+its times, or when asked: "Run" queues its runs at once.
 
 - **The name** says what the task is for, in your words: `nightly review`. It names the
   task's runs.
 - **The repos** are the ones that the command starts in. Each time the task runs, a run
   starts in each of them, side by side.
-- **The category** says which watchlist items a run's prompt gets: `all` the items of the
-  run's repo, its `issues`, its `pull/merge requests`, or `none` (blank). A run never gets another
-  repo's items.
+- **The category** says which watchlist items a run gets: `all` the items of the run's repo,
+  its `issues`, its `pull/merge requests`, or `none` (blank). A run never gets another repo's
+  items.
 - **Action** narrows the category to `triage` (issues), `review` (PRs/MRs), `work` (either)
   or done (blank). The default `all` includes every action. For a report that reads the
   forge directly, set Category to `none`.
-- **Max items** limits the prompt. Items with an action come first, followed by the rest.
+- **Max items** limits those items. Items with an action come first, followed by the rest.
   Each group goes from urgent to high to medium. A limit of 0 includes all items.
 - **When** is the task's times, in words: `every weekday at 06:00`, `every 12 hours`,
   `every monday, thursday at 9:00, 15:00`
@@ -203,15 +203,24 @@ its times, or when asked: "Run now" queues its runs at once.
   task runs at each one's times. The list shows each time as cron when possible.
   Hover over a cron expression to see it in words. The next run appears below the times.
   Leave it blank for a task that runs only when asked: the list then says "only when asked".
+- **A task with no times** is for one-off work. Keep one or more, such as `ad hoc` or
+  `investigate`, each with its own command, repos and standing prompt, and say what to do
+  each time that you run one. The list has the tasks with no times first.
+- **"Run"** is on the list and on a task's page. It asks before it queues anything: for a
+  prompt of the run's own, and for the repos to run in when the task has several (all of
+  them, at first). The prompt says what to do this time (see [Prompts](#prompts)). It can
+  stay blank. "Start" queues a run in each of those repos, and your browser goes to the
+  run's page, or to a list of those runs when there are several. That page says that m8r
+  accepted them (see [Runs](#runs)).
 - **Enabled** says whether the task runs at its times. Turn it off to stop a task for
-  a while: it then starts nothing by itself, and its runs that wait are dropped. A run in
-  progress goes on, and "Run now" still works.
-- **The command** is the exact line that a run starts, through the login shell of m8r's user:
-  the model, the effort and the permissions go there. It starts as the agent's command. Any
-  command that reads a prompt on stdin fits, so codex or gemini can take claude's place, and
-  so does one that needs no prompt, such as `make release-notes`.
-- **The prompt** is what the command gets on stdin (see below). It can be blank, for a command
-  that says what to do itself.
+  a while: it then starts nothing by itself, and its runs that wait are dropped, whoever
+  asked for them. A run in progress goes on, and "Run" still works.
+- **The command** is the exact line that a run starts, through the login shell of the account
+  that m8r runs as: the model, the effort and the permissions go there. It starts as the
+  agent's command. Any command that reads a prompt on stdin fits, so codex or gemini can take
+  claude's place, and so does one that needs no prompt, such as `make release-notes`.
+- **The prompt** is a template for what the command gets on stdin, which is the run's input
+  (see below). It can be blank, for a command that says what to do itself.
 - **A task that's removed** takes its runs that wait with it. Its other runs stay in the
   history.
 
@@ -227,6 +236,16 @@ when the run starts. It can use these, and the task's page lists them:
   `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
   repo that match both filters, in the order above, up to the item limit. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
+- `{{ run_prompt }}`: the run's own prompt, which is what "Run" asked for. It's blank when a
+  time started the run, and when nobody typed one. Name it to say where it goes, or to tell
+  the two kinds of run apart: `{% if run_prompt %}Do only this: {{ run_prompt }}{% else %}Triage
+  the new issues.{% endif %}`. m8r puts it in as text: it's no template. If the task's prompt
+  doesn't write the run's prompt whole, as it is, m8r adds it at the end, after a blank line.
+  So what you ask of a run always gets to its command, and no task needs a change to take
+  it. That's the case when the task's prompt doesn't name it, names it in a part that doesn't
+  apply this time, or only tests it (`{% if run_prompt %}`). It's also the case when the
+  task's prompt changes it with a filter, or writes it after a test of the whole of it or of
+  its end (`run_prompt == "…"`): the command then gets it both ways.
 - `{{ action }}` gives the task's action filter. A blank value selects done items.
 - `{{ repo }}` and `{{ repo_url }}`: the run's repo, as its path (see [Repos](#repos)) and as
   the URL of its project. The URL is blank if m8r doesn't know it.
@@ -249,8 +268,10 @@ The watchlist now:
 ```
 
 A task's page shows its prompt compiled as a run in the first of its repos would get it,
-with the watchlist as it is now, and a run's page shows the prompt it got. m8r refuses to save
-a prompt that doesn't compile, and shows Tera's error.
+with the watchlist as it is now. `{{ run_prompt }}` stands there for a run's own prompt, so
+the text shows where one goes. A run's page shows the run's own prompt, and its input: the
+compiled text that its command got. m8r refuses to save a prompt that doesn't compile, with a
+run's prompt or with none, and shows Tera's error.
 
 ### The watchlist
 
@@ -286,20 +307,21 @@ The scheduler runs the **tick** every minute in its own process.
 
 1. The tick clears the scheduler's error, removes done watchlist items at local midnight,
    checks setup and looks at the repos (see [Errors](#errors)).
-2. It queues a run per repo for each task due in this minute. It skips repos where
-   a run of that task is already waiting.
+2. It queues a run per repo for each task due in this minute. These runs have no prompt of
+   their own. It skips repos where such a run of that task is already waiting.
 3. It asks the forges about the watchlist and checks whether a run can reach m8r's API.
 4. It takes the run lock. If another tick holds it, runs are in progress and this tick stops.
 5. It marks any runs still listed as running as failed because the previous tick died.
-6. It starts the oldest queued run and the other queued runs of its task, then waits
-   for them to end.
+6. It starts the oldest queued run and the other queued runs of its task, one in each repo,
+   then waits for them to end.
 
 A run:
 
-1. takes its task and its repo as they are now, and compiles the prompt with that repo's
-   items. It fails here if its repo is gone, if its clone isn't there, or if the prompt
+1. takes its task and its repo as they are now, and compiles the task's prompt with that
+   repo's items and the run's own prompt. That text is the run's input. It fails here if its
+   repo is gone or is no longer one of the task's, if its clone isn't there, or if the prompt
    doesn't compile;
-2. starts the command through the login shell, in its clone, with the prompt on stdin. The
+2. starts the command through the login shell, in its clone, with the input on stdin. The
    login shell gives it the `PATH` and environment that you get when you become `m8r`. It
    gets nothing of m8r's own environment: not its secret, and not a setting such as
    `DATABASE_URL`, which a tool in a repo would take for its own;
@@ -310,8 +332,24 @@ A run:
 
 - **One task at a time,** in the order they were queued. A task's runs go together,
   one in each of its repos, so a task with ten repos starts ten agents at once. Two
-  tasks never work in the same clone at the same time. Like cron, a minute that passes
+  runs never work in the same clone at the same time. Like cron, a minute that passes
   while the scheduler is off is skipped.
+- **A run can have a prompt of its own:** what "Run" asked for (see [Tasks](#tasks)). A run
+  that a time started has none. A run with a prompt waits its turn, and no other run stands in
+  for it. It starts unless you drop it first: with "Remove" on its page, or when you disable or
+  remove its task, or take its repo from the task. Several of them for one task and repo start
+  in the order asked, one for each tick. Only the same prompt, asked again for the same task
+  and repo while the first run still waits, gives that run back: a form that a phone sent twice
+  makes one run. m8r keeps a prompt as you typed it, without the blank lines before it and the
+  space after it.
+- **m8r says that it has your run.** The page of a run that waits says that m8r accepted it,
+  and that it starts within a minute, or after the runs that are ahead of it. You can close
+  the browser. The same address shows the run later: what it prints as it comes, its report
+  and its artifacts. When one "Run" made several runs, a list of them says the same, at an
+  address of its own: `/runs?id=12,13`.
+- **A run that waits can be taken back.** "Remove" on its page drops it, and it never starts:
+  a prompt with a mistake in it doesn't have to run. A token needs `tasks` beside `runs` for
+  that. A run that has started stays, and its page says so.
 - **The API is at hand.** The command gets `M8R_URL`, the address on this host, and
   `M8R_TOKEN`, a token that lasts for the run. It can update watchlist items and publish
   artifacts for this run or a dashboard. `M8R_ARTIFACT` points to the publishing helper.
@@ -332,12 +370,13 @@ A run:
 - **The list says when, and for how long:** `2026-11-23 06:00 – 06:14 (14 min)`, with the day
   once unless the run ended on another day. It says when a run was created only if the run
   then waited two minutes or more: a tick starts a run within a minute, so that one waited
-  for another task's runs.
-- **The history keeps what ran:** a run's page shows its task's name, its command, the
-  prompt it got, and what the command printed. That shows as markdown of GitHub's kind
-  (tables, task lists, footnotes, notes such as `> [!WARNING]`, and a bare web address as a
-  link), and a tab away as it was printed, to copy. A link in it opens in a new window, so
-  the run's page stays open. A part of it can fold, as on GitHub: `<details>` with a
+  for other runs. Under a run's name is the first line of its own prompt, so the runs of one
+  task can be told apart.
+- **The history keeps what ran:** a run's page shows its task's name, its command, its own
+  prompt if it has one, its input, and what the command printed. That last shows as markdown
+  of GitHub's kind (tables, task lists, footnotes, notes such as `> [!WARNING]`, and a bare
+  web address as a link), and a tab away as it was printed, to copy. A link in it opens in a
+  new window, so the run's page stays open. A part of it can fold, as on GitHub: `<details>` with a
   `<summary>`, each at the start of a line. Its first line shows, and a click opens the
   rest. `<details open>` starts open. To look closer, become `m8r`, go to the clone, and resume the
   agent's session: `claude --resume <id>`. Claude Code leaves a `-p` session out of the list
@@ -456,7 +495,7 @@ of passkey sign-in, and m8r's own icons, logo and web manifest are public.
   `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
   scope names them. A run's own token and a share link never open them.
-- **A share link** gives whoever opens it 72 hours to read one run's command, prompt,
+- **A share link** gives whoever opens it 72 hours to read one run's command, prompt, input,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
   until the same link expires. The link starts no session, grants no access to dashboards
   or other runs, and allows no changes. Hosted links keep the provider's access rules.
@@ -502,16 +541,31 @@ m8r task revoke name:duet                                   # ends one
   Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
   Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
   same fields and filters. A repo has a `path` and a `url`. A task's `repos` and `when`
-  are arrays. Identify repos by the paths of their clones. A task with no `when` runs only
-  when asked. Set a task's `action` to `"all"` (default), `"triage"`, `"review"`, `"work"` or
-  `""` (done). With a blank `category` the prompt gets no items and `action` must be `"all"`.
+  are arrays. Identify repos by their paths. A task with no `when` runs only
+  when asked, and the list has the tasks with no `when` first, as the page has. Set a task's
+  `action` to `"all"` (default), `"triage"`, `"review"`, `"work"` or `""` (done). With a
+  blank `category` the prompt gets no items and `action` must be `"all"`.
   A task's `enabled` is true or false. Its `next` is null while it's false, and when it has
-  no times. `POST /api/tasks/<id>/run` queues the task's runs and answers with them, and
-  `/api/runs` can be read. `GET /api/runs/<id>/output` sends what a run prints as it comes,
-  as server-sent events, until the run is over: `start`, then `raw` (more of the text) and
+  no times. `POST /api/tasks/<id>/run` queues the task's runs and answers with them. It takes
+  a `prompt`, the runs' own, and `repos`, the ones of the task's repos to run in. Both are
+  optional. With `repos` left out, or null, a run starts in each of the task's repos. With no
+  body, each of those runs has no prompt of its own either. m8r refuses a body that isn't an
+  object, or that has any other field, so a misspelled `repos` doesn't start a run in each
+  repo.
+
+  ```sh
+  curl https://m8r.schmit.net/api/tasks/3/run -H "Authorization: Bearer $TOKEN" \
+    --json '{"prompt": "Find out why the login test is flaky.", "repos": ["o/r"]}'
+  ```
+
+  `/api/runs` can be read. A run has its own `prompt`, blank when it has none. One run, by
+  its id, also has its `input`, which is what its command got on stdin, and its `output`.
+  `GET /api/runs/<id>/output` sends what a run prints as it comes, as server-sent events,
+  until the run is over: `start`, then `raw` (more of the text) and
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
-  when a run that waited starts, and `over`. What can't be saved comes back as a 400 with
-  the reason in `description`.
+  once, when the run is in progress (at the start of a run that waited, or after the first
+  events of a run that had started before), and `over`. What can't be saved comes back as a
+  400 with the reason in `description`.
 - **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
   gives `username`, `dotfiles_repo`, `repos_dir` and `ssh_public_key`. `PATCH` changes the
   first three, only the fields supplied, and answers the same way. Its body is an object, and
@@ -539,7 +593,8 @@ m8r task revoke name:duet                                   # ends one
 - **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
   `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
   only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
-  show the runs and what they printed. No tool changes a repo, a task or a run: the pages
+  show the runs: each with its own `prompt`, and one run with its `input` and `output` too.
+  No tool changes a repo, a task or a run, and none starts a run: the pages
   and the API do that. It speaks streamable HTTP with no sessions. A client sees the tools of
   its token's resources, and no others. Each tool says whether it only reads and whether it
   removes something, which a client's approval step goes by.
@@ -577,6 +632,16 @@ run is in progress: the m8r that's still running doesn't know the new names.
   and `tasks`. The migration renames them in the errors that you have, open and cleared.
 - **Two changes:** `when` may be blank, for a task that runs only when asked. A task that's
   removed takes its queued runs with it: they no longer start and fail.
+- **A run's prompt and its input:** a run can have a prompt of its own, so `runs.prompt` is
+  that one now. What a run's command got on stdin, which `runs.prompt` held, is in
+  `runs.input`: the migration renames the column, so each run keeps its text there, and the
+  new `runs.prompt` is blank in every run that you have. A run's JSON has `input` where it
+  had `prompt`, from the MCP tools too, and its `prompt` is the run's own. A run in a list has
+  `prompt` too. Change a script that read `prompt` for what a command got: it's `input`.
+- **"Run now" is "Run",** and it asks for the run's prompt and its repos before it queues
+  anything. `POST /api/tasks/<id>/run` with no body does what it did. The prompts of the
+  tasks that you have need no change: one that doesn't name `{{ run_prompt }}` gets a run's
+  prompt at its end.
 
 The same migration adds the settings record, and a repo's path is from its repos dir now, no
 longer from the home (see [Settings](#settings)). The repos dir starts as `~/git`, and the
@@ -610,7 +675,10 @@ Before you roll this migration back, give each task that has a blank `when` a ti
 it: the release before never runs such a schedule, and can't save it unchanged.
 Rolling this migration back gives the tables, the scope and the subjects their old names. It
 writes each path from the home again, with the repos dir before it, and drops the settings
-record with its SSH key: the key's files stay in the home.
+record with its SSH key: the key's files stay in the home. It drops each run's own prompt
+too, and `runs.input` is `runs.prompt` again, with each run's text. A run that waits with a
+prompt of its own goes with it: the release before would start that run without what it was
+asked.
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
@@ -676,7 +744,8 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - `systemctl status m8r-scheduler` shows the processes of the runs in progress: the agents are
   the unit's children.
 - To stop one task's runs, disable the task. To stop them all:
-  `sudo systemctl stop m8r-scheduler`.
+  `sudo systemctl stop m8r-scheduler`. To take back one run that waits, use "Remove" on its
+  page.
 
 ## Security
 
@@ -709,9 +778,9 @@ wrote. Expect a prompt injection someday.
   is a part that folds, and m8r writes its tags itself: `<details>`, `<details open>` and
   `<summary>`, with nothing of the text in them. Duet reads it too, if its
   token covers `runs`.
-- **Check the run before sharing.** Anyone with the link can read the prompt, including
-  watchlist notes, as well as the output, attached HTML and hosted links. A hosted URL
-  can still work after the m8r link expires.
+- **Check the run before sharing.** Anyone with the link can read the run's prompt and its
+  input, including watchlist notes, as well as the output, attached HTML and hosted links. A
+  hosted URL can still work after the m8r link expires.
 - **Artifacts come from agents.** Static pages run in a sandbox with a restrictive content
   policy, even when opened directly. Opening a hosted preview contacts the provider from your
   browser. Treat links and preview content as untrusted.
@@ -801,9 +870,11 @@ project. Building, running and testing m8r need no separate CLI installation.
   open in a new window, and puts `footnote-` before a footnote's name, so that it can't be
   the name of something else on the page. In a table, a line breaks between words and never
   inside one, and a table that's too wide for the page that way scrolls sideways.
-- **The pages** are Tera templates and plain forms, with no frontend build, and three small
-  scripts for errors and run pages, plus a script for passkeys and two for Settings (one
-  copies the SSH public key, and one waits for a restart). The run page shows
+- **The pages** are Tera templates and plain forms, with no frontend build, and four small
+  scripts for errors, run pages and the dialog of "Run", plus a script for passkeys and two
+  for Settings (one copies the SSH public key, and one waits for a restart). The dialog is a
+  `<dialog>` that holds a plain form, which is also a page of its own (`/tasks/<id>/run`):
+  with no script, "Run" goes there. The run page shows
   what a run prints as it comes. It reads server-sent events, which a browser's
   `EventSource` gets over plain HTTP and connects to again by itself. m8r only sends there,
   so it needs no WebSocket. The markdown is rendered on the server, where the rules that keep
@@ -853,8 +924,8 @@ task_repos       task → tasks ON DELETE CASCADE,
 
 runs             task → tasks ON DELETE SET NULL (optional),
                  repo → repos ON DELETE SET NULL (optional), name, repo (the repo's path),
-                 command, status (queued|running|done|failed), prompt, output, error,
-                 started_at, finished_at
+                 command, status (queued|running|done|failed), input, output, error,
+                 started_at, finished_at, prompt (the run's own, or blank)
 
 errors           subject (one open error at most), message,
                  run → runs ON DELETE SET NULL (optional), cleared_at

@@ -261,13 +261,22 @@ async fn a_watch_follows_a_run_from_its_start_until_it_is_over() {
     assert_eq!(watch.next().await, Some(Change::Start));
 
     // The run waits, then starts: its page has more to say of it then.
-    let run = start(db, run, "The prompt.").await;
+    let run = start(db, run, "The input.").await;
     assert_eq!(watch.next().await, Some(Change::Started));
 
     // What the command prints comes as it's printed.
     print(&file, &format!("{}\n", lines[..9].join("\n")));
     assert_eq!(watch.next().await, Some(raw("I'll read ")));
     assert_eq!(watch.next().await, Some(said(0, "I'll read ", true)));
+
+    // A page that lost its connection while the run waited gets a new watch, which opens on
+    // a run in progress. That one says so too, once, after what the run has printed: the
+    // page still shows the run as waiting.
+    let mut later = Watch::new(&ctx, &run).unwrap();
+    assert_eq!(later.next().await, Some(Change::Start));
+    assert_eq!(later.next().await, Some(raw("I'll read ")));
+    assert_eq!(later.next().await, Some(said(0, "I'll read ", true)));
+    assert_eq!(later.next().await, Some(Change::Started));
     print(&file, &format!("{}\n", lines[9]));
     assert_eq!(watch.next().await, Some(raw("the MR first.")));
     assert_eq!(

@@ -1,0 +1,26 @@
+{# What "Run" asks of the task in `run_form`. It's a page of its own, and a dialog on the
+   tasks' pages shows the same form in place: `in_dialog` says which this is. #}
+<form class="run" method="post" action="/tasks/{{ run_form.id }}/run">
+  <label for="run-prompt-{{ run_form.id }}">Prompt <small>for this run alone: what to do this
+    time. Leave it blank, and the run gets the task's prompt and no more.</small></label>
+  <textarea id="run-prompt-{{ run_form.id }}" name="prompt" rows="8" autofocus>{{ run_form.prompt }}</textarea>
+  {% if run_form.repos | length > 1 %}
+  <label>Repos <small>a run starts in each one that's checked, side by side</small></label>
+  {% for repo in run_form.repos %}
+  <label class="check"><input type="checkbox" name="repos" value="{{ repo.path }}"{% if repo.checked %} checked{% endif %}> <span class="mono">{{ repo.path }}</span></label><br>
+  {% endfor %}
+  {% else %}
+  {% for repo in run_form.repos %}
+  <input type="hidden" name="repos" value="{{ repo.path }}">
+  <p class="muted">The run starts in <span class="mono">{{ repo.path }}</span>.</p>
+  {% endfor %}
+  {% endif %}
+  <p class="buttons">
+    <button class="primary">Start</button>
+    {% if in_dialog %}
+    <button formmethod="dialog" formnovalidate>Cancel</button>
+    {% else %}
+    <a href="/tasks">Cancel</a>
+    {% endif %}
+  </p>
+</form>
