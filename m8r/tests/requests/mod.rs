@@ -1,6 +1,7 @@
 mod access;
 mod api;
 mod artifacts;
+mod brand;
 mod dashboards;
 mod errors;
 mod mcp;

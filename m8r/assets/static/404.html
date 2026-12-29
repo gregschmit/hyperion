@@ -1,6 +1,47 @@
 <!doctype html>
-<html lang="en"><body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 4rem auto; padding: 0 1rem">
-<h1>m8r</h1>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>m8r</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fff9ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090e15" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/static/brand/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="/static/brand/site.webmanifest">
+<style>
+:root {
+  color-scheme: light dark;
+  accent-color: var(--accent);
+  --page: light-dark(#fff9ea, #090e15);
+  --panel: light-dark(#f5eedb, #121f1e);
+  --field: light-dark(#fffdf7, #060f0a);
+  --line: light-dark(#ddd5bf, #233d31);
+  --text: light-dark(#060f0a, #fff9ea);
+  --muted: light-dark(#5d6764, #9aa39c);
+  --link: light-dark(#156742, #48eb78);
+  --good: light-dark(#156742, #48eb78);
+  --bad: light-dark(#b3261e, #ff8a80);
+  --wait: light-dark(#8a5c00, #ffb315);
+  --note: light-dark(#0b57d0, #8ab4f8);
+  --important: light-dark(#6f42c1, #b392f0);
+  --accent: #48eb78;
+  --on-accent: #060f0a;
+}
+body { max-width: 34rem; margin: 4rem auto; padding: 0 1rem; color: var(--text); background: var(--page); font-family: system-ui, sans-serif; line-height: 1.5; }
+h1 { margin: 0 0 1.5rem; }
+h1 img { display: block; }
+a { color: var(--link); }
+pre { padding: 0.75rem; overflow-x: auto; font: 13px/1.45 ui-monospace, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+button { padding: 0.55rem 1rem; font: inherit; color: var(--on-accent); background: var(--accent); border: 1px solid var(--link); border-radius: 5px; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: default; }
+</style>
+</head>
+<body>
+<h1><picture><source srcset="/static/brand/m8r-logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/static/brand/m8r-logo-light.svg" alt="m8r" width="152" height="168"></picture></h1>
 <p>There is no such page.</p>
 <p><a href="/">Home</a></p>
-</body></html>
+</body>
+</html>

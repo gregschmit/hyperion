@@ -373,8 +373,8 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 
 ### Access
 
-A browser session, a token or a share link opens m8r. Only the sign-in page and the
-two steps of passkey sign-in are public.
+A browser session, a token or a share link opens m8r. Only the sign-in page, the two steps
+of passkey sign-in, and m8r's own icons, logo and web manifest are public.
 
 - **Passkeys** let you sign in again after a session ends. Start with a link. In **Passkeys**,
   name a device or password manager and click **Add passkey**. Next time, choose **Sign in
@@ -390,6 +390,10 @@ two steps of passkey sign-in are public.
   in this browser. Only a signed-in browser can manage passkeys. This excludes tokens with
   scope `all`. If you lose a device, get a new link, remove its passkey and rotate the
   signing secret to end existing sessions.
+- **A phone's home screen** can hold m8r: choose **Add to Home Screen** in the phone's
+  browser. m8r then opens in a window of its own, with its icon and its colors. That window
+  has no address bar to open an access link in, so add a passkey first, and sign in there
+  with it.
 - **An access link** starts a session: `m8r task link` prints one. It works any number of
   times for 8 hours. `hours:72` changes that, and `once:true` makes a link that works one time.
   A session lasts 8 hours and covers everything: the pages, and the API.
@@ -608,6 +612,12 @@ wrote. Expect a prompt injection someday.
 - **Artifacts come from agents.** Static pages run in a sandbox with a restrictive content
   policy, even when opened directly. Opening a hosted preview contacts the provider from your
   browser. Treat links and preview content as untrusted.
+- **The brand's files need no session.** Anyone can read what's in `assets/static/brand`, at
+  `/static/brand/<file>`: m8r's icons, its logo and its web manifest. A browser asks for a
+  page's icons and manifest with no session, a phone needs them to put m8r on its home
+  screen, and the sign-in page shows the logo. They say nothing of what m8r holds. Put
+  nothing else in that folder: a test lists what it holds. Every other static file needs a
+  session or a token, and `/favicon.ico` only sends a browser to the icon.
 - **The site is public.** Keep Loco, WebAuthn, rmcp and their dependencies current.
 
 Know these too, before you rely on it:
@@ -692,6 +702,18 @@ the project. Building, running and testing m8r need no separate CLI installation
   it harmless are tested: the script puts each step's HTML in its place. A page asks for the
   stylesheet at an address that changes when the stylesheet does, so a browser never uses an
   old one for a new page.
+- **The look** is the brand's. Its colors are the palette at the top of
+  `assets/static/m8r.css`: each has a value for a light page and for a dark one, and a page
+  follows the system's choice. The green and the amber are too light to read on ivory, so
+  there they only fill, and a test measures each color of text on each ground (WCAG AA,
+  4.5 to 1). The brand's files are in `assets/static/brand`, under the names that the brand
+  kit gave them, and `assets/views/brand` has what a page says of them. Show the mark or the
+  logo at a width that's a multiple of 38 pixels, so each pixel of the drawing keeps one
+  size. A page that stands alone (the sign-in page, each refusal, and
+  `assets/static/404.html`) is for someone who may have no session, and so can't get the
+  stylesheet: `views::alone` gives it the palette. The file server can't call that, so
+  `404.html` holds what it makes. A test fails when the file is behind, and names the file
+  to copy over it.
 - **A name is the column's.** What a page calls a field is the name of its column, and so is
   what the API and the MCP tools call it: `max_items` is "Max items" on a task's page. To
   rename one, rename them all.

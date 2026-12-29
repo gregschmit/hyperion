@@ -4,18 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}m8r{% endblock title %}</title>
+  {% include "brand/colors.html" %}
   {% if shared %}
+  {# A guest's page has no link to anything of m8r's: no way to another page, and no app to
+     install, which a guest couldn't open. Its tab gets the icon that a browser asks for by
+     itself, at /favicon.ico. #}
   <style>{{ styles | safe }}</style>
   {% else %}
+  {% include "brand/links.html" %}
   <link rel="stylesheet" href="{{ stylesheet }}">
   {% endif %}
 </head>
 <body>
 <header>
   {% if shared %}
-  <span class="brand">m8r</span>
+  <span class="brand">{% include "brand/mark.html" %}m8r</span>
   {% else %}
-  <a class="brand" href="/">m8r</a>
+  <a class="brand" href="/">{% include "brand/mark.html" %}m8r</a>
   <nav>
     <a href="/dashboards"{% if section == "dashboards" %} aria-current="page"{% endif %}>Dashboards</a>
     <a href="/runs"{% if section == "runs" %} aria-current="page"{% endif %}>Runs</a>

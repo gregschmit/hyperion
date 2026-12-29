@@ -1,13 +1,24 @@
+/* The brand's colors: green #48eb78, amber #ffb315, the darks #090e15 and #060f0a, and ivory
+   #fff9ea. Each name here has its color on a light page and on a dark one. On ivory the green
+   and the amber are too light to read, so there they only fill (--accent), and a darker green
+   and amber say the same as text. A test measures each color of text on each ground. */
 :root {
   color-scheme: light dark;
-  --text: light-dark(#1c1c1c, #e6e6e6);
-  --muted: light-dark(#666, #9a9a9a);
-  --line: light-dark(#d9d9d9, #3a3a3a);
-  --panel: light-dark(#f5f5f5, #232323);
-  --link: light-dark(#0b57d0, #8ab4f8);
-  --good: light-dark(#1a7f37, #57c26d);
-  --bad: light-dark(#c62828, #f2726f);
-  --wait: light-dark(#8a6100, #e0b341);
+  accent-color: var(--accent);
+  --page: light-dark(#fff9ea, #090e15);
+  --panel: light-dark(#f5eedb, #121f1e);
+  --field: light-dark(#fffdf7, #060f0a);
+  --line: light-dark(#ddd5bf, #233d31);
+  --text: light-dark(#060f0a, #fff9ea);
+  --muted: light-dark(#5d6764, #9aa39c);
+  --link: light-dark(#156742, #48eb78);
+  --good: light-dark(#156742, #48eb78);
+  --bad: light-dark(#b3261e, #ff8a80);
+  --wait: light-dark(#8a5c00, #ffb315);
+  --note: light-dark(#0b57d0, #8ab4f8);
+  --important: light-dark(#6f42c1, #b392f0);
+  --accent: #48eb78;
+  --on-accent: #060f0a;
 }
 
 * { box-sizing: border-box; }
@@ -17,6 +28,7 @@ body {
   max-width: 72rem;
   padding: 0 1rem 4rem;
   color: var(--text);
+  background: var(--page);
   font: 15px/1.5 system-ui, sans-serif;
 }
 
@@ -26,15 +38,22 @@ h2 { font-size: 1.1rem; margin: 1.75rem 0 0.5rem; }
 small, .muted { color: var(--muted); }
 code, pre, textarea, .mono { font: 13px/1.45 ui-monospace, monospace; }
 
+/* The mark and the name, then the nav. The nav goes under them when one line has no room for
+   both, and breaks its own line there when it must: on a phone, eight entries take two. */
 header {
   display: flex;
-  align-items: baseline;
-  gap: 1.5rem;
-  padding: 0.9rem 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.6rem 0;
   border-bottom: 1px solid var(--line);
 }
-header .brand { font-weight: 700; font-size: 1.15rem; color: var(--text); text-decoration: none; }
-header nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+header .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.15rem; color: var(--text); text-decoration: none; }
+/* The mark is a block, so no room for a line's descenders stays under it. The page gives its
+   width (`brand/mark.html`): 38 pixels, as it's drawn. At that width, or a multiple of it,
+   each pixel of the drawing is a whole number of pixels on the page. */
+header .brand img { display: block; }
+header nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 header nav a { text-decoration: none; }
 header nav a[aria-current] { color: var(--text); font-weight: 600; }
 
@@ -67,13 +86,15 @@ input, select, textarea, button {
   padding: 0.3rem 0.5rem;
   color: inherit;
   font: inherit;
-  background: light-dark(#fff, #1b1b1b);
+  background: var(--field);
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+/* A browser's own gray is too light to read on a light field. */
+::placeholder { color: var(--muted); opacity: 1; }
 textarea { width: 100%; font: 13px/1.45 ui-monospace, monospace; }
 button { cursor: pointer; background: var(--panel); }
-button.primary { color: light-dark(#fff, #111); background: var(--link); border-color: var(--link); }
+button.primary { color: var(--on-accent); background: var(--accent); border-color: var(--link); }
 button.danger { color: var(--bad); }
 label { display: block; margin: 0.9rem 0 0.25rem; font-weight: 600; }
 label small { font-weight: 400; }
@@ -166,7 +187,7 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 1rem 0 0.5rem; font-size: 1.05rem; }
 .markdown h1 { font-size: 1.3rem; }
 .markdown h2 { font-size: 1.15rem; }
-.markdown pre { background: light-dark(#fff, #1b1b1b); }
+.markdown pre { background: var(--field); }
 /* In a table, a line breaks between words and nowhere else. `anywhere` would let a column get
    narrower than a word, and a browser breaks a line after a hyphen too, so each word of a
    cell is in a box that stays on one line. A table that's too wide for the page that way
@@ -181,9 +202,9 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .markdown blockquote[class] { color: inherit; border-left-color: var(--kind); }
 .markdown blockquote[class]::before { content: var(--name); font-weight: 600; color: var(--kind); }
 .markdown blockquote[class] > :first-child { margin-top: 0.25rem; }
-.markdown .markdown-alert-note { --name: "Note"; --kind: var(--link); }
+.markdown .markdown-alert-note { --name: "Note"; --kind: var(--note); }
 .markdown .markdown-alert-tip { --name: "Tip"; --kind: var(--good); }
-.markdown .markdown-alert-important { --name: "Important"; --kind: light-dark(#8250df, #b392f0); }
+.markdown .markdown-alert-important { --name: "Important"; --kind: var(--important); }
 .markdown .markdown-alert-warning { --name: "Warning"; --kind: var(--wait); }
 .markdown .markdown-alert-caution { --name: "Caution"; --kind: var(--bad); }
 /* A footnote: its number, and beside it what it says. The one that a link went to stands out. */
@@ -240,11 +261,11 @@ details.share p { margin: 0.5rem 0 0.25rem; }
 .artifact-bar small { margin-right: auto; }
 .artifact-bar a, .artifact-bar button { font-size: 0.85rem; }
 .hosted summary { color: var(--link); cursor: pointer; padding: 0.75rem 1rem; overflow-wrap: anywhere; }
-.artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 55rem); border: 0; }
+/* An artifact is its agent's page, and knows nothing of m8r's colors. So its frame has the
+   ground that a browser gives a page with no colors of its own. */
+.artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 55rem); border: 0; background: Canvas; }
 #run-artifacts iframe { color-scheme: light; }
 @media (max-width: 42rem) {
-  header { align-items: flex-start; gap: 1rem; }
-  header nav { gap: 0.5rem 1rem; }
   .artifact-bar { display: grid; grid-template-columns: 1fr auto; }
   .artifact-bar small { grid-row: 2; }
   .artifact-bar form { text-align: right; }

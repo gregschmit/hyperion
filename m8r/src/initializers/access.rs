@@ -1,7 +1,16 @@
-//! One guard decides for every page, API path and static file. Only passkey sign-in can
-//! start without a session, a token or a share link.
+//! One guard decides for every page, API path and static file. These need no session, token
+//! or share link, and nothing else does:
 //!
-//! Who asks is one of three:
+//! - The two steps of passkey sign-in, which start a session.
+//! - A look (GET or HEAD) at one of the brand's files: the icons, the logo and the web
+//!   manifest in `assets/static/brand`, at `/static/brand/<file>`. A browser asks for a page's
+//!   icons and manifest with no session, a phone needs them to put m8r on its home screen,
+//!   and the sign-in page shows the logo. Whatever is in that folder is public. So nothing
+//!   goes there but the brand's own pictures and manifest, and a test lists what it holds.
+//! - A look at `/favicon.ico`, which a browser asks for by itself when a page names no icon.
+//!   The answer is the address of the brand's icon, in that folder.
+//!
+//! For everything else, who asks is one of three:
 //!
 //! - The holder of a session, who covers everything. A passkey or an access link starts a
 //!   session. A link carries a short signed token that says when it stops working. Opening it
@@ -49,6 +58,7 @@ use crate::{
     controllers::passkeys,
     models::{runs, tokens, used_links},
     settings::Settings,
+    views,
 };
 
 /// The query parameter that carries a link's token: an access link's, or a share link's.
@@ -70,6 +80,9 @@ const SESSION: &str = "session";
 
 /// A run can keep the watchlist. The guard also lets it publish artifacts.
 const RUN_SCOPE: &str = "watchlist_items";
+
+/// Where the brand's files are served, from `assets/static/brand`. They're for anyone.
+const BRAND: &str = "/static/brand/";
 
 /// Who makes a request. The guard puts it in the request, for what answers.
 /// Keep this out of debug logs because a guest carries the share token.
@@ -346,14 +359,7 @@ impl Refusal {
                 .replace('&', "&amp;")
                 .replace('<', "&lt;")
                 .replace('>', "&gt;");
-            let page = format!(
-                "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
-                 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-                 <meta name=\"color-scheme\" content=\"light dark\"><title>m8r</title></head>\
-                 <body style=\"font-family: system-ui, sans-serif; max-width: 34rem; \
-                 margin: 4rem auto; padding: 0 1rem; line-height: 1.5\"><h1>m8r</h1>\
-                 <p>{why}</p>{how}</body></html>\n"
-            );
+            let page = views::alone(&format!("<p>{why}</p>{how}"));
             let headers = [
                 (header::REFERRER_POLICY, "no-referrer"),
                 (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
@@ -376,6 +382,15 @@ impl Refusal {
 async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let path = parts.uri.path().to_string();
+    // Anyone may look at the brand's files, whoever they are.
+    if [Method::GET, Method::HEAD].contains(&parts.method) {
+        if path == "/favicon.ico" {
+            return Redirect::temporary(&format!("{BRAND}favicon.ico")).into_response();
+        }
+        if brand_file(&path) {
+            return next.run(Request::from_parts(parts, body)).await;
+        }
+    }
     let mcp = path == "/mcp" || path.starts_with("/mcp/");
     let passkeys = path == "/passkeys" || path.starts_with("/passkeys/");
     let login = parts.method == Method::POST
@@ -445,6 +460,19 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
         return no_store((headers, answer)).into_response();
     }
     answer
+}
+
+/// Whether the path is one of the brand's files: a plain name in their folder, with letters,
+/// digits, `-`, `_` and `.`, and no `.` at its start. So no path gets by that the file server
+/// would read another way: none with `..`, with a folder, or with anything encoded.
+fn brand_file(path: &str) -> bool {
+    path.strip_prefix(BRAND).is_some_and(|name| {
+        !name.is_empty()
+            && !name.starts_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    })
 }
 
 /// The resource that a path is part of, which its caller must cover. A page and the API name

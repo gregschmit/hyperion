@@ -33,6 +33,56 @@ static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
     format!("/static/m8r.css?v={}", &digest[..8])
 });
 
+/// What `base.html` puts in a page's head for the brand: its colors, for the browser's own
+/// parts, and its icons and manifest. A page that stands alone gets the same files as text,
+/// so they hold plain HTML and nothing for the template engine.
+const COLORS: &str = include_str!("../../assets/views/brand/colors.html");
+const LINKS: &str = include_str!("../../assets/views/brand/links.html");
+
+/// The logo, on a page that stands alone. Four times the 38 pixels that it's drawn in, so
+/// each pixel of the drawing is a whole number of pixels on the page.
+const LOGO: &str = "<h1><picture>\
+    <source srcset=\"/static/brand/m8r-logo-dark.svg\" media=\"(prefers-color-scheme: dark)\">\
+    <img src=\"/static/brand/m8r-logo-light.svg\" alt=\"m8r\" width=\"152\" height=\"168\">\
+    </picture></h1>";
+
+/// The styles of a page that stands alone, which come after the palette: one narrow column,
+/// and what the sign-in page shows.
+const ALONE: &str = "\
+body { max-width: 34rem; margin: 4rem auto; padding: 0 1rem; color: var(--text); \
+background: var(--page); font-family: system-ui, sans-serif; line-height: 1.5; }
+h1 { margin: 0 0 1.5rem; }
+h1 img { display: block; }
+a { color: var(--link); }
+pre { padding: 0.75rem; overflow-x: auto; font: 13px/1.45 ui-monospace, monospace; \
+background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+button { padding: 0.55rem 1rem; font: inherit; color: var(--on-accent); \
+background: var(--accent); border: 1px solid var(--link); border-radius: 5px; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: default; }
+";
+
+/// The stylesheet's palette: its `:root` rule, which names each color.
+fn palette() -> &'static str {
+    let rule = STYLES.find(":root {").map_or("", |at| &STYLES[at..]);
+    rule.find('}').map_or(rule, |end| &rule[..=end])
+}
+
+/// A page that stands alone, with the brand's logo and then `body`, which is HTML. Its styles
+/// are in it, with the stylesheet's palette: whoever gets this page may have no session, and
+/// so can't get the stylesheet. The guard's refusals are such pages. So is the page for a
+/// static file that isn't there, `assets/static/404.html`: a test keeps that file the same
+/// as what this makes.
+#[must_use]
+pub fn alone(body: &str) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>m8r</title>\n{COLORS}{LINKS}<style>\n{palette}\n{ALONE}</style>\n</head>\n\
+         <body>\n{LOGO}\n{body}\n</body>\n</html>\n",
+        palette = palette(),
+    )
+}
+
 /// A time as the pages show it: in the server's time zone.
 #[must_use]
 pub fn time(at: &DateTimeWithTimeZone) -> String {
