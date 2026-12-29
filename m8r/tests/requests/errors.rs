@@ -33,6 +33,11 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             "{page}"
         );
         assert!(page.contains(r#"<a href="/tasks">tasks</a>"#), "{page}");
+        // A subject can be as long as a repo's path, so it's a value that wraps when it's long.
+        for subject in ["scheduler", r#"<a href="/tasks">tasks</a>"#] {
+            let cell = format!(r#"<td><span class="one-line">{subject}</span></td>"#);
+            assert!(page.contains(&cell), "{page}");
+        }
         let open = r#"<span class="status failed">not yet</span>"#;
         assert_eq!(page.matches(open).count(), 2, "{page}");
         assert!(!page.contains("<button"), "{page}");

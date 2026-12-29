@@ -1135,9 +1135,13 @@ project. Building, running and testing m8r need no separate CLI installation.
   card, and one rule of the stylesheet does that for every table: a template adds no class
   for it. A card has no head over it. So give a cell its column's name in `data-label` when
   its value doesn't say what it is (a time, a count, a state): the card shows the name
-  before the value. A table that's no list, such as the consent page's, gives each row a
-  heading (`th scope="row"`) and stays a table. So does a table in what a run printed.
-  `tests/views/lists.rs` names each table and what its cards name.
+  before the value. A cell with the class `nowrap` keeps to one line, whatever its length.
+  So it's for a value whose length has a limit. A value of any length, such as an error's
+  subject, goes in a `span` with the class `one-line`: it keeps to one line while it's
+  short, and wraps when it's long, so the table is no wider than the page. A table that's
+  no list, such as the consent page's, gives each row a heading (`th scope="row"`) and
+  stays a table. So does a table in what a run printed. `tests/views/lists.rs` names each
+  table and what its cards name.
 - **A terminal** is a pseudo-terminal with the login shell under it (`src/terminals.rs`). The
   pty-process crate opens it and makes it the shell's controlling terminal: std and tokio
   open none, and the second step takes `unsafe` code. A task of the pages' process pumps each
