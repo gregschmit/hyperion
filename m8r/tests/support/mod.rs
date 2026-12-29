@@ -267,6 +267,7 @@ impl Sandbox {
             "agent": agent,
             "run_limit": 1,
             "data": self.path("data"),
+            "managed": false,
         })
     }
 }

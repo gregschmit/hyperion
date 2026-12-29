@@ -11,7 +11,7 @@ use m8r::{
     models::{
         errors,
         repos::{self, Changes, Params},
-        runs,
+        runs, settings as record,
     },
 };
 use serial_test::serial;
@@ -89,33 +89,201 @@ fn reads_a_project_from_its_url_or_from_a_remote() {
     }
 }
 
-#[test]
-fn a_clones_path_is_from_the_home_of_m8rs_user() {
-    let home = Path::new("/home/m8r");
-    for path in [
-        "~/git/group/project",
-        "git/group/project",
-        " ~/git/group/project ",
-    ] {
-        assert_eq!(
-            repos::from_home(path, home),
-            Path::new("/home/m8r/git/group/project"),
-            "{path}"
-        );
+#[tokio::test]
+#[serial]
+async fn a_repos_path_is_from_the_repos_dir() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("repos-dir");
+    let shell = sandbox.shell();
+    let clones = sandbox.another_repo("clones");
+    let project = sandbox.another_repo("clones/group/project");
+    let elsewhere = sandbox.another_repo("elsewhere");
+    let set = |repos_dir: &Path| record::Changes {
+        repos_dir: Some(repos_dir.to_string_lossy().into_owned()),
+        ..record::Changes::default()
+    };
+    let settings = record::Model::change(db, None, set(&clones)).await;
+    let settings = settings.unwrap().unwrap();
+
+    // A path with no place of its own is from the repos dir, and it's kept as it's written.
+    let made = repos::Model::create(db, &shell, &params(Path::new("group/project"), "")).await;
+    let made = made.unwrap().unwrap();
+    assert_eq!(made.path, "group/project");
+    assert_eq!(made.dir(&settings), project);
+    // One that says its whole place is there, whatever the repos dir is.
+    let apart = repos::Model::create(db, &shell, &params(&elsewhere, "")).await;
+    let apart = apart.unwrap().unwrap();
+    assert_eq!(apart.dir(&settings), elsewhere);
+
+    // The clone is one repo, whichever way its path is written.
+    for path in ["group/project", "group/project/", "group/../group/project"] {
+        let at = repos::Model::at(db, path).await.unwrap();
+        assert_eq!(at.map(|repo| repo.id), Some(made.id), "{path}");
     }
-    assert_eq!(repos::from_home("~", home), home);
-    // A full path stays, and a `~` that isn't the home's stays a name.
+    let at = repos::Model::at(db, &project.to_string_lossy()).await;
+    assert_eq!(at.unwrap().unwrap().id, made.id);
+    let whole = repos::Model::create(db, &shell, &params(&project, "")).await;
     assert_eq!(
-        repos::from_home("/srv/project", home),
-        Path::new("/srv/project")
+        whole.unwrap().unwrap_err(),
+        "m8r already has that clone: group/project."
     );
+    // What isn't in the repos dir is no repo, and the message says where m8r looked.
+    let missing = repos::Model::create(db, &shell, &params(Path::new("group/other"), "")).await;
     assert_eq!(
-        repos::from_home("~other/x", home),
-        Path::new("/home/m8r/~other/x")
+        missing.unwrap().unwrap_err(),
+        format!(
+            "A repo is a clone that's there, and {} isn't a directory. A path such as \
+             group/project is from the repos dir, {}. One that starts with / or ~ says its whole \
+             place.",
+            clones.join("group/other").display(),
+            clones.display()
+        )
     );
-    // The home is the one of the user that m8r runs as.
-    let own = std::env::home_dir().unwrap();
-    assert_eq!(repos::dir_of("~/git/project"), own.join("git/project"));
+
+    // A change of the repos dir moves no clone. The repo whose path is from it isn't there
+    // then, which is an error until its clone is.
+    repos::Model::check(db, &shell).await.unwrap();
+    assert!(open(db).await.is_empty());
+    let moved = sandbox.another_repo("moved");
+    let settings = record::Model::change(db, None, set(&moved)).await;
+    let settings = settings.unwrap().unwrap();
+    assert_eq!(made.dir(&settings), moved.join("group/project"));
+    assert_eq!(apart.dir(&settings), elsewhere);
+    repos::Model::check(db, &shell).await.unwrap();
+    assert_eq!(
+        open(db).await,
+        [(
+            "repo group/project".to_string(),
+            format!(
+                "The clone isn't there: {} isn't a directory. A run there fails, until you \
+                 clone the repo there or change its path.",
+                moved.join("group/project").display()
+            )
+        )]
+    );
+    sandbox.another_repo("moved/group/project");
+    repos::Model::check(db, &shell).await.unwrap();
+    assert!(open(db).await.is_empty());
+
+    // A repos dir that makes two repos one clone isn't saved: a task's runs go side by side,
+    // and a clone takes one of them.
+    let third = sandbox.another_repo("third/group/project");
+    let whole = repos::Model::create(db, &shell, &params(&third, "")).await;
+    whole.unwrap().unwrap();
+    let same = record::Model::change(db, None, set(&sandbox.path("third"))).await;
+    assert_eq!(
+        same.unwrap().unwrap_err(),
+        format!(
+            "With the repos dir {}, the repos {} and group/project are one clone, and a clone \
+             is one repo. Change or remove one of them first.",
+            sandbox.path("third").display(),
+            third.display()
+        )
+    );
+    let kept = record::Model::get(db).await.unwrap();
+    assert_eq!(kept.repos_dir, moved.to_string_lossy());
+    // The repos dir that it has can be saved again.
+    let again = record::Model::change(db, None, set(&moved)).await;
+    assert_eq!(again.unwrap().unwrap().repos_dir, moved.to_string_lossy());
+    // But not when two repos are one clone with it, as a save that came between could
+    // leave them: m8r looks for each repos dir that it's given, and not only for a new one.
+    let twice = moved.join("group/project");
+    support::repo(db, &twice.to_string_lossy(), "").await;
+    let same = record::Model::change(db, None, set(&moved)).await;
+    assert_eq!(
+        same.unwrap().unwrap_err(),
+        format!(
+            "With the repos dir {}, the repos {} and group/project are one clone, and a clone \
+             is one repo. Change or remove one of them first.",
+            moved.display(),
+            twice.display()
+        )
+    );
+    // Another field has nothing to do with that.
+    let dotfiles = record::Changes {
+        dotfiles_repo: Some("git@git.example.com:you/dotfiles.git".to_string()),
+        ..record::Changes::default()
+    };
+    let other = record::Model::change(db, None, dotfiles).await;
+    assert_eq!(other.unwrap().unwrap().repos_dir, moved.to_string_lossy());
+}
+
+#[tokio::test]
+#[serial]
+async fn saves_that_come_together_keep_a_clone_for_one_repo() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("repos-together");
+    let shell = sandbox.shell();
+    let set = |repos_dir: &Path| record::Changes {
+        repos_dir: Some(repos_dir.to_string_lossy().into_owned()),
+        ..record::Changes::default()
+    };
+    let (old, new) = (sandbox.another_repo("old"), sandbox.another_repo("new"));
+    // Clones, so m8r asks git for the origin of each. This git takes its time, and names
+    // none. The save of a repo looks at the settings and at the other repos before it, and
+    // writes after it.
+    sandbox.another_repo("old/project/.git");
+    sandbox.another_repo("new/project/.git");
+    sandbox.tool("git", "sleep 1");
+    record::Model::change(db, None, set(&old))
+        .await
+        .unwrap()
+        .unwrap();
+
+    // The repos dir changes while git answers. `project` is another directory then, which
+    // m8r never looked at: the repo isn't saved.
+    let project = params(Path::new("project"), "");
+    let (repo, settings) = tokio::join!(
+        repos::Model::create(db, &shell, &project),
+        record::Model::change(db, None, set(&new)),
+    );
+    assert_eq!(settings.unwrap().unwrap().repos_dir, new.to_string_lossy());
+    assert_eq!(
+        repo.unwrap().unwrap_err(),
+        format!(
+            "The repos dir changed while m8r looked at {}. Save the repo again.",
+            old.join("project").display()
+        )
+    );
+    assert!(repos::Model::list(db).await.unwrap().is_empty());
+
+    // Two saves of one clone, which is written in two ways: each looks before the other
+    // writes, and only one of them stays.
+    let whole = params(&new.join("project"), "");
+    let (one, other) = tokio::join!(
+        repos::Model::create(db, &shell, &project),
+        repos::Model::create(db, &shell, &whole),
+    );
+    let (saved, problem) = match (one.unwrap(), other.unwrap()) {
+        (Ok(saved), Err(problem)) | (Err(problem), Ok(saved)) => (saved, problem),
+        (one, other) => panic!(
+            "one of the two is saved, and not {} and {}",
+            one.is_ok(),
+            other.is_ok()
+        ),
+    };
+    assert_eq!(
+        problem,
+        format!("m8r already has that clone: {}.", saved.path)
+    );
+    let repos = repos::Model::list(db).await.unwrap();
+    assert_eq!(repos.len(), 1);
+
+    // A change of the repo is a save too: the repos dir changes while git answers.
+    let again = Changes {
+        url: Some(String::new()),
+        ..Changes::default()
+    };
+    let (repo, settings) = tokio::join!(
+        repos::Model::change(db, &shell, saved.id, again),
+        record::Model::change(db, None, set(&old)),
+    );
+    assert_eq!(settings.unwrap().unwrap().repos_dir, old.to_string_lossy());
+    // A path that says its whole place is the same directory with any repos dir.
+    let stays = saved.path.starts_with('/');
+    assert_eq!(repo.unwrap().is_ok(), stays, "{}", saved.path);
 }
 
 #[tokio::test]
@@ -137,7 +305,14 @@ async fn a_repo_is_a_clone_that_is_there_and_a_project_of_its_own() {
     let nowhere = problem(params(Path::new(" "), "")).await;
     assert!(nowhere.starts_with("Give the repo a path"), "{nowhere}");
     let missing = problem(params(&sandbox.path("no-such-clone"), "")).await;
-    assert!(missing.contains("isn't a directory there"), "{missing}");
+    assert!(
+        missing.starts_with("A repo is a clone that's there, and "),
+        "{missing}"
+    );
+    assert!(
+        missing.contains("no-such-clone isn't a directory."),
+        "{missing}"
+    );
     let no_project = problem(params(&one, "https://git.example.com/project")).await;
     assert!(
         no_project.starts_with("That isn't the URL of a project"),
@@ -149,7 +324,8 @@ async fn a_repo_is_a_clone_that_is_there_and_a_project_of_its_own() {
     let made = repos::Model::create(db, &shell, &params(&one, "git@git.example.com:g/p.git")).await;
     let made = made.unwrap().unwrap();
     assert_eq!(made.url, "https://git.example.com/g/p");
-    assert_eq!(made.dir(), one);
+    let settings = record::Model::get(db).await.unwrap();
+    assert_eq!(made.dir(&settings), one);
 
     // A clone is one repo, however its path is written, and so is a project.
     let again = problem(params(&one.join("../repo"), "")).await;
@@ -333,7 +509,8 @@ async fn a_repo_that_moves_takes_no_error_along() {
         ..Changes::default()
     };
     let changed = repos::Model::change(db, &shell, repo.id, moved).await;
-    assert_eq!(changed.unwrap().unwrap().dir(), new);
+    let settings = record::Model::get(db).await.unwrap();
+    assert_eq!(changed.unwrap().unwrap().dir(&settings), new);
     let left: Vec<String> = open(db).await.into_iter().map(|error| error.0).collect();
     assert_eq!(left, ["repo /elsewhere"]);
 }

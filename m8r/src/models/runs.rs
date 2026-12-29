@@ -93,6 +93,18 @@ impl Model {
         Ok(run.is_some_and(|run| run.status == Status::Running.as_str()))
     }
 
+    /// The runs that are marked as in progress, oldest first.
+    ///
+    /// # Errors
+    /// When the query fails.
+    pub async fn running(db: &DatabaseConnection) -> ModelResult<Vec<Self>> {
+        Ok(Entity::find()
+            .filter(Column::Status.eq(Status::Running.as_str()))
+            .order_by_asc(Column::Id)
+            .all(db)
+            .await?)
+    }
+
     /// Queue a run of `task` in each of `repos`, which are its own, and give them back.
     /// Where one already waits, that's the one.
     ///
@@ -205,7 +217,7 @@ impl Model {
 
 impl ActiveModel {
     /// What the history keeps of the run's task and of its repo, which can change or go:
-    /// the task's name and command, and the path of the repo's clone.
+    /// the task's name and command, and the repo's path.
     fn copy(&mut self, task: &tasks::Model, repo: &repos::Model) {
         self.name = Set(task.name.clone());
         self.command = Set(task.command.clone());

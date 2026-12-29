@@ -1,14 +1,15 @@
 use async_trait::async_trait;
+use axum::Router as AxumRouter;
 use loco_rs::{
     app::{AppContext, Hooks, Initializer},
     bgworker::Queue,
-    boot::{create_app, BootResult, StartMode},
+    boot::{create_app, BootResult, ServeParams, StartMode},
     config::Config,
     controller::AppRoutes,
     db::truncate_table,
     environment::Environment,
     task::Tasks,
-    Result,
+    Error, Result,
 };
 use migration::Migrator;
 use std::path::Path;
@@ -16,9 +17,10 @@ use std::path::Path;
 use crate::{
     controllers, initializers,
     models::{
-        artifacts, dashboards, errors, passkeys, repos, runs, task_repos, tokens, used_links,
-        watchlist_items,
+        artifacts, dashboards, errors, passkeys, repos, runs, settings as record, task_repos,
+        tokens, used_links, watchlist_items,
     },
+    restart::Restart,
     tasks,
 };
 
@@ -56,6 +58,18 @@ impl Hooks for App {
         Ok(ctx)
     }
 
+    async fn before_run(ctx: &AppContext) -> Result<()> {
+        ctx.shared_store.insert(Restart::default());
+        // After the migrations, and only in the pages' process: a tick never comes here.
+        record::start(ctx).await
+    }
+
+    async fn serve(app: AxumRouter, ctx: &AppContext, params: &ServeParams) -> Result<()> {
+        let restart = ctx.shared_store.get::<Restart>();
+        let restart = restart.ok_or_else(|| Error::string("m8r has no way to restart"))?;
+        restart.serve::<Self>(app, ctx, params).await
+    }
+
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
         Ok(vec![
             Box::new(initializers::view_engine::ViewEngineInitializer),
@@ -73,11 +87,13 @@ impl Hooks for App {
             .add_route(controllers::watchlist::routes())
             .add_route(controllers::tasks::routes())
             .add_route(controllers::repos::routes())
+            .add_route(controllers::settings::routes())
             .add_route(controllers::errors::routes())
             .add_route(controllers::api::watchlist_items::routes())
             .add_route(controllers::api::repos::routes())
             .add_route(controllers::api::tasks::routes())
             .add_route(controllers::api::runs::routes())
+            .add_route(controllers::api::settings::routes())
             .add_route(controllers::mcp::routes(ctx))
     }
 
@@ -111,6 +127,8 @@ impl Hooks for App {
         truncate_table(&ctx.db, tokens::Entity).await?;
         truncate_table(&ctx.db, used_links::Entity).await?;
         truncate_table(&ctx.db, errors::Entity).await?;
+        // The settings record is one row, which is always there.
+        record::Model::reset(&ctx.db).await?;
         Ok(())
     }
 

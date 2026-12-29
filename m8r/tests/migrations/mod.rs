@@ -2,13 +2,14 @@
 
 use std::{
     fs,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
 use loco_rs::prelude::*;
 use m8r::{
     models::{
-        errors, repos, runs, task_repos, tasks, tokens,
+        errors, repos, runs, settings as record, task_repos, tasks, tokens,
         watchlist_items::{self, Filter},
     },
     prompts::Context,
@@ -153,7 +154,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
             review.max_items,
             in_repos[0].path.as_str()
         ),
-        ("review", 5, "~/git/rxg")
+        ("review", 5, "rxg")
     );
     // Its times are in the column that says what they are.
     assert_eq!(review.when, "every weekday at 06:00");
@@ -178,7 +179,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert!(ids(&db, "configurations").await.is_err());
     let open = errors::Model::open(&db).await.unwrap();
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].subject, "task 1 in ~/git/rxg");
+    assert_eq!(open[0].subject, "task 1 in rxg");
     let kept = errors::Model::list(&db, 10).await.unwrap();
     assert_eq!(kept.len(), 2);
     assert_eq!(kept[1].subject, "configuration");
@@ -338,6 +339,19 @@ async fn a_new_database_starts_with_no_repos() {
 
     assert!(repos::Model::list(&db).await.unwrap().is_empty());
     assert!(tasks::Model::list(&db).await.unwrap().is_empty());
+    // The settings record is there from the start: one row, which says nothing yet.
+    let settings = record::Model::get(&db).await.unwrap();
+    assert_eq!(
+        (
+            settings.username.as_str(),
+            settings.dotfiles_repo.as_str(),
+            settings.repos_dir.as_str(),
+            settings.ssh_public_key.as_str(),
+            settings.ssh_private_key.as_str(),
+        ),
+        ("", "", "~/git", "", "")
+    );
+    assert_eq!(ids(&db, "settings").await.unwrap(), 1);
     // A migration that can't be taken back says so.
     let back = Migrator::down(&db, Some(5)).await;
     assert!(back
@@ -559,7 +573,8 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
             )
         })
         .collect();
-    let both = vec!["~/git/m8r", "~/git/rxg"];
+    // A repo's path is from the repos dir, which is where the clones were.
+    let both = vec!["m8r", "rxg"];
     assert_eq!(
         read,
         [
@@ -642,8 +657,8 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
     assert_eq!(
         read,
         [
-            (errors::task(1, "~/git/rxg"), true, Some(2)),
-            (errors::task(2, "~/git/m8r"), false, None),
+            (errors::task(1, "rxg"), true, Some(2)),
+            (errors::task(2, "m8r"), false, None),
             (errors::TASKS.to_string(), false, None),
             (errors::TASKS.to_string(), true, None),
             (errors::SCHEDULER.to_string(), true, None),
@@ -735,4 +750,374 @@ async fn schedules_become_tasks_and_every_row_stays() {
     let (bare, in_repos) = tasks::Model::find(&db, 3).await.unwrap();
     assert_eq!((bare.name.as_str(), bare.when.as_str()), ("bare", ""));
     assert!(in_repos.is_empty());
+}
+
+/// What a database holds just before a repo's path is one from the repos dir: repos whose
+/// paths are written in each way, runs in them and one whose repo is gone, and errors about
+/// them, open and cleared. Repo 7 gets the path that repo 8 has, and error 8 the subject that
+/// error 9 has. Errors 10 and 11 are about one clone, and so are 12 and 13. The directories
+/// of repos 13 and 14 have a space first in their names. Repos 15 and 16 have one slash more
+/// after `~`, which made full paths of them.
+const BEFORE_REPOS_DIR: &str = r#"
+    INSERT INTO repos (path, url) VALUES
+      ('~/git/rgnets/rxg', 'https://git.example.com/rgnets/rxg'),
+      ('~/git/rgnets/infrastructure', 'https://git.example.com/rgnets/infrastructure'),
+      ('git/group/project', ''),
+      ('~/elsewhere/clone', ''),
+      ('bare/clone', ''),
+      ('/srv/full', ''),
+      ('~/git/git/x', ''),
+      ('git/x', ''),
+      ('~/git', ''),
+      ('~other/x', ''),
+      ('~/git//double', ''),
+      ('~/git/~x', ''),
+      ('~/git/ spaced', ''),
+      ('git/ spaced too', ''),
+      ('~//srv/twice', ''),
+      ('~//git/thrice', '');
+    INSERT INTO schedules (name, category, action, max_items, "when", enabled, command, prompt)
+    VALUES
+      ('review', '', 'all', 0, 'every day at 06:00', TRUE, 'cat', ''),
+      ('triage', '', 'all', 0, 'every day at 07:00', TRUE, 'cat', '');
+    INSERT INTO schedule_repos (schedule_id, repo_id) VALUES (1, 1), (1, 3), (2, 5), (2, 8);
+    INSERT INTO runs (name, repo, command, status, schedule_id, repo_id) VALUES
+      ('review', '~/git/rgnets/rxg', 'cat', 'done', 1, 1),
+      ('review', 'git/group/project', 'cat', 'failed', 1, 3),
+      ('triage', 'bare/clone', 'cat', 'done', 2, 5),
+      ('triage', 'git/x', 'cat', 'queued', 2, 8),
+      ('triage', '/srv/full', 'cat', 'done', NULL, 6),
+      ('removed', '~/git/gone', 'cat', 'done', NULL, NULL);
+    INSERT INTO errors (subject, message, cleared_at) VALUES
+      ('repo ~/git/rgnets/rxg', 'The clone wasn''t there.', CURRENT_TIMESTAMP),
+      ('repo ~/git/rgnets/rxg', 'The clone wasn''t there again.', CURRENT_TIMESTAMP),
+      ('repo ~/git/rgnets/rxg', 'The clone isn''t there.', NULL),
+      ('schedule 1 in ~/git/rgnets/rxg', 'Run 1 (review) failed.', NULL),
+      ('schedule 2 in git/group/project', 'Run 2 (triage) failed.', CURRENT_TIMESTAMP),
+      ('repo bare/clone', 'The clone isn''t there.', NULL),
+      ('repo /srv/full', 'The clone isn''t there.', NULL),
+      ('repo ~/git/git/x', 'The clone isn''t there.', NULL),
+      ('repo git/x', 'The clone isn''t there.', NULL),
+      ('repo git/group/project', 'The older one.', NULL),
+      ('repo ~/git/group/project', 'The newer one.', NULL),
+      ('schedule 1 in git/group/project', 'The older one.', NULL),
+      ('schedule 1 in ~/git/group/project', 'The newer one.', NULL),
+      ('scheduler', 'The scheduler isn''t running.', NULL),
+      ('gh', 'm8r finds no such command.', NULL),
+      ('repository ~/git/rxg', 'Another word.', NULL),
+      ('schedule one in ~/git/rxg', 'No id.', NULL);"#;
+
+/// The directory of a repo's path before the repos dir: a path was from the home.
+fn dir_from_home(path: &str, home: &Path) -> PathBuf {
+    let inside = path
+        .strip_prefix("~/")
+        .or_else(|| (path == "~").then_some(""))
+        .unwrap_or(path);
+    home.join(inside)
+}
+
+/// The repos' paths, in the order of their ids.
+async fn paths(db: &DatabaseConnection) -> Vec<String> {
+    texts(db, "SELECT repos.path FROM repos ORDER BY repos.id").await
+}
+
+/// Each error's subject, with `open` or `cleared`, in the order of their ids.
+async fn subjects(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT errors.subject || CASE WHEN errors.cleared_at IS NULL THEN ' (open)'
+                                       ELSE ' (cleared)' END
+           FROM errors ORDER BY errors.id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
+    let db = empty("before-repos-dir").await;
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(BEFORE_REPOS_DIR).await.unwrap();
+    let home = Path::new("/home/m8r");
+    let held = paths(&db).await;
+    let were: Vec<PathBuf> = held.iter().map(|path| dir_from_home(path, home)).collect();
+
+    Migrator::up(&db, None).await.unwrap();
+
+    // What was in `~/git` is written from there. Another path from the home says so, and a
+    // path that said its whole place stays.
+    let from_repos_dir = [
+        "rgnets/rxg",
+        "rgnets/infrastructure",
+        "group/project",
+        "~/elsewhere/clone",
+        "~/bare/clone",
+        "/srv/full",
+        "git/x",
+        "x",
+        "~/git",
+        "~other/x",
+        "double",
+        "~/git/~x",
+        // A name's own first space isn't a space around a path: the path says it whole.
+        "~/git/ spaced",
+        "~/git/ spaced too",
+        // What followed `~/` was a full path, and that was the clone. It isn't in the home.
+        "/srv/twice",
+        "/git/thrice",
+    ];
+    assert_eq!(paths(&db).await, from_repos_dir);
+    // Every repo's clone is in the directory where it was.
+    let settings = record::Model::get(&db).await.unwrap();
+    assert_eq!(settings.repos_dir, "~/git");
+    let are = |paths: Vec<String>| -> Vec<PathBuf> {
+        let dir = |path: &String| record::dir_of(&settings.repos_dir, path, home);
+        paths.iter().map(dir).collect()
+    };
+    assert_eq!(are(paths(&db).await), were);
+    assert_eq!(were[0], Path::new("/home/m8r/git/rgnets/rxg"));
+    assert_eq!(were[4], Path::new("/home/m8r/bare/clone"));
+    assert_eq!(were[6], Path::new("/home/m8r/git/git/x"));
+    assert_eq!(were[14], Path::new("/srv/twice"));
+    // The models read them, and a task has its repos.
+    let listed = tasks::Model::list(&db).await.unwrap();
+    let in_repos: Vec<Vec<&str>> = listed
+        .iter()
+        .map(|(_, repos)| repos.iter().map(|repo| repo.path.as_str()).collect())
+        .collect();
+    assert_eq!(
+        in_repos,
+        [["group/project", "rgnets/rxg"], ["x", "~/bare/clone"]]
+    );
+
+    // A run names its repo as the repo does now, and so does the run of a repo that's gone.
+    let of_runs = "SELECT runs.repo FROM runs ORDER BY runs.id";
+    assert_eq!(
+        texts(&db, of_runs).await,
+        [
+            "rgnets/rxg",
+            "group/project",
+            "~/bare/clone",
+            "x",
+            "/srv/full",
+            "gone"
+        ]
+    );
+    let other = "SELECT runs.repo FROM runs JOIN repos ON repos.id = runs.repo_id
+                  WHERE runs.repo <> repos.path";
+    assert_eq!(texts(&db, other).await, [""; 0]);
+
+    // So does an error's subject, open or cleared. Two open errors about one clone have one
+    // subject now, which has one open error: the newer one. Another subject stays.
+    let about_repos_dir = [
+        "repo rgnets/rxg (cleared)",
+        "repo rgnets/rxg (cleared)",
+        "repo rgnets/rxg (open)",
+        "task 1 in rgnets/rxg (open)",
+        "task 2 in group/project (cleared)",
+        "repo ~/bare/clone (open)",
+        "repo /srv/full (open)",
+        "repo git/x (open)",
+        "repo x (open)",
+        "repo group/project (cleared)",
+        "repo group/project (open)",
+        "task 1 in group/project (cleared)",
+        "task 1 in group/project (open)",
+        "scheduler (open)",
+        "gh (open)",
+        "repository ~/git/rxg (open)",
+        "task one in ~/git/rxg (open)",
+    ];
+    assert_eq!(subjects(&db).await, about_repos_dir);
+    // The error that the migration cleared is one that m8r reads as cleared.
+    let over = errors::Entity::find_by_id(10).one(&db).await.unwrap();
+    assert!(over.unwrap().cleared_at.is_some());
+    // m8r raises and clears them by the subjects that they have now.
+    assert_eq!(
+        about_repos_dir[2],
+        format!("{} (open)", errors::repo("rgnets/rxg"))
+    );
+    assert_eq!(
+        about_repos_dir[3],
+        format!("{} (open)", errors::task(1, "rgnets/rxg"))
+    );
+    errors::Model::clear_repo(&db, "rgnets/rxg").await.unwrap();
+    let open = errors::Model::open(&db).await.unwrap();
+    let cleared = |subject: &str| !open.iter().any(|error| error.subject == subject);
+    assert!(cleared("repo rgnets/rxg") && cleared("task 1 in rgnets/rxg"));
+    assert!(!cleared("task 1 in group/project"));
+
+    // Back: a path is from the home again, or says its whole place, and it's the same
+    // directory. The record goes.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    let back = paths(&db).await;
+    assert_eq!(
+        back,
+        [
+            "~/git/rgnets/rxg",
+            "~/git/rgnets/infrastructure",
+            "~/git/group/project",
+            "~/elsewhere/clone",
+            "~/bare/clone",
+            "/srv/full",
+            "~/git/git/x",
+            "~/git/x",
+            "~/git",
+            "~other/x",
+            "~/git/double",
+            "~/git/~x",
+            "~/git/ spaced",
+            "~/git/ spaced too",
+            "/srv/twice",
+            "/git/thrice",
+        ]
+    );
+    let back: Vec<PathBuf> = back.iter().map(|path| dir_from_home(path, home)).collect();
+    assert_eq!(back, were);
+    assert!(ids(&db, "settings").await.is_err());
+    assert_eq!(
+        texts(&db, of_runs).await,
+        [
+            "~/git/rgnets/rxg",
+            "~/git/group/project",
+            "~/bare/clone",
+            "~/git/x",
+            "/srv/full",
+            "~/git/gone"
+        ]
+    );
+    assert_eq!(
+        subjects(&db).await,
+        [
+            "repo ~/git/rgnets/rxg (cleared)",
+            "repo ~/git/rgnets/rxg (cleared)",
+            "repo ~/git/rgnets/rxg (cleared)",
+            "schedule 1 in ~/git/rgnets/rxg (cleared)",
+            "schedule 2 in ~/git/group/project (cleared)",
+            "repo ~/bare/clone (open)",
+            "repo /srv/full (open)",
+            "repo ~/git/git/x (open)",
+            "repo ~/git/x (open)",
+            "repo ~/git/group/project (cleared)",
+            "repo ~/git/group/project (open)",
+            "schedule 1 in ~/git/group/project (cleared)",
+            "schedule 1 in ~/git/group/project (open)",
+            "scheduler (open)",
+            "gh (open)",
+            "repository ~/git/rxg (open)",
+            "schedule one in ~/git/rxg (open)",
+        ]
+    );
+
+    // And forward again: the same paths, and the record is new.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(paths(&db).await, from_repos_dir);
+    assert_eq!(are(paths(&db).await), were);
+    assert_eq!(record::Model::get(&db).await.unwrap().repos_dir, "~/git");
+}
+
+#[tokio::test]
+async fn going_back_writes_a_path_from_where_the_repos_dir_is() {
+    let db = empty("repos-dir-moved").await;
+    Migrator::up(&db, Some(11)).await.unwrap();
+    db.execute_unprepared(
+        "INSERT INTO repos (path, url) VALUES ('~/git/rgnets/rxg', ''), ('~/elsewhere/clone', '');
+         INSERT INTO runs (name, repo, command, status) VALUES ('review', '~/git/rgnets/rxg', 'cat', 'done');
+         INSERT INTO errors (subject, message) VALUES ('repo ~/git/rgnets/rxg', 'The clone isn''t there.');",
+    )
+    .await
+    .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(paths(&db).await, ["rgnets/rxg", "~/elsewhere/clone"]);
+
+    // The clones moved, and the record says where they are.
+    let moved = record::Changes {
+        repos_dir: Some("/srv/clones/".to_string()),
+        ..record::Changes::default()
+    };
+    let changed = record::Model::change(&db, None, moved).await;
+    assert_eq!(changed.unwrap().unwrap().repos_dir, "/srv/clones/");
+
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(
+        paths(&db).await,
+        ["/srv/clones/rgnets/rxg", "~/elsewhere/clone"]
+    );
+    assert_eq!(
+        texts(&db, "SELECT runs.repo FROM runs").await,
+        ["/srv/clones/rgnets/rxg"]
+    );
+    assert_eq!(subjects(&db).await, ["repo /srv/clones/rgnets/rxg (open)"]);
+}
+
+#[tokio::test]
+async fn going_back_keeps_a_clone_in_the_home_whose_place_has_one_slash_more() {
+    let db = empty("repos-dir-one-slash-more").await;
+    Migrator::up(&db, None).await.unwrap();
+    // Two repos as this release holds them: one from the repos dir, and one that says its
+    // whole place. Each place has one slash more after `~`, and is in the home all the same.
+    db.execute_unprepared(
+        "INSERT INTO repos (path, url) VALUES ('group/project', ''), ('~//elsewhere/clone', '')",
+    )
+    .await
+    .unwrap();
+    let moved = record::Changes {
+        repos_dir: Some("~//srv/clones".to_string()),
+        ..record::Changes::default()
+    };
+    let changed = record::Model::change(&db, None, moved).await;
+    let repos_dir = changed.unwrap().unwrap().repos_dir;
+    let home = Path::new("/home/m8r");
+    let now: Vec<PathBuf> = paths(&db)
+        .await
+        .iter()
+        .map(|path| record::dir_of(&repos_dir, path, home))
+        .collect();
+    assert_eq!(
+        now,
+        [
+            home.join("srv/clones/group/project"),
+            home.join("elsewhere/clone")
+        ]
+    );
+
+    Migrator::down(&db, Some(1)).await.unwrap();
+    // The release before takes what follows `~/` as it is, so one more slash there is a
+    // full path, out of the home. Each path is written with one, and names the directory
+    // that it did.
+    let back = paths(&db).await;
+    assert_eq!(back, ["~/srv/clones/group/project", "~/elsewhere/clone"]);
+    let before: Vec<PathBuf> = back.iter().map(|path| dir_from_home(path, home)).collect();
+    assert_eq!(before, now);
+}
+
+#[tokio::test]
+async fn two_repos_that_are_one_clone_stop_the_update() {
+    let db = empty("one-clone-twice").await;
+    Migrator::up(&db, Some(11)).await.unwrap();
+    // No form saves this: the two paths name one directory.
+    db.execute_unprepared(
+        "INSERT INTO repos (path, url) VALUES ('~/git/rxg', ''), ('~/git/m8r', ''), ('git/rxg', '')",
+    )
+    .await
+    .unwrap();
+
+    let stopped = Migrator::up(&db, None).await.unwrap_err().to_string();
+    assert!(
+        stopped.contains(
+            "The repos \"~/git/rxg\" and \"git/rxg\" are one clone, and a clone is one repo. \
+             Remove one of them, and then update again."
+        ),
+        "{stopped}"
+    );
+    // Nothing changed: the tables have the names from before, and the paths are as they were.
+    assert_eq!(ids(&db, "schedules").await.unwrap(), 0);
+    assert!(ids(&db, "settings").await.is_err());
+    assert_eq!(paths(&db).await, ["~/git/rxg", "~/git/m8r", "git/rxg"]);
+
+    // With one of them gone, the update goes through.
+    db.execute_unprepared("DELETE FROM repos WHERE repos.id = 3")
+        .await
+        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(paths(&db).await, ["rxg", "m8r"]);
 }

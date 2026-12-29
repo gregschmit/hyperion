@@ -9,6 +9,7 @@ use crate::models::Checked;
 
 pub mod repos;
 pub mod runs;
+pub mod settings;
 pub mod tasks;
 pub mod watchlist_items;
 

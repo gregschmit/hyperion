@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Settings · m8r{% endblock title %}
+{% block content %}
+{% include "settings/tabs.html" %}
+<p class="muted">Who m8r is on this host: the account that it runs as, and where that account
+  keeps its clones.{% if not settings.managed %} m8r doesn't manage the account here
+  (<code>M8R_MANAGED</code> is off). It keeps what you say, renames no account and makes no SSH
+  key.{% endif %}</p>
+
+{% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
+<form method="post" action="/settings">
+  <label for="username">Username <small>the name of the account that m8r runs as</small></label>
+  <input type="text" id="username" name="username" class="mono" value="{{ form.username }}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
+  {% if settings.managed %}
+  <p class="muted" id="username-now">In use now: <code>{{ settings.username_now }}</code>.
+    {% if settings.username != settings.username_now %}At the next start:
+    <code>{{ settings.username }}</code>. Restart m8r to make the change: the account then gets
+    the new name, and its home moves with it.{% else %}A change takes effect at the next start
+    of m8r: the account then gets the new name, and its home moves with it.{% endif %}</p>
+  {% endif %}
+
+  <label for="dotfiles_repo">Dotfiles repo <small>the account's dotfiles, as <code>git clone</code>
+    takes them. m8r keeps this, and clones nothing.</small></label>
+  <input type="text" id="dotfiles_repo" name="dotfiles_repo" class="wide mono" value="{{ form.dotfiles_repo }}" placeholder="git@git.example.com:you/dotfiles.git" autocomplete="off" autocapitalize="none" spellcheck="false">
+
+  <label for="repos_dir">Repos dir <small>where the clones are. A repo's path is from here,
+    unless it starts with <code>/</code> or <code>~</code>. A change moves no clone: move the
+    clones too, or a repo's directory is missing and its runs fail.</small></label>
+  <input type="text" id="repos_dir" name="repos_dir" class="mono" value="{{ form.repos_dir }}" placeholder="~/git" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+
+  <p><button class="primary">Save</button></p>
+</form>
+
+<h2>SSH public key</h2>
+{% if settings.ssh_public_key %}
+<p class="muted">The key that m8r's account shows to a forge. Add it to your account on each
+  forge that m8r clones from or pushes to: on GitHub in Settings, under "SSH and GPG keys", and
+  on GitLab in Preferences, under "SSH Keys". The private key stays in m8r.</p>
+<textarea id="ssh_public_key" rows="4" readonly aria-label="SSH public key">{{ settings.ssh_public_key }}</textarea>
+<p><button type="button" id="copy-key">Copy</button>
+  <span class="muted copied" role="status" hidden>Copied to the clipboard.</span></p>
+<script>
+  {
+    // "Copy" puts the key on the clipboard, and a click in the key selects all of it.
+    const key = document.getElementById('ssh_public_key');
+    key.addEventListener('focus', () => key.select());
+    document.getElementById('copy-key').addEventListener('click', () => {
+      // A page that isn't on HTTPS has no clipboard. The key is selected then, to copy by hand.
+      key.focus();
+      navigator.clipboard?.writeText(key.value)?.then(() => {
+        document.querySelector('.copied').hidden = false;
+      });
+    });
+  }
+</script>
+{% else %}
+<p class="muted">m8r has no SSH key here. It makes one at its start where it manages its
+  account.</p>
+{% endif %}
+
+{% if settings.managed %}
+<h2>Restart</h2>
+<p class="muted">m8r ends cleanly and starts again, which takes some seconds. It refuses while a
+  run is in progress, because a restart would end the run.</p>
+<form method="post" action="/settings/restart" onsubmit="return confirm('Restart m8r now?')">
+  <button>Restart m8r</button>
+</form>
+{% endif %}
+{% endblock content %}

@@ -116,7 +116,10 @@ pub const VARIABLES: [(&str, &str); 8] = [
         "Items in the run's repo matching the category and action, one per line. Pending items \
          come first, in priority order. Max items limits this list.",
     ),
-    ("{{ repo }}", "The run's repo: the path of its clone."),
+    (
+        "{{ repo }}",
+        "The run's repo: its path, as the Repos page has it. The run starts in its clone.",
+    ),
     (
         "{{ repo_url }}",
         "The repo's project on its forge. Blank if m8r doesn't know it.",

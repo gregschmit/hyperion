@@ -1,8 +1,10 @@
+mod account;
 mod follow;
 mod migrations;
 mod models;
 mod prompts;
 mod requests;
+mod restart;
 mod stream;
 mod support;
 mod tasks;

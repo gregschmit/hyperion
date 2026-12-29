@@ -17,6 +17,10 @@ pub struct Settings {
     pub run_limit: u64,
     /// Where the locks go, and what a run prints while it's in progress.
     pub data: PathBuf,
+    /// Whether the account that m8r runs as is m8r's own to manage: true in the container,
+    /// and nowhere else. Only then does m8r write outside `data` (see
+    /// `models::settings::Managed`).
+    pub managed: bool,
 }
 
 impl Settings {

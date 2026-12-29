@@ -128,8 +128,7 @@ pub struct Params {
     /// How many items a run gets at most: items with an action come first.
     /// 0: all of them.
     pub max_items: u32,
-    /// The repos that the runs start in, one run in each: the paths of their clones, as m8r
-    /// has them.
+    /// The repos that the runs start in, one run in each: the repos' paths, as m8r has them.
     pub repos: Lines,
     /// When it runs: hron expressions, or five-field cron expressions. It runs at each one's
     /// times. Blank: it runs only when asked.

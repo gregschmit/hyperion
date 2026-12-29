@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Restarting · m8r{% endblock title %}
+{% block content %}
+{% include "settings/tabs.html" %}
+<p role="status">m8r is restarting, which takes some seconds. This page opens
+  <a href="/settings">Settings</a> again when m8r answers.</p>
+<script>
+  {
+    // m8r is away for a moment. Ask until it answers, and then show its settings.
+    const back = async () => {
+      try {
+        const answer = await fetch('/settings', { cache: 'no-store' });
+        // 401: the session ended while m8r was away, and Settings asks to sign in.
+        if (answer.ok || answer.status === 401) {
+          location.replace('/settings');
+          return;
+        }
+      } catch {
+        // Not yet.
+      }
+      setTimeout(back, 1000);
+    };
+    setTimeout(back, 2000);
+  }
+</script>
+{% endblock content %}

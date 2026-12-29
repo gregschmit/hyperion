@@ -326,8 +326,9 @@ async fn repos_are_listed_added_changed_and_removed() {
             (
                 json!({ "path": format!("{here}/no-such-clone") }),
                 format!(
-                    "A repo is a clone in the home of m8r's user, such as ~/git/group/project, \
-                     and \"{here}/no-such-clone\" isn't a directory there."
+                    "A repo is a clone that's there, and {here}/no-such-clone isn't a directory. \
+                     A path such as group/project is from the repos dir, ~/git. One that starts \
+                     with / or ~ says its whole place."
                 ),
             ),
             (

@@ -1,0 +1,8 @@
+{# The row of tabs under Settings. `tabs` is the list (see `views::settings_page`): each tab has
+   a name, an href, and whether it's the page that shows. #}
+<h1>Settings</h1>
+<nav class="tabs" aria-label="Settings">
+  {% for tab in tabs %}
+  <a href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.name }}</a>
+  {% endfor %}
+</nav>

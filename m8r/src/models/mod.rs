@@ -5,6 +5,7 @@ pub mod errors;
 pub mod passkeys;
 pub mod repos;
 pub mod runs;
+pub mod settings;
 pub mod task_repos;
 pub mod tasks;
 pub mod tokens;

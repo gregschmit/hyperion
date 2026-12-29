@@ -333,8 +333,9 @@ async fn each_page_names_the_brands_files() {
             "/tasks",
             "/tasks/new",
             "/repos",
-            "/errors",
+            "/settings",
             "/passkeys",
+            "/errors",
         ] {
             let res = request.get(path).await;
             assert_eq!(res.status_code(), 200, "{path}");

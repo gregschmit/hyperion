@@ -2,16 +2,18 @@
 {% block title %}Repos · m8r{% endblock title %}
 {% block content %}
 <h1>Repos</h1>
-<p class="muted">The repos that m8r works in. A repo is a clone in the home of m8r's user, at its
-  path, and the project on its forge, at its URL. A task runs in repos, and a watchlist item
-  is in the repo whose project its own URL names.</p>
-<p class="muted">Clone a repo as the <code>m8r</code> user, and then add it here by its path.
-  Leave the URL blank, and m8r reads it from the clone's <code>origin</code>. A repo with no
-  URL takes no watchlist items.</p>
+<p class="muted">The repos that m8r works in. A repo is a clone, at its path, and the project on
+  its forge, at its URL. A task runs in repos, and a watchlist item is in the repo whose
+  project its own URL names.</p>
+<p class="muted">Clone a repo as the account that m8r runs as, and then add it here by its
+  path. A path is from the repos dir, <a href="/settings"><span class="mono">{{ repos_dir }}</span></a>,
+  unless it starts with <code>/</code> or <code>~</code>: <code>group/project</code>, or
+  <code>/srv/project</code>. Leave the URL blank, and m8r reads it from the clone's
+  <code>origin</code>. A repo with no URL takes no watchlist items.</p>
 
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
 <form class="row" method="post" action="/repos">
-  <input type="text" name="path" class="mono" value="{{ form.path }}" placeholder="~/git/group/project" aria-label="Path" required>
+  <input type="text" name="path" class="mono" value="{{ form.path }}" placeholder="group/project" aria-label="Path" required>
   <input type="text" name="url" value="{{ form.url }}" placeholder="https://git.example.com/group/project, or blank" aria-label="URL">
   <button class="primary">Add</button>
 </form>

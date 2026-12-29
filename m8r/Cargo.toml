@@ -23,6 +23,7 @@ tokio = { version = "1.45", default-features = false, features = [
   "macros",
   "process",
   "signal",
+  "sync",
   "time",
   "io-util",
   "net",

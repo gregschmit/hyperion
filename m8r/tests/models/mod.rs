@@ -4,6 +4,7 @@ mod errors;
 mod passkeys;
 mod repos;
 mod runs;
+mod settings;
 mod tasks;
 mod tokens;
 mod used_links;

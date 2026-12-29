@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Passkeys · m8r{% endblock title %}
 {% block content %}
-<h1>Passkeys</h1>
+{% include "settings/tabs.html" %}
 <p>Follow the prompts on your device or in your password manager to verify your identity.
   When registration succeeds, the passkey appears below.
   You can always get a new access link with <code>m8r task link</code>.</p>

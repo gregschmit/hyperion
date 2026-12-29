@@ -75,6 +75,18 @@ CREATE TABLE "runs" (
 );
 CREATE INDEX "idx_runs_status" ON "runs" ("status");
 
+CREATE TABLE "settings" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "username" varchar NOT NULL DEFAULT '',
+  "dotfiles_repo" varchar NOT NULL DEFAULT '',
+  "repos_dir" varchar NOT NULL DEFAULT '~/git',
+  "ssh_public_key" varchar NOT NULL DEFAULT '',
+  "ssh_private_key" text NOT NULL DEFAULT '',
+  CHECK (id = 1)
+);
+
 CREATE TABLE "task_repos" (
   "task_id" integer NOT NULL,
   "repo_id" integer NOT NULL,

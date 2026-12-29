@@ -4,6 +4,7 @@ pub mod follow;
 pub mod initializers;
 pub mod models;
 pub mod prompts;
+pub mod restart;
 pub mod settings;
 pub mod stream;
 pub mod tasks;

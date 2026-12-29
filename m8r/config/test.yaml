@@ -48,3 +48,5 @@ settings:
   agent: cat
   run_limit: 1
   data: target/test-data
+  # The tests' account is the developer's. A test that needs `managed` gives m8r a home.
+  managed: false

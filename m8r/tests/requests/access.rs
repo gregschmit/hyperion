@@ -350,6 +350,7 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             ("/tasks", false, false),
             ("/tasks/new", false, false),
             ("/repos", false, false),
+            ("/settings", false, false),
             ("/errors", false, false),
         ] {
             let expected = |covered: bool| if covered { 200 } else { 403 };

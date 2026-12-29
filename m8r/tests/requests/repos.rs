@@ -29,7 +29,10 @@ async fn repos_are_added_changed_and_removed() {
             .await;
         assert_eq!(res.status_code(), 200);
         let page = res.text();
-        assert!(page.contains("isn&#39;t a directory there"), "{page}");
+        assert!(
+            page.contains("isn&#39;t a directory. A path such as"),
+            "{page}"
+        );
         assert!(page.contains(r#"value="~/no/such/clone""#), "{page}");
         assert!(
             page.contains(r#"value="https://git.example.com/g/p""#),

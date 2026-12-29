@@ -104,12 +104,12 @@ async fn index(
         "added": views::time(&key.created_at),
         "last_used": key.last_used_at.as_ref().map(views::time).unwrap_or_else(|| "Never".into()),
     })).collect::<Vec<_>>();
-    views::page(
+    views::settings_page(
         &v,
         &ctx,
         &caller,
         "passkeys/index.html",
-        "passkeys",
+        "/passkeys",
         json!({ "passkeys": passkeys }),
     )
     .await

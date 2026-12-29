@@ -6,6 +6,7 @@ pub use super::errors::Entity as Errors;
 pub use super::passkeys::Entity as Passkeys;
 pub use super::repos::Entity as Repos;
 pub use super::runs::Entity as Runs;
+pub use super::settings::Entity as Settings;
 pub use super::task_repos::Entity as TaskRepos;
 pub use super::tasks::Entity as Tasks;
 pub use super::tokens::Entity as Tokens;

@@ -7,7 +7,7 @@ use crate::{
     initializers::access::Caller,
     models::{
         repos::{Model, Params},
-        Checked,
+        settings as record, Checked,
     },
     settings::Settings,
     views,
@@ -29,6 +29,7 @@ async fn page(
     }
     let data = json!({
         "repos": repos,
+        "repos_dir": record::Model::get(&ctx.db).await?.repos_dir,
         "form": form,
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),

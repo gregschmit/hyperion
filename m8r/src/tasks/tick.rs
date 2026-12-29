@@ -1,7 +1,8 @@
 use std::{
     fs::{self, File, TryLockError},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -11,7 +12,7 @@ use tokio::task::JoinSet;
 
 use crate::{
     initializers::access,
-    models::{errors, repos, runs, tasks, watchlist_items, Checked},
+    models::{errors, repos, runs, settings as record, tasks, watchlist_items, Checked},
     prompts,
     settings::{self, Settings},
     stream::Printed,
@@ -70,9 +71,12 @@ impl Task for Tick {
 
         // One task's runs start together, one in each of its repos. Another task's
         // wait for a later tick, so two tasks never work in the same clone at once.
+        // They all get one look at the settings record: with a `repos_dir` that changed
+        // between two looks, two of them could start in one clone.
+        let record = Arc::new(record::Model::get(&ctx.db).await?);
         let mut running = JoinSet::new();
         for run in runs::Model::next_batch(&ctx.db).await? {
-            running.spawn(execute(ctx.clone(), settings.clone(), run));
+            running.spawn(execute(ctx.clone(), settings.clone(), record.clone(), run));
         }
         // Each run is on its own: one that goes wrong doesn't end the others.
         let mut ended = Ok(());
@@ -87,7 +91,7 @@ impl Task for Tick {
 
 /// Take the lock file at `path`, or nothing if another process holds it. The lock goes when
 /// the file is dropped, or when the process dies.
-fn lock(path: &Path) -> Result<Option<File>> {
+pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
     let file = File::create(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
@@ -131,9 +135,14 @@ async fn check_api(ctx: &AppContext) -> Result<()> {
 }
 
 /// Run one queued run from start to end, and record how it went.
-async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Result<()> {
+async fn execute(
+    ctx: AppContext,
+    settings: Settings,
+    record: Arc<record::Model>,
+    run: runs::Model,
+) -> Result<()> {
     let ctx = &ctx;
-    let (task, repo, prompt) = match prepare(ctx, &run).await? {
+    let (task, repo, dir, prompt) = match prepare(ctx, &record, &run).await? {
         Ok(ready) => ready,
         Err(why) => {
             run.into_active_model()
@@ -169,7 +178,7 @@ async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Resul
     let end = tools::run_command(
         &settings.shell,
         &run.command,
-        &repo.dir(),
+        &dir,
         &prompt,
         &printed,
         limit,
@@ -199,12 +208,14 @@ async fn execute(ctx: AppContext, settings: Settings, run: runs::Model) -> Resul
     Ok(())
 }
 
-/// The run's task and its repo as they are now, and its compiled prompt, which the command
-/// gets on stdin. Or why the run can't start.
+/// The run's task and its repo as they are now, the directory of the repo's clone with the
+/// settings `record`, and the compiled prompt, which the command gets on stdin. Or why the
+/// run can't start.
 async fn prepare(
     ctx: &AppContext,
+    record: &record::Model,
     run: &runs::Model,
-) -> Result<Checked<(tasks::Model, repos::Model, String)>> {
+) -> Result<Checked<(tasks::Model, repos::Model, PathBuf, String)>> {
     let Some(task_id) = run.task_id else {
         return Ok(Err(
             "The run's task was removed before the run started.".to_string()
@@ -217,8 +228,9 @@ async fn prepare(
     };
     let (task, _) = tasks::Model::find(&ctx.db, task_id).await?;
     let repo = repos::Model::find(&ctx.db, repo_id).await?;
-    if !repo.dir().is_dir() {
-        return Ok(Err(format!("{} isn't a directory.", repo.path)));
+    let dir = repo.dir(record);
+    if !dir.is_dir() {
+        return Ok(Err(format!("{} isn't a directory.", dir.display())));
     }
     let compiled = prompts::compile(
         &ctx.db,
@@ -229,7 +241,7 @@ async fn prepare(
         &task.prompt,
     )
     .await?;
-    Ok(compiled.map(|prompt| (task, repo, prompt)))
+    Ok(compiled.map(|prompt| (task, repo, dir, prompt)))
 }
 
 /// The start of what the run printed: all of it, unless it's huge.

@@ -3,7 +3,7 @@
 use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
-use crate::models::{repos, runs, tasks, watchlist_items};
+use crate::models::{repos, runs, settings as record, tasks, watchlist_items};
 
 fn time(at: Option<&DateTimeWithTimeZone>) -> Option<String> {
     at.map(DateTimeWithTimeZone::to_rfc3339)
@@ -14,13 +14,24 @@ pub fn repo(repo: &repos::Model) -> Value {
     json!({ "id": repo.id, "path": repo.path, "url": repo.url })
 }
 
+/// The settings record: all of it but the private key, which never leaves m8r.
+#[must_use]
+pub fn settings(record: &record::Model) -> Value {
+    json!({
+        "username": record.username,
+        "dotfiles_repo": record.dotfiles_repo,
+        "repos_dir": record.repos_dir,
+        "ssh_public_key": record.ssh_public_key,
+    })
+}
+
 #[must_use]
 pub fn watchlist_item((item, repo): &watchlist_items::Listed) -> Value {
     json!({
         "id": item.id,
         "url": item.url,
         "repo_id": repo.id,
-        // The path of the repo's clone.
+        // The repo's path.
         "repo": repo.path,
         "category": item.category,
         "priority": item.priority,

@@ -8,5 +8,6 @@ mod mcp;
 mod passkeys;
 mod repos;
 mod runs;
+mod settings;
 mod tasks;
 mod watchlist;

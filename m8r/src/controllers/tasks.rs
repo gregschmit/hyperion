@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::{
     initializers::access::Caller,
     models::{
-        repos, runs,
+        repos, runs, settings as record,
         tasks::{self, Items, Params},
         watchlist_items::Action,
     },
@@ -85,11 +85,12 @@ async fn form(
     form: &Params,
     problem: Option<String>,
 ) -> Result<Response> {
+    let record = record::Model::get(&ctx.db).await?;
     let known = repos::Model::list(&ctx.db).await?;
     let chosen: Vec<&repos::Model> = form
         .repos
         .iter()
-        .filter_map(|path| known.iter().find(|repo| repo.is_at(path)))
+        .filter_map(|path| known.iter().find(|repo| repo.is_at(&record, path)))
         .collect();
     let repos: Vec<Value> = known
         .iter()

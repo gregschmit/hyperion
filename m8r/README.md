@@ -84,8 +84,8 @@ this order:
    m8r task link
    ```
 
-   To sign in next time without a link, open **Passkeys**, name this device and select
-   **Add passkey**. Follow the browser prompt.
+   To sign in next time without a link, open **Settings** and then **Passkeys**, name this
+   device and select **Add passkey**. Follow the browser prompt.
 
 4. Set up the environment. m8r installs no tools, dotfiles or logins. Become its user, and set
    its home up as you would a new computer:
@@ -104,6 +104,12 @@ this order:
 The agent's command starts as `claude -p --dangerously-skip-permissions`: nobody is there to
 approve a tool call. Each task has a command of its own. To start every new task with another
 one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and restart the units.
+
+`M8R_MANAGED` says whether the account that m8r runs as is m8r's own to manage. It's `false`
+unless you set it, and m8r then writes nothing outside its data directory and reads no
+`~/.ssh`. Set it to `true` only where that account is for m8r alone, as in a container: m8r
+then sees to the account's name and its SSH key, and can restart itself. [Settings](#settings)
+says what it does. For that it needs `ssh-keygen` and `id`.
 
 ## Using it
 
@@ -156,11 +162,14 @@ still refresh an existing artifact.
 
 ### Repos
 
-A repo is a clone in the home of m8r's user, and the project on its forge. m8r works in the
-repos that it has: a task runs in some of them, and a watchlist item is in one.
+A repo is a clone, and the project on its forge. m8r works in the repos that it has: a task
+runs in some of them, and a watchlist item is in one.
 
-- **The path** is where the clone is, from that home: `~/git/group/project`. A full path works
-  too. Clone the repo as `m8r` first: m8r adds a repo only for a directory that's there.
+- **The path** is where the clone is, from the repos dir of the [settings](#settings):
+  with `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that
+  starts with `/` or `~` says its whole place, for a clone that's elsewhere: `/srv/project`,
+  or `~/elsewhere/project`. Clone the repo as the account that m8r runs as first: m8r adds a
+  repo only for a directory that's there.
 - **The URL** is the project's, on GitHub or GitLab: `https://git.example.com/group/project`.
   Leave it blank, and m8r reads it from the clone's `origin`. Write it yourself when the
   clone's origin isn't the project that you follow, as with a fork.
@@ -219,8 +228,8 @@ when the run starts. It can use these, and the task's page lists them:
   repo that match both filters, in the order above, up to the item limit. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
 - `{{ action }}` gives the task's action filter. A blank value selects done items.
-- `{{ repo }}` and `{{ repo_url }}`: the run's repo, as the path of its clone and as the URL of
-  its project. The URL is blank if m8r doesn't know it.
+- `{{ repo }}` and `{{ repo_url }}`: the run's repo, as its path (see [Repos](#repos)) and as
+  the URL of its project. The URL is blank if m8r doesn't know it.
 - `{{ category }}`: the task's category: `all`, `issues` or `pull/merge requests`. Blank
   with none.
 - `{{ max_items }}`: the task's max items. It's 0 when a run gets all of them, so a prompt
@@ -352,6 +361,47 @@ A run:
 - **A run can be shared.** Choose **Share** to copy a link to the run and its artifacts.
   Anyone with the link can read them for 72 hours (see [Access](#access)).
 
+### Settings
+
+The settings are one record, which says who m8r is on its host. The Settings page shows and
+changes it, and so does the API. **Passkeys** is a tab of the page (see [Access](#access)).
+
+- **Username** is the name of the account that m8r runs as: a Unix account name.
+- **Dotfiles repo** is the account's dotfiles, as `git clone` takes them:
+  `git@git.example.com:you/dotfiles.git`. m8r keeps it, and clones nothing.
+- **Repos dir** is where the clones are: `~/git`, until you say another place. It starts with
+  `~/` or `/`. A repo's path is from it (see [Repos](#repos)). A change moves no clone. Move
+  the clones too: a repo whose directory is then missing has its error, and its runs fail.
+  m8r refuses a repos dir that makes two repos one clone.
+- **The SSH public key** is the one that m8r's account shows to a forge. Copy it from the
+  page, and add it to your account on each forge that m8r clones from or pushes to. Where
+  m8r doesn't manage its account, it makes no key and leaves the account's key files alone:
+  the page then shows a key only if the record has one, from a start that did manage it.
+
+Where `M8R_MANAGED` is `false`, m8r only keeps what you say. Where it's `true`, m8r manages
+its account, and each start of the pages sees to it:
+
+- **The name.** A blank username takes the name that the account has. A new username is for
+  the next start: m8r writes it in the file `username` of its data directory, and what
+  starts m8r reads that file, renames the account and moves its home. Until a start does
+  that, the page says which name is in use, and which one comes. m8r refuses a name that
+  another account has.
+- **Restart m8r** ends the pages cleanly, with exit status 0. What keeps m8r up must start
+  it again after such an end, and not only after a failure. m8r refuses while a run is in
+  progress, because a restart would end the run. From the request until the process is gone,
+  no tick starts a run. A request in progress gets its answer, and a connection that stays
+  open is cut after five seconds. The pages get the same five seconds when the system tells
+  them to stop, and from then on no tick starts a run either.
+- **The key pair.** A record with no key pair takes the key in `~/.ssh/id_ed25519`, if the
+  home has one: the forges may know that key. Its public key is the one that `ssh-keygen`
+  reads from it, whatever the `.pub` beside it holds, so m8r takes no key that has a
+  passphrase. With no key in the home, m8r makes an Ed25519 pair with `ssh-keygen`, with no
+  passphrase and with a comment that names m8r and its host. Then, at every start, m8r
+  writes the record's pair in `~/.ssh` where the files differ (the directory with mode 700,
+  the keys with 600 and 644). So the record is the identity: a new home gets the same key
+  back.
+- **What m8r can't do** for the account is the error `account`, until a start that goes well.
+
 ### Errors
 
 What's wrong is in one list. Every page shows the open errors at the top, one at a time, and
@@ -368,6 +418,9 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
 - **`API`:** a tick couldn't reach m8r's pages as a run would, so an agent can't change the
   watchlist. A tick that can clears it.
+- **`account`:** where m8r manages its account, a start of the pages couldn't write the
+  account's name, or couldn't read or write its SSH key (see [Settings](#settings)). A start
+  that can clears it.
 - **`gh`, `glab`:** the tool is missing, or it failed for a host, when m8r asked a forge about
   the watchlist. It clears when the tool works, or when no item needs it.
 
@@ -376,16 +429,17 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 A browser session, a token or a share link opens m8r. Only the sign-in page, the two steps
 of passkey sign-in, and m8r's own icons, logo and web manifest are public.
 
-- **Passkeys** let you sign in again after a session ends. Start with a link. In **Passkeys**,
-  name a device or password manager and click **Add passkey**. Next time, choose **Sign in
-  with a passkey** and follow the device prompt. You return to the page you asked for with
-  a new 8-hour session. Use a recent browser at the configured HTTPS address, or
+- **Passkeys** let you sign in again after a session ends. Start with a link. In **Settings**,
+  under **Passkeys**, name a device or password manager and click **Add passkey**. Next time,
+  choose **Sign in with a passkey** and follow the device prompt. You return to the page you
+  asked for with a new 8-hour session. Use a recent browser at the configured HTTPS address, or
   `http://localhost:5150` in development. Prompts expire after five minutes or a web service
   restart. nginx limits how often one address can start a sign-in.
 - **User verification** is required when adding and using a passkey. If m8r says the provider
   didn't confirm your identity, enable user verification for passkeys in your password manager
-  or use your device's screen lock. Check **Passkeys** in m8r to confirm that registration
-  succeeded. A password manager can save its copy before m8r accepts the registration.
+  or use your device's screen lock. Check **Passkeys** under **Settings** to confirm that
+  registration succeeded. A password manager can save its copy before m8r accepts the
+  registration.
 - **Removing a passkey** prevents future sign-ins with it. **Sign out** ends the session
   in this browser. Only a signed-in browser can manage passkeys. This excludes tokens with
   scope `all`. If you lose a device, get a new link, remove its passkey and rotate the
@@ -400,7 +454,8 @@ of passkey sign-in, and m8r's own icons, logo and web manifest are public.
 - **A token** is for a program (see below). It covers its scope: the API's part of each
   resource that the scope names, and that resource's pages too. `/tasks` and
   `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
-  part of m8r: a page shows them to no other token.
+  part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
+  scope names them. A run's own token and a share link never open them.
 - **A share link** gives whoever opens it 72 hours to read one run's command, prompt,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
   until the same link expires. The link starts no session, grants no access to dashboards
@@ -457,6 +512,16 @@ m8r task revoke name:duet                                   # ends one
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
   when a run that waited starts, and `over`. What can't be saved comes back as a 400 with
   the reason in `description`.
+- **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
+  gives `username`, `dotfiles_repo`, `repos_dir` and `ssh_public_key`. `PATCH` changes the
+  first three, only the fields supplied, and answers the same way. Its body is an object, and
+  m8r refuses a field that it doesn't know, by its name (422): a misspelled one, or a key.
+  Nothing gives or takes the private key.
+
+  ```sh
+  curl -X PATCH https://m8r.schmit.net/api/settings -H "Authorization: Bearer $TOKEN" \
+    --json '{"repos_dir": "~/git"}'
+  ```
 - **Publishing** takes `POST /api/artifacts` with a `name` and either `html` (a self-contained
   page) or `url` (HTTPS). A run token identifies the run automatically. Supply `dashboard` to
   publish to that dashboard instead. A token with scope `artifacts` can publish to dashboards
@@ -513,7 +578,39 @@ run is in progress: the m8r that's still running doesn't know the new names.
 - **Two changes:** `when` may be blank, for a task that runs only when asked. A task that's
   removed takes its queued runs with it: they no longer start and fail.
 
-Rolling this migration back gives the tables, the scope and the subjects their old names.
+The same migration adds the settings record, and a repo's path is from its repos dir now, no
+longer from the home (see [Settings](#settings)). The repos dir starts as `~/git`, and the
+migration writes each path again so that it names the directory that it did:
+
+- `~/git/group/project` and `git/group/project` become `group/project`.
+- Another path that starts with no `/` and no `~` gets `~/` before it: `src/project` becomes
+  `~/src/project`.
+- A path that starts with `/` or `~` stays. One with `~//` was a full path, and it's written
+  as that path: `~//srv/project` becomes `/srv/project`.
+
+What goes with that:
+
+- **Copies of a path** change the same way: a run's `repo`, and the subjects `repo <path>` and
+  `task <id> in <path>` of the errors, open and cleared. Where two open errors get one
+  subject, they were about one clone: the newer one stays open.
+- **Two repos that get one path** stop the migration, and nothing changes. Remove one of
+  them, and update again.
+- **The API, the MCP tools and `{{ repo }}`** give the new paths. Where you name a repo, a
+  path such as `~/git/group/project` still finds it. One such as `git/group/project` no
+  longer does: write `group/project`.
+- **A prompt that uses `{{ repo }}` as a directory**, as in `cd {{ repo }}`, no longer
+  finds it: it got `~/git/group/project`, and it gets `group/project`. A run starts in its
+  clone, so take the directory out of the prompt.
+- **Passkeys** is a tab under Settings. Its pages stay at `/passkeys`.
+- **`M8R_MANAGED`** is `false` unless you set it: m8r keeps the settings, and manages no
+  account. Where you set it to `true`, a start sees to the account (see
+  [Settings](#settings)).
+
+Before you roll this migration back, give each task that has a blank `when` a time, or remove
+it: the release before never runs such a schedule, and can't save it unchanged.
+Rolling this migration back gives the tables, the scope and the subjects their old names. It
+writes each path from the home again, with the repos dir before it, and drops the settings
+record with its SSH key: the key's files stay in the home.
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
@@ -592,6 +689,12 @@ wrote. Expect a prompt injection someday.
   elsewhere. Use forge tokens that cover only the repos to maintain, and don't put your own
   SSH key there.
 - **The firewall** keeps that user off the LAN and the router's other services.
+- **m8r's SSH key is in its database.** Where m8r manages its account, the settings record
+  has the account's key pair, so that a new home gets the same key. Whoever can read the
+  database, or a backup of it, has the private key, and so does every agent: it runs as the
+  account. Give the key the least rights on each forge. m8r itself shows the private key
+  nowhere: no page, API answer, MCP tool, error or log line has it. The settings are for a
+  session or a token with scope `all`.
 - **A session is the keys.** Whoever holds a live link or session can change the prompts and
   the tasks' commands, and so run anything as `m8r`. So can a token whose scope has
   `tasks`. Keep links short-lived, and give a token the least that its holder needs.
@@ -653,6 +756,9 @@ nothing. For a real agent, write its command on the task, or start with
 The scheduler runs your own tools here: it asks the forges about the watchlist with your `gh`
 and `glab` logins. Leave `--scheduler` out to keep it from that.
 
+Leave `M8R_MANAGED` unset here too. With it, m8r takes the account for its own, your SSH key
+included (see [Settings](#settings)). To try what it does, give m8r a `HOME` of its own.
+
 Before a change is done:
 
 ```sh
@@ -662,12 +768,13 @@ cargo test --locked
 ```
 
 The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins and no network.
-Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need
-`curl` 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The passkey
+Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need `curl`
+7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The tests of the
+settings record need `ssh-keygen` and `id`, and write keys only under `target/`. The passkey
 tests use a software authenticator. New models, controllers and command-line tasks start from
 `cargo run --locked -- generate`, which also wires them in. Entity generation calls
-`sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to
-the project. Building, running and testing m8r need no separate CLI installation.
+`sea-orm-cli` separately. Use the version in `Cargo.lock` and keep the tool local to the
+project. Building, running and testing m8r need no separate CLI installation.
 
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
   (Tera), tasks, scheduler, JWTs and cookie sessions. Loco calls its command-line jobs tasks
@@ -695,7 +802,8 @@ the project. Building, running and testing m8r need no separate CLI installation
   the name of something else on the page. In a table, a line breaks between words and never
   inside one, and a table that's too wide for the page that way scrolls sideways.
 - **The pages** are Tera templates and plain forms, with no frontend build, and three small
-  scripts for errors and run pages, plus a script for passkeys. The run page shows
+  scripts for errors and run pages, plus a script for passkeys and two for Settings (one
+  copies the SSH public key, and one waits for a restart). The run page shows
   what a run prints as it comes. It reads server-sent events, which a browser's
   `EventSource` gets over plain HTTP and connects to again by itself. m8r only sends there,
   so it needs no WebSocket. The markdown is rendered on the server, where the rules that keep
@@ -722,7 +830,8 @@ the project. Building, running and testing m8r need no separate CLI installation
 `id`, `created_at` and `updated_at`:
 
 ```
-repos            path (unique), url (blank, or one repo's)
+repos            path (unique; from the settings' repos_dir, or a whole place),
+                 url (blank, or one repo's)
 
 watchlist_items  url (unique), repo → repos ON DELETE RESTRICT,
                  category (issues|pull/merge requests), priority (medium|high|urgent),
@@ -743,7 +852,7 @@ task_repos       task → tasks ON DELETE CASCADE,
                  repo → repos ON DELETE RESTRICT            unique(task, repo)
 
 runs             task → tasks ON DELETE SET NULL (optional),
-                 repo → repos ON DELETE SET NULL (optional), name, repo (the clone's path),
+                 repo → repos ON DELETE SET NULL (optional), name, repo (the repo's path),
                  command, status (queued|running|done|failed), prompt, output, error,
                  started_at, finished_at
 
@@ -751,6 +860,9 @@ errors           subject (one open error at most), message,
                  run → runs ON DELETE SET NULL (optional), cleared_at
 
 tokens           name (unique), digest (unique), scope
+
+settings         one row: username, dotfiles_repo, repos_dir, ssh_public_key,
+                 ssh_private_key
 
 used_links       token_id (unique), expires_at
 ```

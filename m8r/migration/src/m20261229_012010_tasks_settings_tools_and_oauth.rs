@@ -1,5 +1,7 @@
-use loco_rs::schema::rename_column;
-use sea_orm_migration::prelude::*;
+use std::collections::BTreeMap;
+
+use loco_rs::schema::{drop_table, rename_column, table_auto_tz};
+use sea_orm_migration::{prelude::*, schema::*};
 
 /// What names a unit of work: its table, the table of its repos, the column that points at
 /// it, and the word for one in an error's subject. A token's scope names the table.
@@ -37,10 +39,16 @@ impl MigrationTrait for Migration {
     async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
         rename(m, &SCHEDULE, &TASK).await?;
         default_when_to_blank(m).await?;
+        settings(m).await?;
+        write_paths(m, &from_repos_dir).await?;
         Ok(())
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
+        // The record says where the clones are, so it goes after the paths are back.
+        let repos_dir = repos_dir(m).await?;
+        write_paths(m, &|path| from_home(path, &repos_dir)).await?;
+        drop_table(m, "settings").await?;
         // `when` keeps its blank default: SQLite adds no NOT NULL column without one.
         rename(m, &TASK, &SCHEDULE).await?;
         Ok(())
@@ -140,5 +148,272 @@ async fn default_when_to_blank(m: &SchemaManager<'_>) -> Result<(), DbErr> {
                ALTER TABLE tasks RENAME COLUMN times TO "when";"#,
         )
         .await?;
+    Ok(())
+}
+
+/// Where the clones are, until the settings record says another place.
+const REPOS_DIR: &str = "~/git";
+
+/// The settings record: one row, which says who m8r is on its host and where its clones are.
+/// The check keeps it at one row, and the row is there from the start.
+async fn settings(m: &SchemaManager<'_>) -> Result<(), DbErr> {
+    m.create_table(
+        table_auto_tz(Alias::new("settings"))
+            .col(big_pk_auto(Alias::new("id")))
+            .col(string(Alias::new("username")).default(""))
+            .col(string(Alias::new("dotfiles_repo")).default(""))
+            .col(string(Alias::new("repos_dir")).default(REPOS_DIR))
+            .col(string(Alias::new("ssh_public_key")).default(""))
+            .col(text(Alias::new("ssh_private_key")).default(""))
+            .check(Expr::cust("id = 1"))
+            .to_owned(),
+    )
+    .await?;
+    m.get_connection()
+        .execute_unprepared("INSERT INTO settings (id) VALUES (1)")
+        .await?;
+    Ok(())
+}
+
+/// What the settings record has for `repos_dir`.
+async fn repos_dir(m: &SchemaManager<'_>) -> Result<String, DbErr> {
+    let (settings, repos_dir) = (Alias::new("settings"), Alias::new("repos_dir"));
+    let row = m
+        .get_connection()
+        .query_one(
+            Query::select()
+                .column((settings.clone(), repos_dir))
+                .from(settings),
+        )
+        .await?;
+    match row {
+        Some(row) => row.try_get("", "repos_dir"),
+        None => Ok(REPOS_DIR.to_string()),
+    }
+}
+
+/// A repo's path that is from the home, written as one from `repos_dir`, which starts as
+/// `~/git`. It names the same directory: `~/git/group/project` and `git/group/project` are
+/// `group/project`, and another path that starts with no `/` and no `~` gets `~/` before it.
+/// A path that says its whole place stays, and so does a blank one, which names no clone.
+fn from_repos_dir(path: &str) -> String {
+    let written = path.trim();
+    if written.is_empty() || written.starts_with('/') {
+        return path.to_string();
+    }
+    // With one slash more, what followed `~/` was a full path, and that path was the clone.
+    // Such a path is in the home now, so this one says its full path.
+    if let Some(full) = written
+        .strip_prefix("~/")
+        .filter(|rest| rest.starts_with('/'))
+    {
+        return full.to_string();
+    }
+    let in_git = written
+        .strip_prefix("~/git/")
+        .or_else(|| written.strip_prefix("git/"))
+        .map(|rest| rest.trim_start_matches('/'))
+        // What's left must still be a path from `repos_dir`, and the same one when it's read:
+        // a path's own first space would be taken for a space around it.
+        .filter(|rest| !rest.is_empty() && !rest.starts_with('~') && rest.trim_start() == *rest);
+    match in_git {
+        Some(rest) => rest.to_string(),
+        None if written.starts_with('~') => path.to_string(),
+        None => format!("~/{written}"),
+    }
+}
+
+/// The other way: a path from `repos_dir` gets that directory before it, so it's from the
+/// home again, or says its whole place.
+fn from_home(path: &str, repos_dir: &str) -> String {
+    let written = path.trim();
+    if written.is_empty() || written.starts_with('/') {
+        return path.to_string();
+    }
+    if written.starts_with('~') {
+        return one_slash(written).unwrap_or_else(|| path.to_string());
+    }
+    let dir = repos_dir.trim();
+    let dir = one_slash(dir).unwrap_or_else(|| dir.to_string());
+    match dir.as_str() {
+        "" => format!("~/{written}"),
+        dir => format!("{}/{written}", dir.trim_end_matches('/')),
+    }
+}
+
+/// A place in the home that's written with more than one slash after `~`, with one. The
+/// release before takes what follows `~/` as it is, so one more slash is a full path there,
+/// out of the home. None: `written` has no such slash.
+fn one_slash(written: &str) -> Option<String> {
+    let inside = written.strip_prefix("~/")?;
+    inside
+        .starts_with('/')
+        .then(|| format!("~/{}", inside.trim_start_matches('/')))
+}
+
+/// An error's subject with its repo's path as `written` makes it: `repo <path>` and
+/// `task <id> in <path>` hold one. Another subject stays.
+fn subject(subject: &str, written: &(dyn Fn(&str) -> String + Sync)) -> String {
+    if let Some(path) = subject.strip_prefix("repo ") {
+        return format!("repo {}", written(path));
+    }
+    let of_task = subject
+        .strip_prefix("task ")
+        .and_then(|rest| rest.split_once(" in "));
+    match of_task {
+        Some((id, path)) if !id.is_empty() && id.bytes().all(|digit| digit.is_ascii_digit()) => {
+            format!("task {id} in {}", written(path))
+        }
+        _ => subject.to_string(),
+    }
+}
+
+/// A row's text, and what it becomes.
+struct Change {
+    id: i64,
+    held: String,
+    new: String,
+}
+
+/// Write each repo's path as `written` does: in `repos`, and where a copy of it is, which is
+/// a run's `repo` and the subject of a repo's or a task's error.
+async fn write_paths(
+    m: &SchemaManager<'_>,
+    written: &(dyn Fn(&str) -> String + Sync),
+) -> Result<(), DbErr> {
+    let repos = changes(m, "repos", "path", |_| {}, written).await?;
+    // Two repos with one path can't be, and this migration can't say which of them goes.
+    if let Some(same) = together(&repos).first() {
+        return Err(DbErr::Migration(format!(
+            "The repos \"{}\" and \"{}\" are one clone, and a clone is one repo. Remove one of \
+             them, and then update again.",
+            same[0].held, same[1].held
+        )));
+    }
+    put(m, "repos", "path", &repos).await?;
+
+    rewrite(m, "runs", "repo", |repo| written(repo)).await?;
+
+    let (errors, cleared_at) = (Alias::new("errors"), Alias::new("cleared_at"));
+    let of_subject = |held: &str| subject(held, written);
+    // A subject has one open error. Open errors that get one subject were about one clone:
+    // the newest stays open, and the others are over.
+    let open = changes(
+        m,
+        "errors",
+        "subject",
+        |rows| {
+            rows.and_where(Expr::col((errors.clone(), cleared_at.clone())).is_null());
+        },
+        &of_subject,
+    )
+    .await?;
+    let older: Vec<i64> = together(&open)
+        .iter()
+        .flat_map(|same| &same[..same.len() - 1])
+        .map(|change| change.id)
+        .collect();
+    if !older.is_empty() {
+        m.exec_stmt(
+            Query::update()
+                .table(errors.clone())
+                .value(
+                    cleared_at.clone(),
+                    Expr::cust("strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')"),
+                )
+                .and_where(Expr::col((errors.clone(), Alias::new("id"))).is_in(older.clone()))
+                .to_owned(),
+        )
+        .await?;
+    }
+    let open: Vec<Change> = open
+        .into_iter()
+        .filter(|change| !older.contains(&change.id))
+        .collect();
+    put(m, "errors", "subject", &open).await?;
+
+    // The cleared ones, where a subject is there any number of times.
+    let cleared = changes(
+        m,
+        "errors",
+        "subject",
+        |rows| {
+            rows.and_where(Expr::col((errors.clone(), cleared_at.clone())).is_not_null());
+        },
+        &of_subject,
+    )
+    .await?;
+    put(m, "errors", "subject", &cleared).await
+}
+
+/// What `written` makes of `column` in each row of `table` that `only` keeps: all of them,
+/// with the ones that stay as they are.
+async fn changes(
+    m: &SchemaManager<'_>,
+    table: &str,
+    column: &str,
+    only: impl FnOnce(&mut SelectStatement) + Send,
+    written: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Vec<Change>, DbErr> {
+    let (table, id, text) = (Alias::new(table), Alias::new("id"), Alias::new(column));
+    let mut rows = Query::select();
+    rows.columns([(table.clone(), id.clone()), (table.clone(), text)])
+        .from(table.clone())
+        .order_by((table, id), Order::Asc);
+    only(&mut rows);
+    let mut changes = Vec::new();
+    for row in m.get_connection().query_all(&rows).await? {
+        let held: String = row.try_get("", column)?;
+        changes.push(Change {
+            id: row.try_get("", "id")?,
+            new: written(&held),
+            held,
+        });
+    }
+    Ok(changes)
+}
+
+/// The rows that get one text, where more than one does: the oldest first.
+fn together(changes: &[Change]) -> Vec<Vec<&Change>> {
+    let mut by_text: BTreeMap<&str, Vec<&Change>> = BTreeMap::new();
+    for change in changes {
+        by_text.entry(&change.new).or_default().push(change);
+    }
+    by_text
+        .into_values()
+        .filter(|same| same.len() > 1)
+        .collect()
+}
+
+/// Put each new text in its row of `table`, where the column takes a text once. A row may
+/// get the text that another row still holds, so each row that changes first steps aside,
+/// to a text that no row has: one that's longer than them all.
+async fn put(
+    m: &SchemaManager<'_>,
+    table: &str,
+    column: &str,
+    changes: &[Change],
+) -> Result<(), DbErr> {
+    let (table, id, text) = (Alias::new(table), Alias::new("id"), Alias::new(column));
+    let longest = changes
+        .iter()
+        .map(|change| change.held.len().max(change.new.len()))
+        .max()
+        .unwrap_or_default();
+    let aside = |change: &Change| format!("{}{}", " ".repeat(longest + 1), change.id);
+    let changed = || changes.iter().filter(|change| change.new != change.held);
+    for (change, new) in changed()
+        .map(|change| (change, aside(change)))
+        .chain(changed().map(|change| (change, change.new.clone())))
+    {
+        m.exec_stmt(
+            Query::update()
+                .table(table.clone())
+                .value(text.clone(), new)
+                .and_where(Expr::col((table.clone(), id.clone())).eq(change.id))
+                .to_owned(),
+        )
+        .await?;
+    }
     Ok(())
 }

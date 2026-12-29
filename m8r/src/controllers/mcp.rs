@@ -136,8 +136,9 @@ const TOOLS: [Spec; 7] = [
         "repos",
         Effect::Reads,
         "List the repos that m8r works in: a watchlist item is in one of them. Each has an id, \
-         the path of its clone in the home of m8r's user, and the URL of its project on its \
-         forge.",
+         its path, and the URL of its project on its forge. A path says where the clone is: \
+         from repos_dir, the directory of m8r's clones in its settings, unless it starts with \
+         / or ~.",
     ),
     spec(
         "list_runs",

@@ -20,6 +20,9 @@ pub const TASKS: &str = "tasks";
 pub const SCHEDULER: &str = "scheduler";
 /// A run can't reach m8r's API. A tick raises and clears it.
 pub const API: &str = "API";
+/// m8r couldn't see to the account that it manages. A start of the pages raises it, and a
+/// start that goes well clears it (see `settings::start`).
+pub const ACCOUNT: &str = "account";
 
 /// How long the list keeps an error that was cleared.
 const KEPT: Duration = Duration::days(30);

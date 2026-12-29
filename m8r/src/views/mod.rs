@@ -12,7 +12,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     initializers::access::Caller,
-    models::{artifacts, errors, repos, runs, tasks, watchlist_items},
+    models::{
+        artifacts, errors, repos, runs,
+        settings::{self as record, Managed},
+        tasks, watchlist_items,
+    },
     settings::Settings,
 };
 
@@ -22,6 +26,9 @@ const TICK_LATE: Duration = Duration::from_secs(150);
 /// A tick starts a run within a minute. One that waited this long waited for another task's
 /// runs to end, so the list says when it was created too.
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
+
+/// The tabs under Settings, in their order: each one's name, and where its page is.
+const SETTINGS_TABS: [(&str, &str); 2] = [("Settings", "/settings"), ("Passkeys", "/passkeys")];
 
 /// The stylesheet, for a page that carries its own styles.
 const STYLES: &str = include_str!("../../assets/static/m8r.css");
@@ -212,6 +219,27 @@ pub async fn page(
     format::render().view(v, key, data)
 }
 
+/// Render a page that's a tab under Settings: `page`, with the row of tabs for
+/// `settings/tabs.html`. `href` says which tab the page is.
+///
+/// # Errors
+/// When a query or the template fails.
+pub async fn settings_page(
+    v: &TeraView,
+    ctx: &AppContext,
+    caller: &Caller,
+    key: &str,
+    href: &str,
+    mut data: Value,
+) -> Result<Response> {
+    let tabs: Vec<Value> = SETTINGS_TABS
+        .iter()
+        .map(|(name, at)| json!({ "name": name, "href": at, "current": *at == href }))
+        .collect();
+    data["tabs"] = json!(tabs);
+    page(v, ctx, caller, key, "settings", data).await
+}
+
 /// Render a page for a guest, who holds a share link and no session. The page is all that
 /// the link is for: it has no way to the other pages, and none of m8r's errors. Its styles
 /// are in it, since the stylesheet needs a session too.
@@ -230,6 +258,7 @@ pub fn error(error: &errors::Model) -> Value {
     // Where the error can be looked into, or put right.
     let href = match error.subject.as_str() {
         errors::TASKS => "/tasks".to_string(),
+        errors::ACCOUNT => "/settings".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         _ => error
             .run_id
@@ -273,6 +302,21 @@ pub fn run(run: &runs::Model) -> Value {
         "prompt": run.prompt,
         "output": run.output,
         "error": run.error,
+    })
+}
+
+/// The settings record, for its page: all of it but the private key. Where m8r manages its
+/// account, also the name that the account has now. The record's `username` is the one
+/// that it has after the next start.
+#[must_use]
+pub fn settings(record: &record::Model, managed: Option<&Managed>) -> Value {
+    json!({
+        "username": record.username,
+        "dotfiles_repo": record.dotfiles_repo,
+        "repos_dir": record.repos_dir,
+        "ssh_public_key": record.ssh_public_key,
+        "managed": managed.is_some(),
+        "username_now": managed.map(|managed| managed.username.as_str()),
     })
 }
 
