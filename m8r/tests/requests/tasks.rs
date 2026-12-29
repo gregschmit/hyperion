@@ -1024,7 +1024,7 @@ async fn run_takes_a_repo_by_its_path_from_the_repos_dir() {
             ..record::Changes::default()
         };
         let moved = record::Model::change(&ctx.db, None, moved).await;
-        assert_eq!(moved.unwrap().unwrap().repos_dir, clones);
+        assert_eq!(moved.unwrap().unwrap().record.repos_dir, clones);
         // m8r has each repo as its form saves it: by its path from the repos dir.
         for path in ["o/r", "o/s"] {
             sandbox.another_repo(&format!("clones/{path}"));

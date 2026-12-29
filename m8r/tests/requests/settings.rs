@@ -38,6 +38,17 @@ async fn kept(db: &DatabaseConnection) -> (String, String, String) {
     )
 }
 
+/// The record's `fqdn` and `memory_limit_gb`.
+async fn host(db: &DatabaseConnection) -> (String, Option<i64>) {
+    let settings = record::Model::get(db).await.unwrap();
+    (settings.fqdn, settings.memory_limit_gb)
+}
+
+/// Whether the page has an element with this id.
+fn has(page: &str, id: &str) -> bool {
+    page.contains(&format!(r#"id="{id}""#))
+}
+
 /// The links of the navigation at the top of a page, and the tabs under Settings: each as
 /// its HTML.
 fn links<'a>(page: &'a str, nav: &str) -> Vec<&'a str> {
@@ -102,6 +113,8 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             ("username", "Username"),
             ("dotfiles_repo", "Dotfiles repo"),
             ("repos_dir", "Repos dir"),
+            ("fqdn", "FQDN"),
+            ("memory_limit_gb", "Memory limit GB"),
         ] {
             let labelled = format!(r#"<label for="{column}">{label} <small>"#);
             assert!(page.contains(&labelled), "{column}: {page}");
@@ -113,24 +126,51 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             "{page}"
         );
         assert!(page.contains("A change moves no clone"), "{page}");
+        // The two that say where m8r is and how much memory it gets have no value yet.
+        for blank in [
+            r#"name="fqdn" class="wide mono" value="""#,
+            r#"name="memory_limit_gb" class="mono" value="""#,
+            "Blank: 62.5% of the system's memory.",
+            "sign in with a link from <code>m8r link</code>",
+        ] {
+            assert!(page.contains(blank), "{blank}: {page}");
+        }
+        // The record has no name, so the page shows the address that's in use.
+        assert!(
+            page.contains(
+                r#"<p class="muted" id="fqdn-now">In use now: <code>http://localhost:5150</code>, the address that m8r was started with.</p>"#
+            ),
+            "{page}"
+        );
         // m8r manages no account here, and the page says what that means: no name to wait
-        // for, no key, and no restart.
+        // for, no key, no restart, and nothing that reads the FQDN or the memory limit.
         assert!(
             page.contains("m8r doesn't manage the account here"),
             "{page}"
         );
+        assert!(page.contains("GB have no effect."), "{page}");
         assert!(page.contains("m8r has no SSH key here."), "{page}");
-        for managed in ["username-now", "Restart m8r", "/settings/restart", "copy-key"] {
+        for managed in [
+            "username-now",
+            "Restart m8r",
+            "/settings/restart",
+            "copy-key",
+            "restart-waits",
+            "restarts m8r",
+            "memory-max",
+        ] {
             assert!(!page.contains(managed), "{managed}: {page}");
         }
 
-        // The form saves the three.
+        // The form saves the five.
         let res = request
             .post("/settings")
             .form(&[
                 ("username", "dev"),
                 ("dotfiles_repo", "git@git.example.com:dev/dotfiles.git"),
                 ("repos_dir", "~/src"),
+                ("fqdn", " M8R.Example.com "),
+                ("memory_limit_gb", "16"),
             ])
             .await;
         assert_eq!(res.status_code(), 303);
@@ -143,14 +183,45 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
                 "~/src".to_string()
             )
         );
+        assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(16)));
         let page = request.get("/settings").await.text();
         for value in [
             r#"name="username" class="mono" value="dev""#,
             r#"name="dotfiles_repo" class="wide mono" value="git@git.example.com:dev/dotfiles.git""#,
             r#"name="repos_dir" class="mono" value="~/src""#,
+            r#"name="fqdn" class="wide mono" value="m8r.example.com""#,
+            r#"name="memory_limit_gb" class="mono" value="16""#,
         ] {
             assert!(page.contains(value), "{value}: {page}");
         }
+        // The record's name isn't the address in use, so the page still shows that one.
+        assert!(
+            page.contains(
+                r#"<p class="muted" id="fqdn-now">In use now: <code>http://localhost:5150</code>.</p>"#
+            ),
+            "{page}"
+        );
+        // Nothing reads the two here: m8r stays up, and the page says nothing of a restart.
+        assert!(!has(&page, "restart-waits"), "{page}");
+        assert!(!ctx.shared_store.get::<Restart>().unwrap().is_asked());
+        // A form without the two keeps them, and blank fields take them away.
+        let res = request
+            .post("/settings")
+            .form(&[("username", "dev"), ("repos_dir", "~/src")])
+            .await;
+        assert_eq!(res.status_code(), 303);
+        assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(16)));
+        let res = request
+            .post("/settings")
+            .form(&[
+                ("username", "dev"),
+                ("repos_dir", "~/src"),
+                ("fqdn", ""),
+                ("memory_limit_gb", " "),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 303);
+        assert_eq!(host(db).await, (String::new(), None));
         // The Repos page says where a path is from.
         let repos = request.get("/repos").await.text();
         assert!(
@@ -181,6 +252,40 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             assert!(page.contains(value), "{value}: {page}");
         }
         assert_eq!(kept(db).await.0, "dev");
+        for (fqdn, memory_limit_gb, problem) in [
+            (
+                "https://m8r.example.com/",
+                "16",
+                "An FQDN is a host name and nothing more, such as m8r.example.com: ",
+            ),
+            (
+                "m8r.example.com",
+                "16 GB",
+                "A memory limit GB is a whole number of GB, from 1 to 99999. ",
+            ),
+        ] {
+            let res = request
+                .post("/settings")
+                .form(&[
+                    ("username", "other"),
+                    ("repos_dir", "~/src"),
+                    ("fqdn", fqdn),
+                    ("memory_limit_gb", memory_limit_gb),
+                ])
+                .await;
+            assert_eq!(res.status_code(), 200);
+            let page = res.text();
+            for shown in [
+                format!(r#"<div class="problem">{problem}"#),
+                format!(r#"name="fqdn" class="wide mono" value="{fqdn}""#),
+                format!(r#"name="memory_limit_gb" class="mono" value="{memory_limit_gb}""#),
+                r#"name="username" class="mono" value="other""#.to_string(),
+            ] {
+                assert!(page.contains(&shown), "{shown}: {page}");
+            }
+            assert_eq!(kept(db).await.0, "dev");
+            assert_eq!(host(db).await, (String::new(), None));
+        }
         let res = request
             .post("/settings")
             .form(&[("username", "dev"), ("repos_dir", "clones")])
@@ -279,6 +384,10 @@ async fn the_api_reads_and_changes_the_settings() {
             "dotfiles_repo": "",
             "repos_dir": "~/git",
             "ssh_public_key": "",
+            "fqdn": "",
+            "memory_limit_gb": null,
+            // m8r manages no account here: no change restarts it, and none waits.
+            "restart": "",
         });
         let res = request.get(settings).authorization_bearer(&token).await;
         assert_eq!(answer(&res), (200, as_new.clone()));
@@ -309,8 +418,44 @@ async fn the_api_reads_and_changes_the_settings() {
             .json(&json!({}))
             .await;
         assert_eq!(answer(&res), (200, saved.clone()));
+        // The name that people reach m8r at is kept lowercase, and the memory limit is a
+        // number of GB.
+        let res = request
+            .patch(settings)
+            .authorization_bearer(&token)
+            .json(&json!({ "fqdn": "M8R.Example.com", "memory_limit_gb": 16 }))
+            .await;
+        saved["fqdn"] = json!("m8r.example.com");
+        saved["memory_limit_gb"] = json!(16);
+        assert_eq!(answer(&res), (200, saved.clone()));
+        // A change with no limit in it keeps the limit, and `null` takes it away.
+        let res = request
+            .patch(settings)
+            .authorization_bearer(&token)
+            .json(&json!({ "fqdn": "" }))
+            .await;
+        saved["fqdn"] = json!("");
+        assert_eq!(answer(&res), (200, saved.clone()));
+        let res = request
+            .patch(settings)
+            .authorization_bearer(&token)
+            .json(&json!({ "memory_limit_gb": null }))
+            .await;
+        saved["memory_limit_gb"] = json!(null);
+        assert_eq!(answer(&res), (200, saved.clone()));
+        let res = request
+            .patch(settings)
+            .authorization_bearer(&token)
+            .json(&json!({ "fqdn": "m8r.example.com", "memory_limit_gb": 99_999 }))
+            .await;
+        saved["fqdn"] = json!("m8r.example.com");
+        saved["memory_limit_gb"] = json!(99_999);
+        assert_eq!(answer(&res), (200, saved.clone()));
+        assert!(!ctx.shared_store.get::<Restart>().unwrap().is_asked());
 
         // What's wrong is the caller's to fix, and saves nothing.
+        let limit = "A memory limit GB is a whole number of GB, from 1 to 99999. With no value, \
+                     the limit is 62.5% of the system's memory.";
         for (body, why) in [
             (
                 json!({ "username": "Dev" }),
@@ -326,6 +471,18 @@ async fn the_api_reads_and_changes_the_settings() {
                 json!({ "username": "other", "repos_dir": "clones" }),
                 "A repos dir says its whole place: it starts with ~/ or with /, such as ~/git.",
             ),
+            (
+                json!({ "username": "other", "fqdn": "https://other.example.com:8443/" }),
+                "An FQDN is a host name and nothing more, such as m8r.example.com: parts of \
+                 letters, digits and hyphens with dots between them, and 253 characters at \
+                 most. It has no scheme, no port and no path, and it's no address.",
+            ),
+            (
+                json!({ "fqdn": "other.example.com", "memory_limit_gb": 0 }),
+                limit,
+            ),
+            (json!({ "memory_limit_gb": 100_000 }), limit),
+            (json!({ "memory_limit_gb": 1.5 }), limit),
         ] {
             let res = request
                 .patch(settings)
@@ -388,12 +545,34 @@ async fn the_api_takes_the_settings_by_their_names_and_no_other_field() {
             let body = json!({ "username": "dev", field: "x" });
             let why = format!(
                 "unknown field `{field}`, expected one of `username`, `dotfiles_repo`, \
-                 `repos_dir`"
+                 `repos_dir`, `fqdn`, `memory_limit_gb`"
             );
+            assert_eq!(refusal(&change(body.clone()).await), (422, why), "{body}");
+        }
+        // The memory limit is a number, or null. The page's form sends it as text, and the
+        // API doesn't take that: m8r names the field, whatever else the body has.
+        for limit in [
+            json!("16"),
+            json!("8 GB"),
+            json!(""),
+            json!(true),
+            json!([16]),
+            json!({ "gb": 16 }),
+        ] {
+            let body = json!({ "username": "dev", "memory_limit_gb": limit });
+            let why = "`memory_limit_gb` is a number, or null for no value.".to_string();
             assert_eq!(refusal(&change(body.clone()).await), (422, why), "{body}");
         }
         let as_new = (String::new(), String::new(), "~/git".to_string());
         assert_eq!(kept(&ctx.db).await, as_new);
+        assert_eq!(host(&ctx.db).await, (String::new(), None));
+        // A number and null are what it takes.
+        let res = change(json!({ "memory_limit_gb": 16 })).await;
+        assert_eq!(res.status_code(), 200);
+        assert_eq!(host(&ctx.db).await, (String::new(), Some(16)));
+        let res = change(json!({ "memory_limit_gb": null })).await;
+        assert_eq!(res.status_code(), 200);
+        assert_eq!(host(&ctx.db).await, (String::new(), None));
         let record = record::Model::get(&ctx.db).await.unwrap();
         assert_eq!(
             (&*record.ssh_public_key, &*record.ssh_private_key),
@@ -487,6 +666,9 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
                     "dotfiles_repo": "",
                     "repos_dir": "~/git",
                     "ssh_public_key": PUBLIC_KEY,
+                    "fqdn": "",
+                    "memory_limit_gb": null,
+                    "restart": "",
                 })
             )
         );
@@ -530,8 +712,17 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
         let of_run = access::run_token(&ctx, run.id, 60).unwrap();
         let link = share_path(&ctx, run.id, 60);
         let guest = link.split_once("?token=").unwrap().1.to_string();
-        let change = json!({ "username": "intruder" });
-        let form = [("username", "intruder"), ("repos_dir", "/tmp")];
+        let change = json!({
+            "username": "intruder",
+            "fqdn": "intruder.example.com",
+            "memory_limit_gb": 1,
+        });
+        let form = [
+            ("username", "intruder"),
+            ("repos_dir", "/tmp"),
+            ("fqdn", "intruder.example.com"),
+            ("memory_limit_gb", "1"),
+        ];
 
         // Nobody.
         for path in ["/settings", "/passkeys"] {
@@ -620,6 +811,7 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
             kept(db).await,
             (String::new(), String::new(), "~/git".to_string())
         );
+        assert_eq!(host(db).await, (String::new(), None));
 
         // A token for everything gets in, as a session does.
         let mac = token(&ctx, "mac", "all").await;
@@ -634,19 +826,24 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
         let res = request
             .patch("/api/settings")
             .authorization_bearer(&mac)
-            .json(&json!({ "username": "dev" }))
+            .json(&json!({ "username": "dev", "memory_limit_gb": 8 }))
             .await;
         assert_eq!(res.status_code(), 200);
         let res = request
             .post("/settings")
             .authorization_bearer(&mac)
-            .form(&[("username", "dev"), ("repos_dir", "~/src")])
+            .form(&[
+                ("username", "dev"),
+                ("repos_dir", "~/src"),
+                ("fqdn", "m8r.example.com"),
+            ])
             .await;
         assert_eq!(res.status_code(), 303);
         assert_eq!(
             kept(db).await,
             ("dev".to_string(), String::new(), "~/src".to_string())
         );
+        assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(8)));
     })
     .await;
 }
@@ -657,7 +854,12 @@ async fn on_a_session_a_change_of_the_settings_comes_from_m8rs_own_pages() {
     let config = RequestConfigBuilder::new().save_cookies(true).build();
     request_with_config::<App, _, _>(config, |request, ctx| async move {
         sign_in(&request, &ctx).await;
-        let form = [("username", "dev"), ("repos_dir", "~/src")];
+        let form = [
+            ("username", "dev"),
+            ("repos_dir", "~/src"),
+            ("fqdn", "m8r.example.com"),
+            ("memory_limit_gb", "8"),
+        ];
 
         // A look needs nothing more than the session.
         assert_eq!(request.get("/settings").await.status_code(), 200);
@@ -678,11 +880,12 @@ async fn on_a_session_a_change_of_the_settings_comes_from_m8rs_own_pages() {
             let res = request
                 .patch("/api/settings")
                 .add_header("sec-fetch-site", site)
-                .json(&json!({ "username": "dev" }))
+                .json(&json!({ "username": "dev", "fqdn": "m8r.example.com" }))
                 .await;
             assert_eq!(res.status_code(), 403, "{site}");
         }
         assert_eq!(kept(&ctx.db).await.0, "");
+        assert_eq!(host(&ctx.db).await, (String::new(), None));
 
         let res = request
             .post("/settings")
@@ -693,6 +896,10 @@ async fn on_a_session_a_change_of_the_settings_comes_from_m8rs_own_pages() {
         assert_eq!(
             kept(&ctx.db).await,
             ("dev".to_string(), String::new(), "~/src".to_string())
+        );
+        assert_eq!(
+            host(&ctx.db).await,
+            ("m8r.example.com".to_string(), Some(8))
         );
     })
     .await;

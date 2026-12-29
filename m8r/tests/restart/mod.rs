@@ -7,7 +7,14 @@ use std::{
 };
 
 use loco_rs::{boot::ServeParams, prelude::*};
-use m8r::{app::App, restart::Restart, settings::Settings, terminals::Terminals};
+use m8r::{
+    app::App,
+    models::settings::{self as record, Changes, Limit},
+    restart::{Pending, Restart},
+    settings::Settings,
+    terminals::Terminals,
+};
+use serde_json::json;
 use serial_test::serial;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -124,6 +131,111 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
     // tick that a scheduler in this process started still finds it taken.
     drop(restart);
     assert!(taken());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("restart-save");
+    // A place where m8r manages its account.
+    let mut ctx = sandbox.context(&boot.app_context, "cat");
+    ctx.config.settings.as_mut().unwrap()["managed"] = json!(true);
+    let settings = Settings::from_context(&ctx).unwrap();
+    let not_managed = &boot.app_context;
+    let save = |changes: Changes| async {
+        let saved = record::Model::change(db, None, changes).await;
+        saved.unwrap().unwrap()
+    };
+    let username = |name: &str| Changes {
+        username: Some(name.to_string()),
+        ..Changes::default()
+    };
+    let fqdn = |name: &str| Changes {
+        fqdn: Some(name.to_string()),
+        ..Changes::default()
+    };
+    let memory_limit_gb = |limit: Option<i64>| Changes {
+        memory_limit_gb: Some(limit.map(Limit::Number)),
+        ..Changes::default()
+    };
+    // The page sends each field, changed or not: these change another field only.
+    let other = |repos_dir: &str| Changes {
+        repos_dir: Some(repos_dir.to_string()),
+        fqdn: Some("m8r.example.com".to_string()),
+        ..Changes::default()
+    };
+
+    // Where m8r manages no account, nothing reads what a start applies: no save restarts
+    // m8r, and none waits.
+    let restart = Restart::default();
+    for change in [
+        username("dev"),
+        fqdn("m8r.example.com"),
+        memory_limit_gb(Some(8)),
+    ] {
+        let saved = save(change).await;
+        assert!(saved.needs_restart);
+        let pending = restart.after_save(not_managed, &saved).await;
+        assert_eq!(pending.unwrap(), Pending::No);
+    }
+    assert_eq!(restart.pending(), Pending::No);
+    assert!(!settings.data.exists());
+
+    // A tick holds the run lock: m8r stays up, and the change waits. Each of the three
+    // fields that a start applies does that, and a save of another field doesn't.
+    fs::create_dir_all(&settings.data).unwrap();
+    let tick = File::create(settings.lock_file()).unwrap();
+    tick.try_lock().unwrap();
+    for change in [
+        username("next-name"),
+        fqdn("next.example.com"),
+        memory_limit_gb(None),
+    ] {
+        let restart = Restart::default();
+        let saved = save(other("/srv/clones")).await;
+        let pending = restart.after_save(&ctx, &saved).await;
+        assert_eq!(pending.unwrap(), Pending::No);
+        let saved = save(other("~/git")).await;
+        assert!(!saved.needs_restart);
+
+        let saved = save(change.clone()).await;
+        let pending = restart.after_save(&ctx, &saved).await;
+        assert_eq!(pending.unwrap(), Pending::Waits, "{change:?}");
+        // It waits for every holder of the restart, as the page and the API are.
+        assert_eq!(restart.clone().pending(), Pending::Waits);
+        assert!(!restart.is_asked());
+        save(fqdn("m8r.example.com")).await;
+    }
+
+    // The tick is over, and a change still waits. A save of another field restarts nothing
+    // for it: that's for the developer to do, with the Restart button.
+    let restart = Restart::default();
+    let saved = save(memory_limit_gb(Some(16))).await;
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Waits);
+    drop(tick);
+    let saved = save(other("/srv/clones")).await;
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Waits);
+    assert!(!restart.is_asked());
+
+    // No run is in progress: a save that changes one of the three restarts m8r at once.
+    // That's so for a change back to what the record had at the start too: what the process
+    // runs with is what was read when it started, which the record doesn't prove.
+    let saved = save(memory_limit_gb(Some(8))).await;
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Now);
+    assert!(restart.is_asked());
+    assert_eq!(restart.pending(), Pending::Now);
+    // The pages hold the run lock from then on, as after the Restart button. Every save
+    // from then on gets the same answer: m8r is on its way out.
+    let lock = File::create(settings.lock_file()).unwrap();
+    assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+    let saved = save(other("~/git")).await;
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Now);
 }
 
 #[tokio::test]
@@ -382,4 +494,59 @@ async fn a_tick_starts_no_run_once_the_pages_are_told_to_stop() {
         .unwrap()
         .expect("the pages ended with an error");
     assert!(taken());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_save_of_the_memory_limit_ends_the_pages_as_the_restart_button_does() {
+    let boot = boot_test::<App>().await.unwrap();
+    let sandbox = Sandbox::new("restart-save-serve");
+    // A place where m8r manages its account. No run is in progress.
+    let mut ctx = sandbox.context(&boot.app_context, "cat");
+    ctx.config.settings.as_mut().unwrap()["managed"] = json!(true);
+    let settings = Settings::from_context(&ctx).unwrap();
+    let port = sandbox.closed_port();
+    let restart = Restart::new(LIMIT * 10);
+    let serving = tokio::spawn({
+        let (restart, ctx, router) = (restart.clone(), ctx.clone(), boot.router.unwrap());
+        let params = ServeParams {
+            port: port.into(),
+            binding: "127.0.0.1".to_string(),
+        };
+        async move { restart.serve::<App>(router, &ctx, &params).await }
+    });
+    assert_eq!(status(port, "/settings").await, "HTTP/1.1 401 Unauthorized");
+    // A shell that waits for someone to type, and a run that waits for a tick.
+    let terminals = Terminals::of(&ctx).unwrap();
+    let terminal = terminals.open(&shell(&sandbox), "kept", "").unwrap();
+    assert_eq!(terminal.ended(), None);
+    let waits = waiting(&ctx, &sandbox, "review").await;
+
+    // The save changes what a start applies, so it asks for the restart. `tests/account`
+    // sends such a save to m8r as a process, by the page and by the API, and sees it end.
+    let limit = Changes {
+        memory_limit_gb: Some(Some(Limit::Number(8))),
+        ..Changes::default()
+    };
+    let saved = record::Model::change(&ctx.db, None, limit).await;
+    let saved = saved.unwrap().unwrap();
+    assert_eq!(saved.record.memory_limit_gb, Some(8));
+    let pending = restart.after_save(&ctx, &saved).await;
+    assert_eq!(pending.unwrap(), Pending::Now);
+
+    // The pages end as they do after the Restart button: no shell is left behind.
+    let ended = tokio::time::timeout(LIMIT, serving).await;
+    ended
+        .expect("the pages didn't end")
+        .unwrap()
+        .expect("the pages ended with an error");
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    assert!(terminal.ended().is_some());
+    assert!(terminals.list().is_empty());
+    // The pages have the run lock until the process is gone, so a tick starts no run that
+    // the restart would end.
+    let lock = File::create(settings.lock_file()).unwrap();
+    assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+    tick(&ctx).await;
+    assert_eq!(state(&ctx, waits).await, "queued");
 }

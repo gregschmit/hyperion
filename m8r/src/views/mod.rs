@@ -17,6 +17,7 @@ use crate::{
         settings::{self as record, Managed},
         tasks, watchlist_items,
     },
+    restart::Pending,
     settings::Settings,
     terminals,
 };
@@ -316,16 +317,46 @@ pub fn run(run: &runs::Model) -> Value {
 /// The settings record, for its page: all of it but the private key. Where m8r manages its
 /// account, also the name that the account has now. The record's `username` is the one
 /// that it has after the next start.
+///
+/// `url` is where people reach m8r now (`settings.url`), and `restart` says whether a change
+/// of the record waits for a restart.
 #[must_use]
-pub fn settings(record: &record::Model, managed: Option<&Managed>) -> Value {
+pub fn settings(
+    record: &record::Model,
+    managed: Option<&Managed>,
+    url: &str,
+    restart: Pending,
+) -> Value {
+    let url = url.trim_end_matches('/');
+    let memory_max = managed.and_then(Managed::memory_max);
     json!({
         "username": record.username,
         "dotfiles_repo": record.dotfiles_repo,
         "repos_dir": record.repos_dir,
         "ssh_public_key": record.ssh_public_key,
+        "fqdn": record.fqdn,
+        "memory_limit_gb": record.memory_limit_gb,
         "managed": managed.is_some(),
         "username_now": managed.map(|managed| managed.username.as_str()),
+        "url": url,
+        // The page shows the address in force only where the record's name isn't it.
+        "url_differs": !url.eq_ignore_ascii_case(&format!("https://{}", record.fqdn)),
+        "memory_max": memory_max.map(gb),
+        "memory_is_set": memory_max.is_some_and(record::memory_is_set),
+        "waits": restart == Pending::Waits,
     })
+}
+
+/// So many bytes of memory in GB of 1024³, with a tenth where it isn't whole: `10 GB`, or
+/// `9.8 GB`.
+#[must_use]
+pub fn gb(bytes: u64) -> String {
+    const GB: u128 = 1024 * 1024 * 1024;
+    let tenths = (u128::from(bytes) * 10 + GB / 2) / GB;
+    match tenths % 10 {
+        0 => format!("{} GB", tenths / 10),
+        tenth => format!("{}.{tenth} GB", tenths / 10),
+    }
 }
 
 /// A repo, and how many watchlist items and tasks it has.

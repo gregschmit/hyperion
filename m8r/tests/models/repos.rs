@@ -104,7 +104,7 @@ async fn a_repos_path_is_from_the_repos_dir() {
         ..record::Changes::default()
     };
     let settings = record::Model::change(db, None, set(&clones)).await;
-    let settings = settings.unwrap().unwrap();
+    let settings = settings.unwrap().unwrap().record;
 
     // A path with no place of its own is from the repos dir, and it's kept as it's written.
     let made = repos::Model::create(db, &shell, &params(Path::new("group/project"), "")).await;
@@ -147,7 +147,7 @@ async fn a_repos_path_is_from_the_repos_dir() {
     assert!(open(db).await.is_empty());
     let moved = sandbox.another_repo("moved");
     let settings = record::Model::change(db, None, set(&moved)).await;
-    let settings = settings.unwrap().unwrap();
+    let settings = settings.unwrap().unwrap().record;
     assert_eq!(made.dir(&settings), moved.join("group/project"));
     assert_eq!(apart.dir(&settings), elsewhere);
     repos::Model::check(db, &shell).await.unwrap();
@@ -185,7 +185,10 @@ async fn a_repos_path_is_from_the_repos_dir() {
     assert_eq!(kept.repos_dir, moved.to_string_lossy());
     // The repos dir that it has can be saved again.
     let again = record::Model::change(db, None, set(&moved)).await;
-    assert_eq!(again.unwrap().unwrap().repos_dir, moved.to_string_lossy());
+    assert_eq!(
+        again.unwrap().unwrap().record.repos_dir,
+        moved.to_string_lossy()
+    );
     // But not when two repos are one clone with it, as a save that came between could
     // leave them: m8r looks for each repos dir that it's given, and not only for a new one.
     let twice = moved.join("group/project");
@@ -206,7 +209,10 @@ async fn a_repos_path_is_from_the_repos_dir() {
         ..record::Changes::default()
     };
     let other = record::Model::change(db, None, dotfiles).await;
-    assert_eq!(other.unwrap().unwrap().repos_dir, moved.to_string_lossy());
+    assert_eq!(
+        other.unwrap().unwrap().record.repos_dir,
+        moved.to_string_lossy()
+    );
 }
 
 #[tokio::test]
@@ -239,7 +245,10 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
         repos::Model::create(db, &shell, &project),
         record::Model::change(db, None, set(&new)),
     );
-    assert_eq!(settings.unwrap().unwrap().repos_dir, new.to_string_lossy());
+    assert_eq!(
+        settings.unwrap().unwrap().record.repos_dir,
+        new.to_string_lossy()
+    );
     assert_eq!(
         repo.unwrap().unwrap_err(),
         format!(
@@ -280,7 +289,10 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
         repos::Model::change(db, &shell, saved.id, again),
         record::Model::change(db, None, set(&old)),
     );
-    assert_eq!(settings.unwrap().unwrap().repos_dir, old.to_string_lossy());
+    assert_eq!(
+        settings.unwrap().unwrap().record.repos_dir,
+        old.to_string_lossy()
+    );
     // A path that says its whole place is the same directory with any repos dir.
     let stays = saved.path.starts_with('/');
     assert_eq!(repo.unwrap().is_ok(), stays, "{}", saved.path);

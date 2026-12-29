@@ -4,12 +4,18 @@
 //!
 //! A clean end is exit status 0. So what keeps m8r up must start it again after any end, and
 //! not only after a failure.
+//!
+//! A start applies some of the settings record: the username, the FQDN and the memory limit.
+//! A save that changes one of them asks for the restart too.
 
 use std::{
     fs,
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -22,7 +28,7 @@ use loco_rs::{
 use tokio::sync::watch;
 
 use crate::{
-    models::{runs, Checked},
+    models::{runs, settings::Saved, Checked},
     settings::Settings,
     tasks::tick,
 };
@@ -32,6 +38,29 @@ use crate::{
 /// must not keep m8r up.
 const GRACE: Duration = Duration::from_secs(5);
 
+/// Whether the pages' process has a restart before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    /// None.
+    No,
+    /// A restart that's asked for: the process ends when the answers are out.
+    Now,
+    /// A change of the settings record that needs a restart, which a run in progress held.
+    Waits,
+}
+
+impl Pending {
+    /// The API's word for it: blank, `now` or `waits`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::No => "",
+            Self::Now => "now",
+            Self::Waits => "waits",
+        }
+    }
+}
+
 /// The way to ask the pages' process to end. It's in the app's shared store, where the
 /// Settings page finds it.
 #[derive(Clone)]
@@ -39,6 +68,9 @@ pub struct Restart {
     asked: watch::Sender<bool>,
     /// Whether this process has the run lock. One caller at a time takes it.
     kept: Arc<Mutex<bool>>,
+    /// A change of the settings record waits for a restart. It does until the process ends:
+    /// every start applies the record.
+    waits: Arc<AtomicBool>,
     grace: Duration,
 }
 
@@ -55,6 +87,7 @@ impl Restart {
         Self {
             asked: watch::Sender::new(false),
             kept: Arc::default(),
+            waits: Arc::default(),
             grace,
         }
     }
@@ -98,6 +131,39 @@ impl Restart {
         Ok(Err(format!(
             "{why} Restart m8r when no run is in progress."
         )))
+    }
+
+    /// What restart the process has before it: one that's asked for, or one that a change
+    /// of the settings record waits for.
+    #[must_use]
+    pub fn pending(&self) -> Pending {
+        if self.is_asked() {
+            return Pending::Now;
+        }
+        if self.waits.load(Ordering::Relaxed) {
+            return Pending::Waits;
+        }
+        Pending::No
+    }
+
+    /// After a save of the settings record: where the save changed what a start applies,
+    /// ask for the restart. A run in progress keeps m8r up, and the change then waits for
+    /// the developer to restart m8r.
+    ///
+    /// A save that changed nothing of that asks for nothing, even while another change
+    /// waits. Nor does one where m8r manages no account: nothing reads those fields there.
+    ///
+    /// # Errors
+    /// As `ask`.
+    pub async fn after_save(&self, ctx: &AppContext, saved: &Saved) -> Result<Pending> {
+        let settings = Settings::from_context(ctx)?;
+        if !saved.needs_restart || !settings.managed {
+            return Ok(self.pending());
+        }
+        if self.ask(&ctx.db, &settings).await?.is_err() {
+            self.waits.store(true, Ordering::Relaxed);
+        }
+        Ok(self.pending())
     }
 
     /// Take the run lock, and say that a restart is asked for. False when a tick holds the

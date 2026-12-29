@@ -1,6 +1,7 @@
 //! m8r as a process, started as an install starts it, with a home and a data directory of
-//! its own. Where it manages its account, a start sees to the account's name and SSH key, and
-//! the Settings page restarts m8r. Where it manages none, it leaves the home alone.
+//! its own. Where it manages its account, a start sees to the account's name and SSH key, the
+//! files of the data directory say what the next start applies, and a save that changes one
+//! of those restarts m8r. Where it manages none, it leaves the home alone.
 //!
 //! Only the pages start here, never the scheduler.
 
@@ -35,10 +36,12 @@ struct Install {
     home: PathBuf,
     data: PathBuf,
     port: u16,
+    /// Where people reach m8r, as its environment says it (`HOST`).
+    host: &'static str,
 }
 
 impl Install {
-    fn new(name: &str) -> Self {
+    fn new(name: &str, host: &'static str) -> Self {
         let dir = std::env::current_dir()
             .unwrap()
             .join("target/test-data")
@@ -55,6 +58,7 @@ impl Install {
             home,
             data,
             port,
+            host,
         }
     }
 
@@ -66,9 +70,11 @@ impl Install {
         self.dir.join("log")
     }
 
-    /// The file that says which name the account must have.
-    fn username(&self) -> PathBuf {
-        self.data.join("username")
+    /// What the files of the data directory say to what starts m8r: `username`, `fqdn` and
+    /// `memory_limit_gb`. None with no such file.
+    fn files(&self) -> [Option<String>; 3] {
+        ["username", "fqdn", "memory_limit_gb"]
+            .map(|name| fs::read_to_string(self.data.join(name)).ok())
     }
 
     /// Where the account's key pair is: the directory, the private key and the public key.
@@ -99,7 +105,7 @@ impl Install {
             .env("LOCO_ENV", "production")
             .env("LOCO_CONFIG_FOLDER", root.join("config"))
             .env("DATABASE_URL", self.database())
-            .env("HOST", "http://m8r.example.com")
+            .env("HOST", self.host)
             .env("M8R_SECRET", "not-a-secret-".repeat(8))
             .env("M8R_DATA", &self.data)
             .env("M8R_MANAGED", managed.to_string())
@@ -183,6 +189,36 @@ impl Install {
         assert_eq!(status, 200, "{body}");
         serde_json::from_str(&body).unwrap()
     }
+
+    /// Save the Settings page's form. Gives the status and the page.
+    async fn save(&self, token: &str, form: &str) -> (u16, String) {
+        self.ask(token, "POST", "/settings", Some((FORM, form)))
+            .await
+    }
+
+    /// Change the settings by the API. Gives the status and the answer.
+    async fn change(&self, token: &str, changes: &Value) -> (u16, Value) {
+        let body = changes.to_string();
+        let (status, answer) = self
+            .ask(token, "PATCH", "/api/settings", Some((JSON, &body)))
+            .await;
+        (status, serde_json::from_str(&answer).unwrap_or_default())
+    }
+}
+
+/// Three lines, as `Install::files` gives them. Blank: no file.
+fn lines(username: &str, fqdn: &str, memory_limit_gb: &str) -> [Option<String>; 3] {
+    [username, fqdn, memory_limit_gb].map(|line| (!line.is_empty()).then(|| format!("{line}\n")))
+}
+
+/// Wait for m8r to end by itself, cleanly: what keeps it up then starts it again.
+async fn ended_cleanly(install: &Install, pages: &mut Child) {
+    let ended = tokio::time::timeout(LIMIT, pages.wait()).await;
+    let ended = ended.expect("m8r didn't end").unwrap();
+    assert!(ended.success(), "{ended}: {}", install.said());
+    assert!(TcpStream::connect(("127.0.0.1", install.port))
+        .await
+        .is_err());
 }
 
 /// The name of the account that the tests run as.
@@ -269,47 +305,51 @@ fn holders(dir: &Path, private: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn where_m8r_manages_its_account_a_start_sees_to_it_and_the_page_restarts_m8r() {
-    let install = Install::new("account-managed");
+async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_m8r() {
+    // People reach this install at a name, with `https`.
+    let install = Install::new("account-managed", "https://m8r.example.com");
     let account = account();
     let (ssh, private, public) = install.key_files();
     let modes = || (mode(&ssh), mode(&private), mode(&public));
-    let username = || fs::read_to_string(install.username()).unwrap();
     let mut pages = install.start(true).await;
 
-    // The start made a key for the account, in a home that had none, and said the account's
-    // name where the entrypoint reads it.
+    // The start made a key for the account, in a home that had none. It said the account's
+    // name where the entrypoint reads it, and the record took the name that people reach
+    // m8r at, which was only in the environment. There's no memory limit, and so no file.
     assert_eq!(modes(), (0o700, 0o600, 0o644));
     let made_private = fs::read_to_string(&private).unwrap();
     let made_public = fs::read_to_string(&public).unwrap();
     let key = made_public.trim_end();
     assert!(key.starts_with("ssh-ed25519 AAAA"), "{key}");
     assert!(key.ends_with(" m8r@m8r.example.com"), "{key}");
-    assert_eq!(username(), format!("{account}\n"));
+    assert_eq!(install.files(), lines(&account, "m8r.example.com", ""));
 
-    // The API has the public key, and nothing of the private one.
+    // The API has the public key, and nothing of the private one. Nothing waits for a
+    // restart.
     let token = install.token().await;
     let (status, answer) = install.get(&token, "/api/settings").await;
     assert_eq!(status, 200, "{answer}");
     assert!(!has_private_key(&answer, &made_private));
-    assert_eq!(
-        serde_json::from_str::<Value>(&answer).unwrap(),
-        json!({
-            "username": account,
-            "dotfiles_repo": "",
-            "repos_dir": "~/git",
-            "ssh_public_key": key,
-        })
-    );
+    let mut settings = json!({
+        "username": account,
+        "dotfiles_repo": "",
+        "repos_dir": "~/git",
+        "ssh_public_key": key,
+        "fqdn": "m8r.example.com",
+        "memory_limit_gb": null,
+        "restart": "",
+    });
+    assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), settings);
 
     // The page says which name the account has, shows the key to copy, and offers the
-    // restart.
+    // restart. The record's name is the address in use, so the page shows no other.
     let in_use = format!("In use now: <code>{account}</code>.");
     let (status, page) = install.get(&token, "/settings").await;
     assert_eq!(status, 200, "{page}");
     assert!(page.contains(&in_use), "{page}");
+    assert!(page.contains("A change restarts m8r"), "{page}");
     assert!(
-        page.contains("A change takes effect at the next start of m8r"),
+        page.contains(r#"name="fqdn" class="wide mono" value="m8r.example.com""#),
         "{page}"
     );
     assert!(page.contains(&format!(">{key}</textarea>")), "{page}");
@@ -317,40 +357,70 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_the_page_restarts_
         page.contains(r#"<form method="post" action="/settings/restart""#),
         "{page}"
     );
-    assert!(!page.contains("m8r doesn't manage the account"), "{page}");
+    for absent in [
+        "m8r doesn't manage the account",
+        r#"id="fqdn-now""#,
+        r#"id="restart-waits""#,
+    ] {
+        assert!(!page.contains(absent), "{absent}: {page}");
+    }
     assert!(!has_private_key(&page, &made_private));
 
-    // A new name is for the next start. The page says both names, and the file has the new
-    // one.
-    let renamed = "username=next-name&dotfiles_repo=&repos_dir=%7E%2Fgit";
+    // While a run is in progress, m8r stays up: a tick holds the run lock then. A change of
+    // what a start applies is saved, and waits. The page says so and says what's in use, and
+    // the files have what the next start reads.
+    let tick = fs::File::create(install.data.join("run.lock")).unwrap();
+    tick.try_lock().unwrap();
+    let form = |username: &str, fqdn: &str, memory_limit_gb: &str| {
+        format!(
+            "username={username}&dotfiles_repo=&repos_dir=%7E%2Fgit&fqdn={fqdn}\
+             &memory_limit_gb={memory_limit_gb}"
+        )
+    };
     let (status, _) = install
-        .ask(&token, "POST", "/settings", Some((FORM, renamed)))
+        .save(&token, &form("next-name", "Next.Example.com", "16"))
         .await;
     assert_eq!(status, 303);
     let (_, page) = install.get(&token, "/settings").await;
-    assert!(page.contains(&in_use), "{page}");
-    assert!(
-        page.contains("At the next start: <code>next-name</code>. Restart m8r to make the change"),
-        "{page}"
+    for shown in [
+        in_use.as_str(),
+        "At the next start: <code>next-name</code>. Restart m8r to make the change",
+        r#"<p class="muted" id="fqdn-now">In use now: <code>https://m8r.example.com</code>.</p>"#,
+        r#"<div class="setup" id="restart-waits">A change of the username, the FQDN or the memory limit GB waits for a restart"#,
+        r#"<form method="post" action="/settings/restart""#,
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    assert_eq!(
+        install.files(),
+        lines("next-name", "next.example.com", "16")
     );
-    assert_eq!(username(), "next-name\n");
-    // The account can't take a name that another account has.
+    settings["username"] = json!("next-name");
+    settings["fqdn"] = json!("next.example.com");
+    settings["memory_limit_gb"] = json!(16);
+    settings["restart"] = json!("waits");
+    assert_eq!(install.settings(&token).await, settings);
+    // The API's change waits too, and its answer says so.
+    let (status, answer) = install
+        .change(&token, &json!({ "memory_limit_gb": 32 }))
+        .await;
+    settings["memory_limit_gb"] = json!(32);
+    assert_eq!((status, answer), (200, settings.clone()));
+    assert_eq!(
+        install.files(),
+        lines("next-name", "next.example.com", "32")
+    );
+    // The account can't take a name that another account has. Nothing of that save is kept.
     let another = if account == "root" { "daemon" } else { "root" };
-    let taken = format!("username={another}&dotfiles_repo=&repos_dir=%7E%2Fgit");
     let (status, page) = install
-        .ask(&token, "POST", "/settings", Some((FORM, &taken)))
+        .save(&token, &form(another, "other.example.com", "64"))
         .await;
     assert_eq!(status, 200);
     assert!(
         page.contains("so m8r&#39;s account can&#39;t take that name."),
         "{page}"
     );
-    assert_eq!(username(), "next-name\n");
-    assert_eq!(install.settings(&token).await["username"], "next-name");
-
-    // While a run is in progress, m8r stays up. A tick holds the run lock then.
-    let tick = fs::File::create(install.data.join("run.lock")).unwrap();
-    tick.try_lock().unwrap();
+    // The Restart button refuses as long as the run is in progress.
     let (status, page) = install.ask(&token, "POST", "/settings/restart", None).await;
     assert_eq!(status, 200);
     assert!(
@@ -360,41 +430,84 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_the_page_restarts_
         ),
         "{page}"
     );
+    assert_eq!(install.settings(&token).await, settings);
+    assert_eq!(
+        install.files(),
+        lines("next-name", "next.example.com", "32")
+    );
     assert!(pages.try_wait().unwrap().is_none());
-    assert_eq!(install.settings(&token).await["username"], "next-name");
     drop(tick);
 
-    // The restart: the page says so, and the process ends cleanly, for what keeps m8r up to
-    // start it again.
-    let (status, page) = install.ask(&token, "POST", "/settings/restart", None).await;
+    // No run is in progress now. A save that changes none of the three restarts nothing: the
+    // change that waits is the developer's to apply.
+    let (status, answer) = install
+        .change(
+            &token,
+            &json!({ "repos_dir": "~/src", "fqdn": "next.example.com" }),
+        )
+        .await;
+    settings["repos_dir"] = json!("~/src");
+    assert_eq!((status, answer), (200, settings.clone()));
+    let (status, _) = install
+        .save(&token, &form("next-name", "next.example.com", "32"))
+        .await;
+    assert_eq!(status, 303);
+    assert!(pages.try_wait().unwrap().is_none());
+
+    // A save that changes one of them restarts m8r at once: the page says so, and the
+    // process ends cleanly, for what keeps m8r up to start it again.
+    let (status, page) = install
+        .save(&token, &form("next-name", "next.example.com", ""))
+        .await;
     assert_eq!(status, 200);
     assert!(page.contains("m8r is restarting"), "{page}");
-    let ended = tokio::time::timeout(LIMIT, pages.wait()).await;
-    let ended = ended.expect("m8r didn't end").unwrap();
-    assert!(ended.success(), "{ended}: {}", install.said());
-    assert!(TcpStream::connect(("127.0.0.1", install.port))
-        .await
-        .is_err());
+    ended_cleanly(&install, &mut pages).await;
+    assert_eq!(install.files(), lines("next-name", "next.example.com", ""));
 
     // The next start, with a home that was lost: the account gets the same key back. Here
-    // nothing gave the account the new name, as the entrypoint does in the container. The
-    // name stays as it was saved, for the start that does.
+    // nothing gave the account the new name or m8r the new address, as the entrypoint does
+    // in the container. The record keeps what was saved, for the start that does, and it
+    // takes no name from the environment again.
     fs::remove_dir_all(&install.home).unwrap();
     fs::create_dir_all(&install.home).unwrap();
     let mut pages = install.start(true).await;
     assert!(fs::read_to_string(&private).unwrap() == made_private);
     assert_eq!(fs::read_to_string(&public).unwrap(), made_public);
     assert_eq!(modes(), (0o700, 0o600, 0o644));
-    assert_eq!(username(), "next-name\n");
-    let settings = install.settings(&token).await;
-    assert_eq!(settings["username"], "next-name");
-    assert_eq!(settings["ssh_public_key"], key);
+    assert_eq!(install.files(), lines("next-name", "next.example.com", ""));
+    settings["repos_dir"] = json!("~/git");
+    settings["memory_limit_gb"] = json!(null);
+    // Nothing waits: a start applies the record, and no save changed it since.
+    settings["restart"] = json!("");
+    assert_eq!(install.settings(&token).await, settings);
     let (_, page) = install.get(&token, "/settings").await;
-    assert!(
-        page.contains(&in_use) && page.contains("At the next start: <code>next-name</code>."),
-        "{page}"
-    );
-    pages.kill().await.unwrap();
+    for shown in [
+        in_use.as_str(),
+        "At the next start: <code>next-name</code>.",
+        r#"id="fqdn-now">In use now: <code>https://m8r.example.com</code>.</p>"#,
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    assert!(!page.contains(r#"id="restart-waits""#), "{page}");
+
+    // The API restarts m8r in the same way. A change that changes nothing of the three
+    // doesn't, and one that does says so in its answer, which is the last thing m8r sends.
+    let (status, answer) = install
+        .change(
+            &token,
+            &json!({ "username": "next-name", "fqdn": "next.example.com", "memory_limit_gb": null }),
+        )
+        .await;
+    assert_eq!((status, answer), (200, settings.clone()));
+    assert!(pages.try_wait().unwrap().is_none());
+    let (status, answer) = install
+        .change(&token, &json!({ "fqdn": "M8R.Example.com" }))
+        .await;
+    settings["fqdn"] = json!("m8r.example.com");
+    settings["restart"] = json!("now");
+    assert_eq!((status, answer), (200, settings.clone()));
+    ended_cleanly(&install, &mut pages).await;
+    assert_eq!(install.files(), lines("next-name", "m8r.example.com", ""));
 
     // Nothing that m8r printed has the private key, with all that it says at `trace` and
     // each query that it made.
@@ -420,7 +533,7 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_the_page_restarts_
 
 #[tokio::test]
 async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
-    let install = Install::new("account-not-managed");
+    let install = Install::new("account-not-managed", "https://m8r.example.com");
     let (ssh, private, public) = install.key_files();
     // The developer's home has a key of its own and a dotfile, from long ago, so that a file
     // that's written again shows.
@@ -449,42 +562,55 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
     let mut pages = install.start(false).await;
     let token = install.token().await;
 
-    // m8r took no key, and the page says that it manages nothing here.
+    // m8r took no key, and no name from the environment for the record. The page says that
+    // it manages nothing here, and what that means.
     let as_new = json!({
         "username": "",
         "dotfiles_repo": "",
         "repos_dir": "~/git",
         "ssh_public_key": "",
+        "fqdn": "",
+        "memory_limit_gb": null,
+        "restart": "",
     });
     assert_eq!(install.settings(&token).await, as_new);
     let (status, page) = install.get(&token, "/settings").await;
     assert_eq!(status, 200, "{page}");
-    assert!(
-        page.contains("m8r doesn't manage the account here"),
-        "{page}"
-    );
-    assert!(page.contains("m8r has no SSH key here."), "{page}");
-    assert!(!page.contains("Restart m8r"), "{page}");
+    for shown in [
+        "m8r doesn't manage the account here",
+        "the FQDN and the memory limit GB have no effect.",
+        "m8r has no SSH key here.",
+        "In use now: <code>https://m8r.example.com</code>, the address that m8r was started with.",
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    for absent in ["Restart m8r", "restarts m8r", r#"id="restart-waits""#] {
+        assert!(!page.contains(absent), "{absent}: {page}");
+    }
 
-    // What the developer says is kept, and that's all: a name is only a name here.
+    // What the developer says is kept, and that's all: a name is only a name here, and
+    // nothing reads the FQDN or the memory limit. No change restarts m8r, and none waits.
     let said = "username=dev&dotfiles_repo=git%40git.example.com%3Adev%2Fdotfiles.git\
-                &repos_dir=%7E%2Fsrc";
-    let (status, _) = install
-        .ask(&token, "POST", "/settings", Some((FORM, said)))
-        .await;
+                &repos_dir=%7E%2Fsrc&fqdn=other.example.com&memory_limit_gb=16";
+    let (status, _) = install.save(&token, said).await;
     assert_eq!(status, 303);
-    let named = r#"{"username": "root"}"#;
-    let (status, answer) = install
-        .ask(&token, "PATCH", "/api/settings", Some((JSON, named)))
-        .await;
-    assert_eq!(status, 200, "{answer}");
     let kept = json!({
         "username": "root",
         "dotfiles_repo": "git@git.example.com:dev/dotfiles.git",
         "repos_dir": "~/src",
         "ssh_public_key": "",
+        "fqdn": "other.example.com",
+        "memory_limit_gb": 8,
+        "restart": "",
     });
+    let (status, answer) = install
+        .change(&token, &json!({ "username": "root", "memory_limit_gb": 8 }))
+        .await;
+    assert_eq!((status, answer), (200, kept.clone()));
     assert_eq!(install.settings(&token).await, kept);
+    let (_, page) = install.get(&token, "/settings").await;
+    assert!(!page.contains(r#"id="restart-waits""#), "{page}");
+    assert_eq!(install.files(), [None, None, None]);
     // Nothing would start m8r again, so it stays up.
     let (status, page) = install.ask(&token, "POST", "/settings/restart", None).await;
     assert_eq!(status, 200);
@@ -503,8 +629,8 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
         holders(&install.dir, &own_private),
         ["home/.ssh/id_ed25519"]
     );
-    // m8r wrote its database in its data directory, and nothing else anywhere here: no
-    // `username` file, and no lock for a restart.
+    // m8r wrote its database in its data directory, and nothing else anywhere here: no file
+    // for what starts m8r, and no lock for a restart.
     let written = names(&install.data);
     assert!(
         written.iter().all(|name| name.starts_with("m8r.sqlite")),

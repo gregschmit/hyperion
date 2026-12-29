@@ -113,8 +113,9 @@ one, set `M8R_AGENT` in [/etc/default/m8r](../src/etc/default/m8r), and restart 
 `M8R_MANAGED` says whether the account that m8r runs as is m8r's own to manage. It's `false`
 unless you set it, and m8r then writes nothing outside its data directory and reads no
 `~/.ssh`. Set it to `true` only where that account is for m8r alone, as in a container: m8r
-then sees to the account's name and its SSH key, and can restart itself. [Settings](#settings)
-says what it does. For that it needs `ssh-keygen` and `id`.
+then sees to the account's name and its SSH key, writes the files `username`, `fqdn` and
+`memory_limit_gb` in its data directory for what starts m8r, and can restart itself.
+[Settings](#settings) says what it does. For that it needs `ssh-keygen` and `id`.
 
 ## Using it
 
@@ -456,19 +457,44 @@ changes it, and so does the API. **Passkeys** and **Connections** are tabs of th
   `~/` or `/`. A repo's path is from it (see [Repos](#repos)). A change moves no clone. Move
   the clones too: a repo whose directory is then missing has its error, and its runs fail.
   m8r refuses a repos dir that makes two repos one clone.
+- **FQDN** is the name that people and MCP clients reach m8r at: a host name and nothing more,
+  such as `m8r.example.com`, with no scheme, no port and no path. m8r keeps it lowercase. With
+  no FQDN, m8r's address is the one that its environment says (`HOST`). Passkeys and
+  connections belong to a name. So after a change, sign in with a link from `m8r link`, and add
+  a passkey again. The proxy in front of m8r and its certificate must answer for the name: m8r
+  changes neither.
+- **Memory limit GB** is the most memory that m8r and its runs get: a whole number of GB from 1
+  to 99999, where 1 GB is 1024³ bytes. With no value, the limit is 62.5% of the system's
+  memory. Where m8r can read the limit that's in force (`/sys/fs/cgroup/memory.max`), the page
+  shows it, with "set" for a limit of whole GB and "automatic" for any other.
 - **The SSH public key** is the one that m8r's account shows to a forge. Copy it from the
   page, and add it to your account on each forge that m8r clones from or pushes to. Where
   m8r doesn't manage its account, it makes no key and leaves the account's key files alone:
   the page then shows a key only if the record has one, from a start that did manage it.
 
-Where `M8R_MANAGED` is `false`, m8r only keeps what you say. Where it's `true`, m8r manages
-its account, and each start of the pages sees to it:
+Where `M8R_MANAGED` is `false`, m8r only keeps what you say: nothing there reads the username,
+the FQDN or the memory limit GB, and the page says so. Where it's `true`, m8r manages its
+account, and each start of the pages sees to it:
 
-- **The name.** A blank username takes the name that the account has. A new username is for
-  the next start: m8r writes it in the file `username` of its data directory, and what
-  starts m8r reads that file, renames the account and moves its home. Until a start does
-  that, the page says which name is in use, and which one comes. m8r refuses a name that
-  another account has.
+- **The name.** A blank username takes the name that the account has. m8r refuses a name that
+  another account has. What starts m8r gives the account a new name, and moves its home. Until
+  a start does that, the page says which name is in use, and which one comes.
+- **The address.** A record with no FQDN takes the name that people reach m8r at, if `HOST` is
+  `https://` and a host name with a dot, and nothing more: `https://m8r.example.com` gives
+  `m8r.example.com`. It takes none from `http`, from `localhost`, from an address in numbers,
+  or from an address with a port or a path. So the name that was only in the environment is in
+  the record, and from then on the record rules: m8r's address is `https://` and the FQDN.
+  While the address in use is another one, the page shows it.
+- **The files.** m8r writes `username`, `fqdn` and `memory_limit_gb` in its data directory, for
+  what starts m8r: in the container, the entrypoint reads the first two at its start, and the
+  host reads the third before it starts the container. Each file is one line, which is the
+  record's value, and a field with no value has no file. A save writes the files of what it
+  changes before the record keeps the change, and a save that fails leaves them as they were.
+  Each start makes the three say what the record says.
+- **A change that needs a restart.** A start applies the username, the FQDN and the memory
+  limit GB. So a save that changes one of them restarts m8r at once, from the page and from the
+  API. While a run is in progress, m8r keeps the change and stays up: the page says that the
+  change waits for a restart, and **Restart m8r** applies it when no run is in progress.
 - **Restart m8r** ends the pages cleanly, with exit status 0. What keeps m8r up must start
   it again after such an end, and not only after a failure. m8r refuses while a run is in
   progress, because a restart would end the run. From the request until the process is gone,
@@ -501,8 +527,8 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
 - **`API`:** a tick couldn't reach m8r's pages as a run would, so an agent can't change the
   watchlist. A tick that can clears it.
-- **`account`:** where m8r manages its account, a start of the pages couldn't write the
-  account's name, or couldn't read or write its SSH key (see [Settings](#settings)). A start
+- **`account`:** where m8r manages its account, a start of the pages couldn't write a file for
+  what starts m8r, or couldn't read or write its SSH key (see [Settings](#settings)). A start
   that can clears it.
 - **`gh`, `glab`:** the tool is missing, or it failed for a host, when m8r asked a forge about
   the watchlist. It clears when the tool works, or when no item needs it.
@@ -624,15 +650,22 @@ m8r task revoke name:duet                                   # ends one
   events of a run that had started before), and `over`. What can't be saved comes back as a
   400 with the reason in `description`.
 - **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
-  gives `username`, `dotfiles_repo`, `repos_dir` and `ssh_public_key`. `PATCH` changes the
-  first three, only the fields supplied, and answers the same way. Its body is an object, and
-  m8r refuses a field that it doesn't know, by its name (422): a misspelled one, or a key.
-  Nothing gives or takes the private key.
+  gives `username`, `dotfiles_repo`, `repos_dir`, `ssh_public_key`, `fqdn`, `memory_limit_gb`
+  and `restart`. `PATCH` changes `username`, `dotfiles_repo`, `repos_dir`, `fqdn` and
+  `memory_limit_gb`, only the fields supplied, and answers the same way. `memory_limit_gb` is a
+  whole number, or `null` for no value. The body is an object, and m8r refuses a field that it
+  doesn't know, by its name (422): a misspelled one, or a key. It refuses a `memory_limit_gb`
+  that is text, such as `"16"`, the same way. Nothing gives or takes the private key.
 
   ```sh
   curl -X PATCH https://m8r.schmit.net/api/settings -H "Authorization: Bearer $TOKEN" \
-    --json '{"repos_dir": "~/git"}'
+    --json '{"repos_dir": "~/git", "memory_limit_gb": null}'
   ```
+
+  `restart` says what the record means for m8r, where m8r manages its account (see
+  [Settings](#settings)). It's `now` in the answer to a change that restarts m8r: m8r ends when
+  the answer is out, and it's up again some seconds later. It's `waits` while a change waits
+  for a restart, because a run was in progress. It's blank when nothing waits.
 - **Publishing** takes `POST /api/artifacts` with a `name` and either `html` (a self-contained
   page) or `url` (HTTPS). A run token identifies the run automatically. Supply `dashboard` to
   publish to that dashboard instead. A token with scope `artifacts` can publish to dashboards
@@ -777,6 +810,11 @@ What goes with that:
 - **`M8R_MANAGED`** is `false` unless you set it: m8r keeps the settings, and manages no
   account. Where you set it to `true`, a start sees to the account (see
   [Settings](#settings)).
+- **`HOST`** is the first start's value, where m8r manages its account. On hyperion it's
+  `https://m8r.schmit.net`. The first start there puts `m8r.schmit.net` in the record as its
+  FQDN, with no step of yours, and writes the file `fqdn`. After that the record rules: change
+  the name on the Settings page, and not in [/etc/default/m8r](../src/etc/default/m8r). The
+  memory limit GB starts with no value, which is 62.5% of the system's memory.
 
 Before you roll this migration back, give each task that has a blank `when` a time, or remove
 it: the release before never runs such a schedule, and can't save it unchanged.
@@ -887,6 +925,12 @@ wrote. Expect a prompt injection someday.
   account. Give the key the least rights on each forge. m8r itself shows the private key
   nowhere: no page, API answer, MCP tool, error or log line has it. The settings are for a
   session or a token with scope `all`.
+- **The address and the memory limit are the account's.** A session or a token with scope `all`
+  can change the FQDN and the memory limit GB, and such a change restarts m8r. An agent can do
+  the same with no token: it runs as the account, which writes the record and the files that a
+  start reads. So the memory limit stops a run that grows by accident, and not an agent that
+  wants more. With a wrong FQDN, the passkeys and the links that m8r prints don't work until
+  the name is put right.
 - **A session is the keys.** Whoever holds a live link or session can change the prompts and
   the tasks' commands, and so run anything as `m8r`. So can a token whose scope has
   `tasks`. Keep links short-lived, and give a token the least that its holder needs.
@@ -1159,7 +1203,7 @@ errors           subject (one open error at most), message,
 tokens           name (unique), digest (unique), scope
 
 settings         one row: username, dotfiles_repo, repos_dir, ssh_public_key,
-                 ssh_private_key
+                 ssh_private_key, fqdn, memory_limit_gb (optional; 1 or more)
 
 oauth_clients    client_id (unique: the address of the client's document), client_name,
                  redirect_uris (a list, one to a line)

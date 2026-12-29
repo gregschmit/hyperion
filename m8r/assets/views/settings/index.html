@@ -2,12 +2,18 @@
 {% block title %}Settings · m8r{% endblock title %}
 {% block content %}
 {% include "settings/tabs.html" %}
-<p class="muted">Who m8r is on this host: the account that it runs as, and where that account
-  keeps its clones.{% if not settings.managed %} m8r doesn't manage the account here
-  (<code>M8R_MANAGED</code> is off). It keeps what you say, renames no account and makes no SSH
-  key.{% endif %}</p>
+<p class="muted">Who m8r is on this host: the account that it runs as, where that account
+  keeps its clones, the name that people reach m8r at, and how much memory it gets.{% if not
+  settings.managed %} m8r doesn't manage the account here (<code>M8R_MANAGED</code> is off). It
+  keeps what you say, renames no account and makes no SSH key, and the FQDN and the memory limit
+  GB have no effect.{% endif %}</p>
 
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
+{% if settings.waits %}
+<div class="setup" id="restart-waits">A change of the username, the FQDN or the memory limit GB
+  waits for a restart: a run was in progress when it was saved. Restart m8r, below, when no run
+  is in progress.</div>
+{% endif %}
 <form method="post" action="/settings">
   <label for="username">Username <small>the name of the account that m8r runs as</small></label>
   <input type="text" id="username" name="username" class="mono" value="{{ form.username }}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -15,8 +21,8 @@
   <p class="muted" id="username-now">In use now: <code>{{ settings.username_now }}</code>.
     {% if settings.username != settings.username_now %}At the next start:
     <code>{{ settings.username }}</code>. Restart m8r to make the change: the account then gets
-    the new name, and its home moves with it.{% else %}A change takes effect at the next start
-    of m8r: the account then gets the new name, and its home moves with it.{% endif %}</p>
+    the new name, and its home moves with it.{% else %}A change restarts m8r: the account then
+    gets the new name, and its home moves with it.{% endif %}</p>
   {% endif %}
 
   <label for="dotfiles_repo">Dotfiles repo <small>the account's dotfiles, as <code>git clone</code>
@@ -28,7 +34,26 @@
     clones too, or a repo's directory is missing and its runs fail.</small></label>
   <input type="text" id="repos_dir" name="repos_dir" class="mono" value="{{ form.repos_dir }}" placeholder="~/git" autocomplete="off" autocapitalize="none" spellcheck="false" required>
 
-  <p><button class="primary">Save</button></p>
+  <label for="fqdn">FQDN <small>the name that people and MCP clients reach m8r at. Passkeys and
+    connections belong to a name: after a change, sign in with a link from <code>m8r link</code>,
+    and add a passkey again. The proxy in front of m8r and its certificate must answer for the
+    name.</small></label>
+  <input type="text" id="fqdn" name="fqdn" class="wide mono" value="{{ form.fqdn }}" placeholder="m8r.example.com" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">
+  {% if settings.url_differs %}
+  <p class="muted" id="fqdn-now">In use now: <code>{{ settings.url }}</code>{% if not settings.fqdn
+    %}, the address that m8r was started with{% endif %}.</p>
+  {% endif %}
+
+  <label for="memory_limit_gb">Memory limit GB <small>the most memory that m8r and its runs get,
+    in whole GB. Blank: 62.5% of the system's memory.</small></label>
+  <input type="text" id="memory_limit_gb" name="memory_limit_gb" class="mono" value="{{ form.memory_limit_gb }}" inputmode="numeric" maxlength="5" autocomplete="off">
+  {% if settings.memory_max %}
+  <p class="muted" id="memory-max">In force now: <code>{{ settings.memory_max }}</code>, {% if settings.memory_is_set %}set{% else %}automatic{% endif %}.</p>
+  {% endif %}
+
+  <p><button class="primary">Save</button>{% if settings.managed %}
+    <span class="muted">A change of the username, the FQDN or the memory limit GB restarts m8r
+    at once, unless a run is in progress.</span>{% endif %}</p>
 </form>
 
 <h2>SSH public key</h2>

@@ -16,6 +16,8 @@ pub struct Model {
     pub ssh_public_key: String,
     #[sea_orm(column_type = "Text")]
     pub ssh_private_key: String,
+    pub fqdn: String,
+    pub memory_limit_gb: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

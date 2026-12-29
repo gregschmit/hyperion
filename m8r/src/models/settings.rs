@@ -1,6 +1,7 @@
 //! The settings record: one row that says who m8r is on its host. It has the name of the
 //! account that m8r runs as, the developer's dotfiles repo, the directory that a repo's path
-//! is from, and the account's SSH key pair.
+//! is from, the account's SSH key pair, the name that people reach m8r at, and a limit on
+//! m8r's memory.
 //!
 //! It isn't `crate::settings::Settings`. That one is the `settings:` block of the config
 //! file, which an install is given. The record is what the developer says in the pages.
@@ -23,7 +24,7 @@ use std::{
 
 pub use super::_entities::settings::{ActiveModel, Column, Entity, Model};
 use loco_rs::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use tokio::process::Command;
 
 use super::{errors, repos, Checked};
@@ -38,6 +39,21 @@ const TOOL_LIMIT: Duration = Duration::from_secs(15);
 /// The longest name that Linux gives an account.
 const USERNAME_LENGTH: usize = 32;
 
+/// The longest host name, and the longest of its parts.
+const FQDN_LENGTH: usize = 253;
+const LABEL_LENGTH: usize = 63;
+
+/// The highest memory limit: five digits, which is all that the host reads of its file.
+const MEMORY_LIMIT_GB: i64 = 99_999;
+
+/// Where a container reads the most memory that it gets: the limit of its own cgroup.
+const MEMORY_MAX: &str = "/sys/fs/cgroup/memory.max";
+
+/// One save of the record at a time, in the pages' process. A save writes files too, and
+/// puts them back when it fails. The database's one writer at a time doesn't cover that: a
+/// rollback lets the next writer in before the files are back.
+static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// What changes on the record: only what's there. Nobody sets the key pair. m8r refuses a
 /// field that it doesn't know: a misspelled `repos_dir` would else change nothing.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -46,11 +62,74 @@ pub struct Changes {
     pub username: Option<String>,
     pub dotfiles_repo: Option<String>,
     pub repos_dir: Option<String>,
+    pub fqdn: Option<String>,
+    /// With no field, the limit stays. `null` takes it away, and so does the blank text
+    /// that the page sends.
+    #[serde(default, deserialize_with = "given")]
+    pub memory_limit_gb: Option<Option<Limit>>,
+}
+
+/// A field that's there, whatever it holds: `null` is something to save, and no field isn't.
+fn given<'de, D: Deserializer<'de>>(field: D) -> Result<Option<Option<Limit>>, D::Error> {
+    Option::deserialize(field).map(Some)
+}
+
+/// A memory limit as it comes: the API's number, or the text of the page's field. A number
+/// that isn't whole comes too, so that it gets the answer of the check.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Limit {
+    Number(i64),
+    Fraction(f64),
+    Text(String),
+}
+
+impl Limit {
+    /// What the page's field shows for it.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::Number(gb) => gb.to_string(),
+            Self::Fraction(gb) => gb.to_string(),
+            Self::Text(text) => text.clone(),
+        }
+    }
+
+    /// The limit in GB, none for blank text, or why this isn't a limit.
+    fn checked(&self) -> Checked<Option<i64>> {
+        let gb = match self {
+            Self::Number(gb) => Some(*gb),
+            Self::Fraction(_) => None,
+            Self::Text(text) => match text.trim() {
+                "" => return Ok(None),
+                // Digits and nothing else: no sign, and no fraction.
+                digits if digits.bytes().all(|digit| digit.is_ascii_digit()) => digits.parse().ok(),
+                _ => None,
+            },
+        };
+        match gb {
+            Some(gb) if (1..=MEMORY_LIMIT_GB).contains(&gb) => Ok(Some(gb)),
+            _ => Err(format!(
+                "A memory limit GB is a whole number of GB, from 1 to {MEMORY_LIMIT_GB}. With no \
+                 value, the limit is 62.5% of the system's memory."
+            )),
+        }
+    }
+}
+
+/// Changes that passed their checks: each field as it's kept.
+struct Kept {
+    username: Option<String>,
+    dotfiles_repo: Option<String>,
+    repos_dir: Option<String>,
+    fqdn: Option<String>,
+    memory_limit_gb: Option<Option<i64>>,
 }
 
 impl Changes {
-    /// These changes with each field as it's kept, or why one of them can't be saved.
-    fn checked(&self) -> Checked<Self> {
+    /// These changes with each field as it's kept, or why one of them can't be saved: the
+    /// first that's wrong, in the order of the page's fields.
+    fn checked(&self) -> Checked<Kept> {
         let username = match self.username.as_deref().map(str::trim) {
             // Blank: m8r was told no name.
             Some("") => Some(String::new()),
@@ -58,11 +137,20 @@ impl Changes {
             None => None,
         };
         let dotfiles_repo = self.dotfiles_repo.as_deref().map(clone_source);
-        let repos_dir = self.repos_dir.as_deref().map(whole_place);
-        Ok(Self {
+        let dotfiles_repo = dotfiles_repo.transpose()?;
+        let repos_dir = self.repos_dir.as_deref().map(whole_place).transpose()?;
+        let fqdn = self.fqdn.as_deref().map(host_name).transpose()?;
+        let memory_limit_gb = match &self.memory_limit_gb {
+            Some(Some(limit)) => Some(limit.checked()?),
+            Some(None) => Some(None),
+            None => None,
+        };
+        Ok(Kept {
             username,
-            dotfiles_repo: dotfiles_repo.transpose()?,
-            repos_dir: repos_dir.transpose()?,
+            dotfiles_repo,
+            repos_dir,
+            fqdn,
+            memory_limit_gb,
         })
     }
 }
@@ -114,6 +202,70 @@ fn whole_place(text: &str) -> Checked<String> {
     Ok(dir.to_string())
 }
 
+/// A host name as m8r keeps it, which is lowercase, or why `text` isn't one. Blank: there's
+/// none.
+fn host_name(text: &str) -> Checked<String> {
+    let name = text.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return Ok(name);
+    }
+    let is_label = |label: &str| {
+        let letters = label
+            .bytes()
+            .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == b'-');
+        let whole = !label.is_empty() && !label.starts_with('-') && !label.ends_with('-');
+        letters && whole && label.len() <= LABEL_LENGTH
+    };
+    let dotted = name.contains('.') && name.split('.').all(is_label);
+    // An address is no name, and a browser reads more as an address than numbers with dots:
+    // `127.0.0.0x1` is 127.0.0.1 there. So the name is one that a URL has as it's written.
+    let named = dotted
+        && url::Url::parse(&format!("https://{name}"))
+            .is_ok_and(|url| matches!(url.host(), Some(url::Host::Domain(host)) if host == name));
+    if !named || name.len() > FQDN_LENGTH {
+        return Err(format!(
+            "An FQDN is a host name and nothing more, such as m8r.example.com: parts of \
+             letters, digits and hyphens with dots between them, and {FQDN_LENGTH} characters \
+             at most. It has no scheme, no port and no path, and it's no address."
+        ));
+    }
+    Ok(name)
+}
+
+/// The limit that a cgroup's `memory.max` says, in bytes. None with no such file, and when
+/// the file says `max`: that cgroup has no limit of its own.
+#[must_use]
+pub fn memory_max(file: &Path) -> Option<u64> {
+    fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+/// Whether a limit in force is a set one, and not the automatic one. The host gives a
+/// `memory_limit_gb` as whole GB of 1024³. Its automatic limit is 62.5% of the memory that
+/// the kernel counts, which is less than the installed memory and so no whole number of GB.
+#[must_use]
+pub fn memory_is_set(bytes: u64) -> bool {
+    bytes.is_multiple_of(1024 * 1024 * 1024)
+}
+
+/// A save of the record.
+#[derive(Clone)]
+pub struct Saved {
+    /// The record as it is now.
+    pub record: Model,
+    /// Whether the save changed `username`, `fqdn` or `memory_limit_gb`. A start of m8r
+    /// applies those, so where m8r manages its account, the change needs a restart.
+    pub needs_restart: bool,
+}
+
+/// The record has the private key, so this prints none of it.
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Saved")
+            .field("needs_restart", &self.needs_restart)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The home of the account that m8r runs as.
 fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
@@ -143,6 +295,10 @@ pub fn dir_of(repos_dir: &str, path: &str, home: &Path) -> PathBuf {
     place(repos_dir.trim(), home).join(path)
 }
 
+/// A file of the data directory, and what it says: its name, and its one line. With no
+/// value, there's no file.
+type File = (&'static str, String);
+
 /// What m8r needs to see to its account. It does that only where the config says `managed`,
 /// which is in the container: there the account is m8r's own. Anywhere else the home is the
 /// developer's, and m8r reads and writes nothing in it.
@@ -152,10 +308,10 @@ pub struct Managed {
     pub username: String,
     /// The account's home, where `.ssh` is.
     pub home: PathBuf,
-    /// m8r's data directory, where the `username` file is.
+    /// m8r's data directory, where the files for what starts m8r are.
     pub data: PathBuf,
-    /// The host of `settings.url`, which the comment of a new key names.
-    pub host: String,
+    /// `settings.url`: where people reach m8r now.
+    pub url: String,
 }
 
 impl Managed {
@@ -184,14 +340,45 @@ impl Managed {
                 said(&id)
             ));
         }
-        let url = url::Url::parse(&settings.url).ok();
-        let host = url.as_ref().and_then(url::Url::host_str);
         Ok(Self {
             username,
             home,
             data: settings.data.clone(),
-            host: host.unwrap_or_default().to_string(),
+            url: settings.url.clone(),
         })
+    }
+
+    /// The host of `settings.url`, which the comment of a new key names.
+    fn host(&self) -> String {
+        let url = url::Url::parse(&self.url).ok();
+        let host = url.as_ref().and_then(url::Url::host_str);
+        host.unwrap_or_default().to_string()
+    }
+
+    /// The name that people reach m8r at now, if `settings.url` is `https://` and a host
+    /// name, and nothing more. A record with no `fqdn` takes it. An address with a port, a
+    /// path or a user stays in the environment: `https://<fqdn>` would be another address.
+    fn fqdn(&self) -> Option<String> {
+        let url = url::Url::parse(self.url.trim()).ok()?;
+        let Some(url::Host::Domain(host)) = url.host() else {
+            return None;
+        };
+        // `port` is none for the port that `https` has anyway.
+        let only_a_name = url.scheme() == "https"
+            && url.port().is_none()
+            && url.path() == "/"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none();
+        let name = host_name(host).ok().filter(|name| !name.is_empty());
+        name.filter(|_| only_a_name)
+    }
+
+    /// The memory limit in force, in bytes, if the container's cgroup says one.
+    #[must_use]
+    pub fn memory_max(&self) -> Option<u64> {
+        memory_max(Path::new(MEMORY_MAX))
     }
 
     /// The file that says which name the account must have. The container's entrypoint
@@ -201,18 +388,48 @@ impl Managed {
         self.data.join("username")
     }
 
-    /// Put `username` in the `username` file, unless that's what it says.
-    fn write_username(&self, username: &str) -> io::Result<()> {
-        let file = self.username_file();
-        if fs::read_to_string(&file).is_ok_and(|held| held.trim() == username) {
+    /// Make `files` of the data directory say their values (see `Model::files`). It tries
+    /// each of them, and gives the name of the first that it couldn't write, with why.
+    fn write_files(&self, files: &[File]) -> std::result::Result<(), (&'static str, io::Error)> {
+        let mut failed = None;
+        for (name, value) in files {
+            if let Err(err) = self.put_file(name, value) {
+                failed.get_or_insert((*name, err));
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Make the file `name` of the data directory say `value`: one line. With no value, the
+    /// file goes.
+    fn put_file(&self, name: &str, value: &str) -> io::Result<()> {
+        let file = self.data.join(name);
+        if value.is_empty() {
+            return gone(&file);
+        }
+        let line = format!("{value}\n");
+        // What reads the file takes no link, so a link that leads to this line isn't it.
+        let is_file = fs::symlink_metadata(&file).is_ok_and(|about| about.is_file());
+        if is_file && fs::read_to_string(&file).is_ok_and(|held| held == line) {
             return Ok(());
         }
         fs::create_dir_all(&self.data)?;
-        // A whole file takes the place of the one that's there: the entrypoint never reads
-        // half a name.
-        let new = self.data.join("username.new");
-        fs::write(&new, format!("{username}\n"))?;
+        // A whole file takes the place of the one that's there: nothing ever reads half a
+        // line. It's a new file each time: one that was left there could be a link, which
+        // would take the line elsewhere and then be the file.
+        let new = self.data.join(format!("{name}.new"));
+        gone(&new)?;
+        let mut whole = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&new)?;
+        whole.write_all(line.as_bytes())?;
         fs::rename(new, file)
+    }
+
+    /// Why m8r can't write the file `name` of the data directory.
+    fn cant_write(&self, name: &str, err: &io::Error) -> String {
+        format!("m8r can't write {}: {err}.", self.data.join(name).display())
     }
 
     /// Whether the system has an account called `name`, or why `id` can't say.
@@ -394,14 +611,19 @@ impl KeyFiles {
     }
 }
 
+/// Remove the file at `path`. One that isn't there is gone already.
+fn gone(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
 /// Put `text` in the file at `path`, unless that's what it holds, and give the file `mode`.
 fn put(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     if fs::read_to_string(path).ok().as_deref() != Some(text) {
         // A new file, which has its mode before it has the text.
-        match fs::remove_file(path) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-            _ => {}
-        }
+        gone(path)?;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -459,22 +681,43 @@ impl Model {
         dir_of(&self.repos_dir, path, &home())
     }
 
+    /// What a start of m8r applies of the record: the account's name, the name that people
+    /// reach m8r at, and the memory limit. What starts m8r reads them from `files`.
+    fn applied(&self) -> (&str, &str, Option<i64>) {
+        (&self.username, &self.fqdn, self.memory_limit_gb)
+    }
+
+    /// The files that say the record to what starts m8r: `username` and `fqdn` for the
+    /// container's entrypoint, and `memory_limit_gb` for the host. Each has the name of its
+    /// column.
+    fn files(&self) -> [File; 3] {
+        let limit = self.memory_limit_gb.map(|gb| gb.to_string());
+        [
+            ("username", self.username.clone()),
+            ("fqdn", self.fqdn.clone()),
+            ("memory_limit_gb", limit.unwrap_or_default()),
+        ]
+    }
+
     /// Change the record: only what `changes` has. A change of `repos_dir` moves no clone,
     /// and it can't make two repos one clone.
     ///
     /// Where m8r manages its account (`managed`), a blank username is the name that the
-    /// account has, another name must be free for the account to take, and the `username`
-    /// file gets the name that's saved. The account gets it at the next start.
+    /// account has, another name must be free for the account to take, and the files of the
+    /// data directory get what's saved of `username`, `fqdn` and `memory_limit_gb`. The next
+    /// start applies it.
     ///
     /// # Errors
-    /// When a query fails, `id` can't run, or the `username` file can't be written. The record
-    /// and the file then say what they said.
+    /// When a query fails, `id` can't run, or one of those files can't be written. The record
+    /// and the files then say what they said. If a file can't be put back, the error says
+    /// which one.
     pub async fn change(
         db: &DatabaseConnection,
         managed: Option<&Managed>,
         changes: Changes,
-    ) -> ModelResult<Checked<Self>> {
-        let record = Self::get(db).await?;
+    ) -> ModelResult<Checked<Saved>> {
+        let _one = SAVING.lock().await;
+        let before = Self::get(db).await?;
         let mut changes = match changes.checked() {
             Ok(checked) => checked,
             Err(problem) => return Ok(Err(problem)),
@@ -492,48 +735,87 @@ impl Model {
             }
         }
 
-        // Only what's there is written, so a change of one field keeps another request's
-        // change of another. The record and the `username` file change together: the file
-        // is written before the commit, which a file that can't be written stops.
-        let (named, placed) = (changes.username.is_some(), changes.repos_dir.is_some());
-        let mut changed = record.clone().into_active_model();
+        // Only what's there is written, so a change of one field keeps what the record has
+        // in another. That's so for the files too: each has the name of its field.
+        let placed = changes.repos_dir.is_some();
+        let has_file: Vec<&str> = [
+            ("username", changes.username.is_some()),
+            ("fqdn", changes.fqdn.is_some()),
+            ("memory_limit_gb", changes.memory_limit_gb.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, has)| has.then_some(name))
+        .collect();
+        let files = |record: &Self, but: Option<&str>| -> Vec<File> {
+            let files = record.files().into_iter();
+            files
+                .filter(|(name, _)| has_file.contains(name) && Some(*name) != but)
+                .collect()
+        };
+        let mut changed = before.clone().into_active_model();
         for (column, value) in [
             (&mut changed.username, changes.username),
             (&mut changed.dotfiles_repo, changes.dotfiles_repo),
             (&mut changed.repos_dir, changes.repos_dir),
+            (&mut changed.fqdn, changes.fqdn),
         ] {
             if let Some(value) = value {
                 *column = Set(value);
             }
         }
+        if let Some(limit) = changes.memory_limit_gb {
+            changed.memory_limit_gb = Set(limit);
+        }
         let txn = db.begin().await?;
-        let saved = changed.update(&txn).await?;
+        let record = changed.update(&txn).await?;
         // A task starts a run in each of its repos at once, and a clone takes one. The look
         // is after the write: the database takes one writer at a time, so no save of a repo
         // comes between the two. It's for each repos dir that comes, and not only for a new
         // one: another request could have changed what this one read.
         if placed {
-            if let Some((one, other)) = repos::Model::in_one_clone(&txn, &saved).await? {
+            if let Some((one, other)) = repos::Model::in_one_clone(&txn, &record).await? {
                 return Ok(Err(format!(
                     "With the repos dir {}, the repos {} and {} are one clone, and a clone is \
                      one repo. Change or remove one of them first.",
-                    saved.repos_dir, one.path, other.path
+                    record.repos_dir, one.path, other.path
                 )));
             }
         }
-        let Some(managed) = managed.filter(|_| named) else {
+        let needs_restart = record.applied() != before.applied();
+        let Some(managed) = managed else {
             txn.commit().await?;
-            return Ok(Ok(saved));
+            return Ok(Ok(Saved {
+                record,
+                needs_restart,
+            }));
         };
-        managed
-            .write_username(&saved.username)
-            .map_err(ModelError::wrap)?;
-        if let Err(err) = txn.commit().await {
-            // The record keeps its name, so the file says that name again.
-            let _ = managed.write_username(&record.username);
-            return Err(err.into());
-        }
-        Ok(Ok(saved))
+        // The record and the files change together: the files are written before the
+        // commit, which a file that can't be written stops.
+        let ended = match managed.write_files(&files(&record, None)) {
+            Ok(()) => txn.commit().await.map_err(|err| (None, err.into())),
+            Err((name, err)) => {
+                // A transaction that goes away is rolled back, whatever this answers.
+                let _ = txn.rollback().await;
+                let problem = managed.cant_write(name, &err);
+                Err((Some(name), ModelError::Message(problem)))
+            }
+        };
+        let Err((unwritten, err)) = ended else {
+            return Ok(Ok(Saved {
+                record,
+                needs_restart,
+            }));
+        };
+        // The record keeps what it had, so the files say that again. The file that couldn't
+        // be written says it still.
+        Err(match managed.write_files(&files(&before, unwritten)) {
+            Ok(()) => err,
+            Err((name, again)) => ModelError::Message(format!(
+                "{err} The file didn't get back what it said, and what starts m8r reads it: \
+                 {}",
+                managed.cant_write(name, &again)
+            )),
+        })
     }
 
     /// See to the account, where m8r manages it. The pages' process does this at its start.
@@ -541,7 +823,9 @@ impl Model {
     /// - A blank `username` takes the name that the account has, and so does one that
     ///   another account has, which the account can never take. Another name stays: it's
     ///   the one that the developer saved, and the account gets it at the next start.
-    /// - The `username` file says the record's name, for the entrypoint to read.
+    /// - A blank `fqdn` takes the name that people reach m8r at, if `settings.url` has one.
+    ///   So the name that was only in the environment is in the record from then on.
+    /// - The files of the data directory say what the record says, for what starts m8r.
     /// - A record with no key pair takes the one in the home, which the forges may know. A
     ///   home with none gets a new one.
     /// - The home gets the record's pair. The record is the identity that outlives a home.
@@ -560,21 +844,25 @@ impl Model {
                 Err(problem) => return Ok(Err(problem)),
             },
         };
-        if record.username.is_empty() || taken {
-            let mut named = record.into_active_model();
-            named.username = Set(managed.username.clone());
-            record = named.update(db).await?;
+        let username = (record.username.is_empty() || taken).then(|| managed.username.clone());
+        let fqdn = managed.fqdn().filter(|_| record.fqdn.is_empty());
+        if username.is_some() || fqdn.is_some() {
+            let mut taken = record.into_active_model();
+            if let Some(username) = username {
+                taken.username = Set(username);
+            }
+            if let Some(fqdn) = fqdn {
+                taken.fqdn = Set(fqdn);
+            }
+            record = taken.update(db).await?;
         }
-        if let Err(err) = managed.write_username(&record.username) {
-            return Ok(Err(format!(
-                "m8r can't write {}: {err}.",
-                managed.username_file().display()
-            )));
+        if let Err((name, err)) = managed.write_files(&record.files()) {
+            return Ok(Err(managed.cant_write(name, &err)));
         }
 
         let files = KeyFiles::of(&managed.home);
         if record.ssh_private_key.is_empty() || record.ssh_public_key.is_empty() {
-            let keys = match files.found_or_made(&managed.host).await {
+            let keys = match files.found_or_made(&managed.host()).await {
                 Ok(keys) => keys,
                 Err(problem) => return Ok(Err(problem)),
             };

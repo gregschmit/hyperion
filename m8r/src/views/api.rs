@@ -3,7 +3,10 @@
 use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
-use crate::models::{repos, runs, settings as record, tasks, watchlist_items};
+use crate::{
+    models::{repos, runs, settings as record, tasks, watchlist_items},
+    restart::Pending,
+};
 
 fn time(at: Option<&DateTimeWithTimeZone>) -> Option<String> {
     at.map(DateTimeWithTimeZone::to_rfc3339)
@@ -14,14 +17,19 @@ pub fn repo(repo: &repos::Model) -> Value {
     json!({ "id": repo.id, "path": repo.path, "url": repo.url })
 }
 
-/// The settings record: all of it but the private key, which never leaves m8r.
+/// The settings record: all of it but the private key, which never leaves m8r. `restart`
+/// says what restart m8r has before it: blank for none, `now` when m8r ends as this answer
+/// goes out, and `waits` when a change of the record waits for one.
 #[must_use]
-pub fn settings(record: &record::Model) -> Value {
+pub fn settings(record: &record::Model, restart: Pending) -> Value {
     json!({
         "username": record.username,
         "dotfiles_repo": record.dotfiles_repo,
         "repos_dir": record.repos_dir,
         "ssh_public_key": record.ssh_public_key,
+        "fqdn": record.fqdn,
+        "memory_limit_gb": record.memory_limit_gb,
+        "restart": restart.as_str(),
     })
 }
 

@@ -116,7 +116,10 @@ CREATE TABLE "settings" (
   "repos_dir" varchar NOT NULL DEFAULT '~/git',
   "ssh_public_key" varchar NOT NULL DEFAULT '',
   "ssh_private_key" text NOT NULL DEFAULT '',
-  CHECK (id = 1)
+  "fqdn" varchar NOT NULL DEFAULT '',
+  "memory_limit_gb" integer NULL,
+  CHECK (id = 1),
+  CHECK (memory_limit_gb > 0)
 );
 
 CREATE TABLE "task_repos" (

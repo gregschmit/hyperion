@@ -348,8 +348,10 @@ async fn a_new_database_starts_with_no_repos() {
             settings.repos_dir.as_str(),
             settings.ssh_public_key.as_str(),
             settings.ssh_private_key.as_str(),
+            settings.fqdn.as_str(),
+            settings.memory_limit_gb,
         ),
-        ("", "", "~/git", "", "")
+        ("", "", "~/git", "", "", "", None)
     );
     assert_eq!(ids(&db, "settings").await.unwrap(), 1);
     // A migration that can't be taken back says so.
@@ -869,6 +871,16 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
     // Every repo's clone is in the directory where it was.
     let settings = record::Model::get(&db).await.unwrap();
     assert_eq!(settings.repos_dir, "~/git");
+    // The record has no name for m8r and no memory limit: the first start that manages the
+    // account gives it the name, and no limit is 62.5% of the system's memory.
+    assert_eq!(
+        (settings.fqdn.as_str(), settings.memory_limit_gb),
+        ("", None)
+    );
+    for (limit, taken) in [("0", false), ("-8", false), ("8", true), ("NULL", true)] {
+        let set = format!("UPDATE settings SET memory_limit_gb = {limit}");
+        assert_eq!(db.execute_unprepared(&set).await.is_ok(), taken, "{limit}");
+    }
     let are = |paths: Vec<String>| -> Vec<PathBuf> {
         let dir = |path: &String| record::dir_of(&settings.repos_dir, path, home);
         paths.iter().map(dir).collect()
@@ -1035,7 +1047,7 @@ async fn going_back_writes_a_path_from_where_the_repos_dir_is() {
         ..record::Changes::default()
     };
     let changed = record::Model::change(&db, None, moved).await;
-    assert_eq!(changed.unwrap().unwrap().repos_dir, "/srv/clones/");
+    assert_eq!(changed.unwrap().unwrap().record.repos_dir, "/srv/clones/");
 
     Migrator::down(&db, Some(1)).await.unwrap();
     assert_eq!(
@@ -1065,7 +1077,7 @@ async fn going_back_keeps_a_clone_in_the_home_whose_place_has_one_slash_more() {
         ..record::Changes::default()
     };
     let changed = record::Model::change(&db, None, moved).await;
-    let repos_dir = changed.unwrap().unwrap().repos_dir;
+    let repos_dir = changed.unwrap().unwrap().record.repos_dir;
     let home = Path::new("/home/m8r");
     let now: Vec<PathBuf> = paths(&db)
         .await

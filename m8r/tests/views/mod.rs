@@ -3,7 +3,7 @@
 mod lists;
 
 use chrono::{DateTime, FixedOffset};
-use m8r::views::{duration, markdown::render, run_times, RunTimes};
+use m8r::views::{duration, gb, markdown::render, run_times, RunTimes};
 
 /// What a link to a web address has after the address: it opens in a new window.
 const NEW: &str = " target=\"_blank\" rel=\"noopener noreferrer\"";
@@ -365,6 +365,25 @@ fn a_duration_is_in_the_units_that_say_it() {
         (-5, "0 s"),
     ] {
         assert_eq!(duration(chrono::Duration::seconds(seconds)), words);
+    }
+}
+
+#[test]
+fn memory_is_in_gb_with_a_tenth_where_it_isnt_whole() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    for (bytes, words) in [
+        (10 * GB, "10 GB"),
+        (GB, "1 GB"),
+        (99_999 * GB, "99999 GB"),
+        (10 * GB + GB / 2, "10.5 GB"),
+        // 62.5% of a system that has a little less than 16 GB.
+        (10_430_919_680, "9.7 GB"),
+        (10 * GB - 1, "10 GB"),
+        (GB / 10, "0.1 GB"),
+        (0, "0 GB"),
+        (u64::MAX, "17179869184 GB"),
+    ] {
+        assert_eq!(gb(bytes), words, "{bytes}");
     }
 }
 

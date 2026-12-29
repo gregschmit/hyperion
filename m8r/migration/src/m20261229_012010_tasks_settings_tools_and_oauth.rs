@@ -161,7 +161,9 @@ async fn default_when_to_blank(m: &SchemaManager<'_>) -> Result<(), DbErr> {
 const REPOS_DIR: &str = "~/git";
 
 /// The settings record: one row, which says who m8r is on its host and where its clones are.
-/// The check keeps it at one row, and the row is there from the start.
+/// The check keeps it at one row, and the row is there from the start. `fqdn` is the name
+/// that people reach m8r at. `memory_limit_gb` has no value until someone gives it one: with
+/// none, the limit is a share of the system's memory.
 async fn settings(m: &SchemaManager<'_>) -> Result<(), DbErr> {
     m.create_table(
         table_auto_tz(Alias::new("settings"))
@@ -171,7 +173,10 @@ async fn settings(m: &SchemaManager<'_>) -> Result<(), DbErr> {
             .col(string(Alias::new("repos_dir")).default(REPOS_DIR))
             .col(string(Alias::new("ssh_public_key")).default(""))
             .col(text(Alias::new("ssh_private_key")).default(""))
+            .col(string(Alias::new("fqdn")).default(""))
+            .col(integer_null(Alias::new("memory_limit_gb")))
             .check(Expr::cust("id = 1"))
+            .check(Expr::cust("memory_limit_gb > 0"))
             .to_owned(),
     )
     .await?;
