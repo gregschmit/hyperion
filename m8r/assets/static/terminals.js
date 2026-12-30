@@ -20,6 +20,32 @@
   term.open(box.firstElementChild);
   fit.fit();
   term.focus();
+  // An address that a command prints is a link, which opens in another tab: a tool's login
+  // gives one to sign in at. A long address goes over more than one row, so the link is
+  // found in all the rows of its line.
+  term.registerLinkProvider({
+    provideLinks(row, found) {
+      const buffer = term.buffer.active;
+      let first = row - 1;
+      while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+      let last = row - 1;
+      while (buffer.getLine(last + 1)?.isWrapped) last += 1;
+      let text = '';
+      for (let at = first; at <= last; at += 1) text += buffer.getLine(at)?.translateToString(false) ?? '';
+      const place = (at) => ({ x: (at % term.cols) + 1, y: first + Math.floor(at / term.cols) + 1 });
+      const links = [];
+      for (const match of text.matchAll(/https?:\/\/[^\s"'<>`]+/g)) {
+        // A sentence's own mark after an address is no part of it.
+        const address = match[0].replace(/[.,;:!?)\]}]+$/, '');
+        links.push({
+          range: { start: place(match.index), end: place(match.index + address.length - 1) },
+          text: address,
+          activate: () => window.open(address, '_blank', 'noopener'),
+        });
+      }
+      found(links.length > 0 ? links : undefined);
+    },
+  });
   // The terminal is as big as its box, whatever changes that: the window, or a phone's
   // keyboard.
   new ResizeObserver(() => fit.fit()).observe(box);
