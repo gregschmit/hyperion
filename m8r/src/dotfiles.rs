@@ -1333,8 +1333,8 @@ struct Update<'a> {
 
 impl Update<'_> {
     /// Run the update's steps, as far as they go. With a dotfiles repo, that's the repo's
-    /// part first: without a checkout or a file that m8r can read, the update doesn't get
-    /// to the tools. It ends early when m8r is told to stop (see `stopped`).
+    /// part first: with a checkout whose file m8r can't use, the update doesn't get to the
+    /// tools. It ends early when m8r is told to stop (see `stopped`).
     async fn run(&mut self, record: &record::Model, checkout: Option<Checkout>) -> Result<()> {
         let own = builtin(&self.account.settings);
         let file = match checkout {
@@ -1342,6 +1342,11 @@ impl Update<'_> {
             None => File::default().with(own),
             Some(checkout) => match self.dotfiles(record, checkout).await? {
                 Some(file) => file.with(own),
+                // The repo has no clone, as when its clone failed: m8r still has its own
+                // tools, as a look says too (see `look`).
+                None if !self.stopped() && self.not_cloned(record).await => {
+                    File::default().with(own)
+                }
                 None => return Ok(()),
             },
         };
@@ -1349,6 +1354,15 @@ impl Update<'_> {
             return Ok(());
         }
         self.tools(&file).await
+    }
+
+    /// Whether the record's dotfiles repo has no checkout at its place now.
+    async fn not_cloned(&self, record: &record::Model) -> bool {
+        let Some(Ok(checkout)) = Checkout::of(record, &self.account.home) else {
+            return false;
+        };
+        let there = checkout.there(&self.account.settings.shell, &self.account.home);
+        there.await == Ok(false)
     }
 
     /// The part of the dotfiles repo: clone it or pull it, read its file, move the

@@ -469,7 +469,8 @@ A run:
   run's page shows the agent writing:
 
   ```
-  claude -p --dangerously-skip-permissions --output-format stream-json --verbose --include-partial-messages
+  claude -p --dangerously-skip-permissions --output-format stream-json --verbose
+  --include-partial-messages
   ```
 - **The list says when, and for how long:** `2026-11-23 06:00 – 06:14 (14 min)`, with the day
   once unless the run ended on another day. It says when a run was created only if the run
@@ -561,7 +562,7 @@ page (see [Tools](#tools) and [Access](#access)).
   and a `~/` at its start is that home. Where m8r manages its account, it clones them into
   the repos dir, and installs and updates what their `m8r.toml` declares (see
   [Tools](#tools)). Anywhere else it clones nothing: it reads the file from a checkout that's
-  there, and shows the tools. With no dotfiles repo, m8r has no tools to look after.
+  there, and shows the tools. With no dotfiles repo, m8r looks after its own tools alone.
 - **Repos dir** is where the clones are: `~/git`, until you say another place. It starts with
   `~/` or `/`. A repo's path is from it (see [Repos](#repos)). A change moves no clone. Move
   the clones too: a repo whose directory is then missing gets a new clone at the next tick,
@@ -779,7 +780,8 @@ m8r refuses a file that it can't use, and says why: a key that it doesn't know, 
 task with no name, two with one name, a `schedule` that names no time, or a `repos_dir` that
 says no whole place. A task that the file declares well, and that m8r can't keep, is an
 error of its own (`m8r.toml tasks`), and the other tasks are kept: a repo that m8r doesn't
-have, or a prompt that doesn't compile. A misspelled key would else do nothing, and nobody would know. A
+have, or a prompt that doesn't compile. A misspelled key would else do nothing, and nobody
+would know. A
 checkout with no `m8r.toml` is an error too, and the tools stay as they were: a file that
 went away by mistake doesn't read as one that declares nothing. A file that's there and
 empty declares nothing.
@@ -788,7 +790,8 @@ empty declares nothing.
   `git@git.example.com:you/dotfiles.git`. An update clones it when it's missing, as m8r
   clones a repo (see [Repos](#repos)): beside its place first, so the checkout is never half
   a clone. A repo that isn't cloned yet is nothing wrong, and one that m8r can't clone is an
-  error. When a clone that was cut off left its `.cloning` directory
+  error. While it has no clone, m8r looks after its own tools alone. When a clone that was cut
+  off left its `.cloning` directory
   there, the next update clones nothing, and its error says what to remove. From then on m8r
   only pulls, with `git pull --ff-only origin`: change your dotfiles on your own machine,
   and push.
@@ -820,14 +823,15 @@ empty declares nothing.
   already, the update stops there, and its error says what to move. Two ways to write one
   directory are no move: the settings take the file's way.
 - **An update** clones the dotfiles repo or pulls it, reads the file, keeps the tasks that
-  it declares, runs `install`, and then takes each tool, the file's and m8r's own: one whose `version` fails gets its `install`, and any other gets its `update`, or
-  its `install` again if it has none. Last, m8r asks each tool for its `version` and its
-  `status`, and keeps what they say. A step that fails is an error, and the update goes on:
-  a tool that can't be installed doesn't stop the others. Only these end an update before
-  the tools: a repo that m8r can't clone, something else at the checkout's place, a file
-  that it can't use, a checkout that can't move to the file's `repos_dir`, and settings that
-  got another dotfiles repo or repos dir while git worked. With no dotfiles repo, an update
-  is of m8r's own tools.
+  it declares, runs `install`, and then takes each tool, the file's and m8r's own: one whose
+  `version` fails gets its `install`, and any other gets its `update`, or its `install`
+  again if it has none. Last, m8r asks each tool for its `version` and its `status`, and
+  keeps what they say. A step that fails is an error, and the update goes on: a tool that
+  can't be installed doesn't stop the others. Only these end an update before the tools:
+  something else at the checkout's place, a file that it can't use, a checkout that can't
+  move to the file's `repos_dir`, and settings that got another dotfiles repo or repos dir
+  while git worked. With no dotfiles repo, or with one that m8r can't clone, an update is of
+  m8r's own tools. So a new account has them before its key is at the forge.
 - **Update now**, on the Tools page, runs an update in a [terminal](#terminals)
   (`m8r task update`). You see each step there, and you answer what a command asks. It
   waits while a run is in progress, and no run starts while it works. Of this update, the
@@ -842,7 +846,8 @@ empty declares nothing.
   asks for an update at the next tick.
   Nobody is there: a command has no terminal and nothing to read, so one that asks a question
   fails, git asks for no password, and ssh takes the key of a host that it sees for the
-  first time (it still refuses a host whose key changed). A command gets 20 minutes, and the whole update 60.
+  first time (it still refuses a host whose key changed). A command gets 20 minutes, and the
+  whole update 60.
   A command that prints more than 16 MiB ends there, as one does at its time limit, and at
   any time a `version` or a `status` that prints more than 1 MiB is one that gave no answer.
   After that time m8r starts no command and asks no tool: a tool that it didn't get to has an
@@ -877,7 +882,8 @@ empty declares nothing.
   keeps none of it, and it's on no command line and in no log.
 - **A tool's buttons** are the commands that it has: **Install**, **Update** and
   **Sign in**. Install and Update each open a terminal that runs that one command, at once:
-  it doesn't wait for a run. When the command ends, m8r asks the tool again, and the page shows the answer.
+  it doesn't wait for a run. When the command ends, m8r asks the tool again, and the page shows
+  the answer.
   One thing at a time changes the tools: while an update is in progress, m8r opens no such
   terminal, and says so. An **Install** or an **Update** counts as one for as long as its
   terminal takes, so no update of the tools starts under it, and no second command. Close
@@ -1115,7 +1121,8 @@ m8r task revoke name:duet                                   # ends one
   Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
   same fields and filters. A repo has a `path` and a `url`. Where m8r manages its account, a
   `POST` of a repo needs only the `url`, and m8r clones it (see [Repos](#repos)). A task's
-  `repos` and `schedule` are arrays. Identify repos by their paths. A task with no `schedule` runs only
+  `repos` and `schedule` are arrays. Identify repos by their paths. A task with no `schedule`
+  runs only
   when asked, and the list has the tasks with no `schedule` first, as the page has. A task's
   `builtin` is true for one that m8r keeps by its name (see [Tasks](#tasks)): a `PATCH` of
   it changes only `schedule` and `enabled`, and a `DELETE` is refused, each with a 400 that
@@ -1591,7 +1598,8 @@ column, and keeps every task.
   ```
 
 - **m8r installs four tools by itself**: `claude`, `codex`, `gh` and `glab`, into the
-  account's home at the first update (see [Tools](#tools)). A tool of your `m8r.toml` with one of those
+  account's home at the first update (see [Tools](#tools)). A tool of your `m8r.toml` with one
+  of those
   names keeps its own commands.
 - **The update of the tools clones the dotfiles repo**, with nobody there. A repo that isn't
   cloned yet is no error any more.
@@ -1696,9 +1704,12 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 
   | | |
   | :-- | :-- |
-  | From the container | Anything that the router routes to: the internet, the LAN, the guest networks, the rXg's network, another container's bridge, and the router's own services (its DNS, its sites, SSH) |
-  | To the container | Only the router opens a connection to it, as nginx does: any process on the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
-  | To the container's address while it's down | Nothing leaves the router, and the request fails at once. nginx holds to that with no firewall loaded too: it sends from the bridge's address, which is gone with the bridge |
+  | From the container | Anything that the router routes to: the internet, the LAN, the guest
+  networks, the rXg's network, another container's bridge, and the router's own services (its DNS, its sites, SSH) |
+  | To the container | Only the router opens a connection to it, as nginx does: any process on
+  the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
+  | To the container's address while it's down | Nothing leaves the router, and the request
+  fails at once. nginx holds to that with no firewall loaded too: it sends from the bridge's address, which is gone with the bridge |
 
   The container starts only while the firewall's unit (`nftables.service`) is up. Podman
   turns the router's routing on when it starts a container, and the router routes nothing
@@ -1919,7 +1930,8 @@ reaches the LAN and the router's own services, Redis among them.
   tool's `install` or `update` at an update, and each tool's `version` and `status` every 10
   minutes. An update runs with nobody there, at the times of the task `update tools`. It
   clones or pulls, keeps the tasks that the new file declares, and runs what it says in the
-  same update, and a task's command runs at the task's times: nothing looks at a change between your push and its run,
+  same update, and a task's command runs at the task's times: nothing looks at a change between
+  your push and its run,
   and m8r checks no signature. So whoever can push to the dotfiles repo has the account. Name a
   repo that only you push to. The address is in the settings, which only a session or a token
   of scope `all` changes. m8r reads the file only from a clone whose `origin` is that address,

@@ -306,3 +306,36 @@ async fn a_tool_signs_in_with_a_token_that_m8r_keeps_nowhere() {
         assert!(!text.contains(secret), "{:?}", file.path());
     }
 }
+
+#[tokio::test]
+#[serial]
+async fn m8r_looks_after_its_own_tools_while_the_dotfiles_repo_has_no_clone() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("builtin-no-clone");
+    stand_ins(&sandbox);
+    let account = with_own(&sandbox, &boot.app_context);
+    // The settings name a repo that nothing can clone.
+    let none = sandbox.path("origin/none.git");
+    let none = none.to_string_lossy().into_owned();
+    settle(db, &none, &sandbox.path("git")).await;
+
+    // A look says nothing of a repo that isn't cloned yet, and keeps m8r's own tools.
+    dotfiles::look(db, &account, true).await.unwrap();
+    assert_eq!(names(db).await, ["claude", "codex", "gh", "glab"]);
+    assert_eq!(
+        errors::Model::open_of(db, errors::DOTFILES).await.unwrap(),
+        None
+    );
+
+    // The update can't clone it, which is the repo's error. It goes on to m8r's own tools:
+    // a new account gets them before its key is at the forge.
+    let outcome = update(db, &account).await;
+    let cloned = format!("m8r couldn't clone the dotfiles repo {none}: ");
+    assert!(outcome.problems[0].starts_with(&cloned), "{outcome:?}");
+    assert_eq!(read(&sandbox, "marks/claude.log"), "update\n");
+    assert_eq!(read(&sandbox, "marks/installers"), "an installer ran\n");
+    assert_eq!(names(db).await, ["claude", "codex", "gh", "glab"]);
+    let said = errors::Model::open_of(db, errors::DOTFILES).await.unwrap();
+    assert!(said.unwrap().message.starts_with(&cloned));
+}
