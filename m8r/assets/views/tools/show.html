@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ tool.name }} · Tools · m8r{% endblock title %}
+{% block content %}
+{% include "settings/tabs.html" %}
+<h2 class="mono">{{ tool.name }}</h2>
+{% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
+{% if said %}<div class="accepted"><p>{{ said }}</p></div>{% endif %}
+{% if updating %}<div class="warning" id="updating">An update of the tools, or a command of one
+  tool, is in progress now. Install and Update wait for it: load the page again in a
+  while.</div>{% endif %}
+{% if tool.error %}<div class="problem" id="tool-error">{{ tool.error }}</div>{% endif %}
+
+<table id="tool">
+  <tr>
+    <th scope="row">Version</th>
+    <td>{% if tool.installed == false %}<span class="status failed">not installed</span>{% elif tool.version %}{{ tool.version }}{% elif tool.installed == true %}installed{% else %}<span class="muted">m8r can't tell</span>{% endif %}</td>
+  </tr>
+  <tr>
+    <th scope="row">Status</th>
+    <td>{% if tool.installed == false %}<span class="muted">nothing to ask yet</span>{% elif tool.signed_in == true %}<span class="status done">signed in</span>{% elif tool.signed_in == false %}<span class="status failed">signed out</span>{% else %}<span class="muted">m8r can't tell</span>{% endif %}
+      {% if tool.status %}<pre>{{ tool.status }}</pre>{% endif %}</td>
+  </tr>
+  <tr>
+    <th scope="row">Checked at</th>
+    <td>{% if tool.checked_at %}{{ tool.checked_at }}{% else %}<span class="muted">never</span>{% endif %}</td>
+  </tr>
+</table>
+
+{% if tool.installed == false %}
+<h2>Install it</h2>
+{% if not managed %}
+<p class="muted">m8r installs nothing here (<code>M8R_MANAGED</code> is off): the account is
+  yours to keep.</p>
+{% elif tool.install %}
+<form class="row" method="post" action="/tools/{{ tool.name }}/install">
+  <button class="primary">Install</button>
+  <span class="muted">It opens a terminal that runs the tool's install command. The next
+    update of the tools installs it too.</span>
+</form>
+{% else %}
+<p class="muted">The tool has no install command.</p>
+{% endif %}
+{% elif not managed %}
+<p class="muted">m8r runs none of the tool's commands here (<code>M8R_MANAGED</code> is off):
+  the account is yours to keep, and you sign the tool in there.</p>
+{% else %}
+{% if tool.login or tool.token %}
+<h2 id="sign-in">Sign {% if tool.signed_in == true %}in again{% else %}in{% endif %}</h2>
+{% endif %}
+{% if tool.login %}
+<form class="row" method="post" action="/tools/{{ tool.name }}/login">
+  <button{% if tool.signed_in != true %} class="primary"{% endif %}>Sign in</button>
+  <span class="muted">It opens a terminal that runs the tool's login command, in the account
+    that the agents run as. Follow it there: most tools print an address to open in another
+    tab of this browser, and a code to type there or to paste back. When it ends, m8r asks
+    the tool again.</span>
+</form>
+{% endif %}
+{% if tool.token %}
+<form method="post" action="/tools/{{ tool.name }}/token" autocomplete="off">
+  <p class="muted">{% if tool.login %}Or give{% else %}Give{% endif %} the tool an access
+    token: make one at the host, under your account's access tokens, with the scopes that the
+    tool asks for{% if tool.name == "glab" %} (<code>api</code> and <code>write_repository</code>){% elif tool.name == "gh" %} (<code>repo</code>, <code>read:org</code> and <code>workflow</code>){% endif %}.
+    m8r hands it to the tool, and keeps none of it.</p>
+  <label for="host">Host <small>the host's name alone</small></label>
+  <input type="text" id="host" name="host" class="mono" value="{% if tool.name == "gh" %}github.com{% elif tool.name == "glab" %}gitlab.com{% endif %}" autocapitalize="none" spellcheck="false" required>
+  <label for="token">Token</label>
+  <input type="password" id="token" name="token" class="wide mono" autocomplete="off" required>
+  <p><button{% if not tool.login and tool.signed_in != true %} class="primary"{% endif %}>Sign in with the token</button></p>
+</form>
+{% endif %}
+{% if tool.update %}
+<h2>Update it</h2>
+<form class="row" method="post" action="/tools/{{ tool.name }}/update">
+  <button>Update</button>
+  <span class="muted">It opens a terminal that runs the tool's update command. The update of
+    the tools does this by itself.</span>
+</form>
+{% endif %}
+{% endif %}
+
+<p><a href="/tools">All tools</a></p>
+{% endblock content %}

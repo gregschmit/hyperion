@@ -39,7 +39,7 @@ small, .muted { color: var(--muted); }
 code, pre, textarea, .mono { font: 13px/1.45 ui-monospace, monospace; }
 
 /* The mark and the name, then the nav. The nav goes under them when one line has no room for
-   both, and breaks its own line there when it must: on a phone, eight entries take two. */
+   both, and breaks its own line there when it must. */
 header {
   display: flex;
   flex-wrap: wrap;
@@ -55,7 +55,36 @@ header .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 70
 header .brand img { display: block; }
 header nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 header nav a { text-decoration: none; }
-header nav a[aria-current] { color: var(--text); font-weight: 600; }
+header nav a[aria-current], header nav summary[aria-current] { color: var(--text); font-weight: 600; }
+/* The entries that few need every day, under one: a list that opens under its name. */
+header nav .menu { position: relative; }
+header nav .menu summary { color: var(--link); cursor: pointer; list-style: none; }
+header nav .menu summary::-webkit-details-marker { display: none; }
+header nav .menu summary::after { content: " \25BE"; }
+header nav .menu > div {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: -0.9rem;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 10rem;
+  padding: 0.35rem 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+}
+header nav .menu > div a { padding: 0.4rem 0.9rem; }
+header nav .menu > div a:hover { background: var(--line); }
+/* A set of fields that the page shows closed, with no frame of its own. */
+fieldset.plain { margin: 0; padding: 0; border: 0; min-width: 0; }
+/* On a phone the list is as wide as the header, so it's on the screen wherever its name is. */
+@media (max-width: 42rem) {
+  header { position: relative; }
+  header nav .menu { position: static; }
+  header nav .menu > div { left: 0; right: 0; top: 100%; }
+}
 
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }

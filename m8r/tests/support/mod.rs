@@ -7,6 +7,7 @@ use std::{
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use loco_rs::{app::AppContext, prelude::*, TestServer};
@@ -124,7 +125,7 @@ pub fn task_params(repo: &Path, prompt: &str) -> tasks::Params {
     tasks::Params {
         name: "triage".to_string(),
         repos: (&*repo.to_string_lossy()).into(),
-        when: "every weekday at 06:00".into(),
+        schedule: "every weekday at 06:00".into(),
         command: "cat".to_string(),
         prompt: prompt.to_string(),
         ..tasks::Params::default()
@@ -160,7 +161,7 @@ pub async fn unchecked(
 ) -> tasks::Model {
     let mut task = tasks::ActiveModel::new();
     task.name = Set(name.to_string());
-    task.when = Set("every day at 06:00".to_string());
+    task.schedule = Set("every day at 06:00".to_string());
     task.command = Set(command.to_string());
     let task = task.insert(db).await.unwrap();
     for path in repos.lines() {
@@ -213,6 +214,25 @@ pub async fn start(db: &DatabaseConnection, run: runs::Model, input: &str) -> ru
 
 /// A directory of stand-in tools, and a shell that finds only them. So a test doesn't depend
 /// on the developer's own `gh`, `glab` or login shell.
+/// Production's config for a test's own m8r: the folder for `LOCO_CONFIG_FOLDER`. It's the
+/// file as it is, but for m8r's own tools, which that m8r has none of. Their installers come
+/// from the network, and no test runs one.
+pub fn production_config() -> PathBuf {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    let folder = FOLDER.get_or_init(|| {
+        let root = std::env::current_dir().unwrap();
+        let folder = root.join("target/test-data/config");
+        fs::create_dir_all(&folder).unwrap();
+        let file = fs::read_to_string(root.join("config/production.yaml")).unwrap();
+        let settings = "\nsettings:\n";
+        assert_eq!(file.matches(settings).count(), 1);
+        let file = file.replace(settings, "\nsettings:\n  builtin_tools: false\n");
+        fs::write(folder.join("production.yaml"), file).unwrap();
+        folder
+    });
+    folder.clone()
+}
+
 pub struct Sandbox {
     pub dir: PathBuf,
     /// Stands in for the pages: a tick looks whether a run could reach them.
@@ -241,6 +261,13 @@ impl Sandbox {
                  exec /bin/sh -c \"$@\"",
                 bin.display()
             ),
+        );
+        // Nothing of a test goes further than this machine, so no command gets an
+        // installer from the network. A test that needs an answer brings its own stand-in.
+        sandbox.tool(
+            "curl",
+            "case \"$*\" in\n*//127.0.0.1[:/]*|*//localhost[:/]*) exec /usr/bin/curl \"$@\" ;;\n\
+             esac\necho 'curl: a test reaches no other machine' >&2\nexit 7",
         );
         sandbox
     }
@@ -308,6 +335,8 @@ impl Sandbox {
             "run_limit": 1,
             "data": self.path("data"),
             "managed": false,
+            // As in the tests' config: no test runs an installer of m8r's own tools.
+            "builtin_tools": false,
         })
     }
 }

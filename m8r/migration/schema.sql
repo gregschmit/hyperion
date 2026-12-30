@@ -165,7 +165,8 @@ CREATE TABLE "tasks" (
   "prompt" text NOT NULL DEFAULT '',
   "enabled" boolean NOT NULL DEFAULT TRUE,
   "action" varchar NOT NULL DEFAULT 'all',
-  "when" varchar NOT NULL DEFAULT ''
+  "schedule" varchar NOT NULL DEFAULT '',
+  "builtin" boolean NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE "tokens" (

@@ -53,10 +53,24 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         );
         assert!(page.contains(r#"<a href="/settings" aria-current="page">Settings</a>"#));
         let page = words(&page);
-        // With no dotfiles repo, all of it is off: no table, no button and no error.
-        assert!(page.contains("The settings name no dotfiles repo"), "{page}");
-        assert!(page.contains("m8r doesn't manage the account here"), "{page}");
-        for absent in ["<table", "<button", "<strong>dotfiles", "<strong>tool"] {
+        // With no dotfiles repo, and no tools of m8r's own, there's nothing to show, and
+        // nothing is wrong.
+        for shown in [
+            "The settings name no dotfiles repo, so m8r has no tools to show.",
+            "m8r doesn't manage the account here",
+            r#"<td colspan="5" class="muted">None.</td>"#,
+            r#"<td id="schedule"><span class="muted">m8r updates nothing here</span> </td>"#,
+            "<button>Check now</button>",
+        ] {
+            assert!(page.contains(shown), "{shown}: {page}");
+        }
+        let absent = [
+            "Dotfiles repo</th>",
+            "Update now",
+            "dotfiles</a>:",
+            r#"<a href="/tools/"#,
+        ];
+        for absent in absent {
             assert!(!page.contains(absent), "{absent}: {page}");
         }
 
@@ -67,7 +81,8 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         fs::create_dir_all(&marks).unwrap();
         let file = format!(
             "repos_dir = \"~/elsewhere\"\ninstall = \"./install\"\n\
-             update_when = \"every day at 04:00\"\n\n{}[[tools]]\nname = \"plain\"\n",
+             \n[[tasks]]\nname = \"update tools\"\nschedule = \"every day at 05:30\"\n\n\
+             {}[[tools]]\nname = \"plain\"\n",
             tool(&marks, "alpha")
         );
         origin.commit(&[("m8r.toml", &file)]);
@@ -76,9 +91,9 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         settle(db, &source, &repos_dir).await;
         let page = words(&request.get("/tools").await.text());
         assert!(page.contains(&source), "{page}");
-        assert!(page.contains(r#"<small id="not-cloned">not cloned</small>"#), "{page}");
+        assert!(page.contains(r#"<small id="not-cloned">not cloned yet</small>"#), "{page}");
         assert!(page.contains("None yet: the dotfiles repo isn't cloned."), "{page}");
-        assert!(!page.contains("<strong>dotfiles"), "{page}");
+        assert!(!page.contains("dotfiles</a>:"), "{page}");
         // m8r doesn't know what the file says until the checkout is there.
         assert!(!page.contains(r#"<th scope="row">Install</th>"#), "{page}");
         assert!(!repos_dir.exists());
@@ -95,15 +110,16 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
             "Change the dotfiles",
             r#"<th scope="row">Repos dir</th> <td class="mono">~/elsewhere</td>"#,
             "<code>./install</code>",
-            "<code>every day at 04:00</code>",
+            // The file's tasks by name. Their schedules are on the Tasks page.
+            r#"<td id="file-tasks"><div>update tools</div></td>"#,
             r#"<td id="tools_updated_at"><span class="muted">never</span></td>"#,
-            r#"<td class="mono">alpha</td>"#,
+            r#"<td class="mono"><a href="/tools/alpha">alpha</a></td>"#,
             r#"<td data-label="Version"><span class="status failed">not installed</span></td>"#,
             // A tool with a name and no command: m8r can't ask it anything, and says why.
-            r#"<td class="mono">plain</td> <td data-label="Version"><span class="muted">no version command</span></td> <td data-label="Status"><span class="muted">no status command</span></td>"#,
+            r#"<td class="mono"><a href="/tools/plain">plain</a></td> <td data-label="Version"><span class="muted">no version command</span></td> <td data-label="Status"><span class="muted">no status command</span></td>"#,
             // One that isn't installed has no login to ask about.
             r#"<span class="status failed">not installed</span></td> <td data-label="Status"><span class="muted">not asked</span></td>"#,
-            "<strong>tool alpha:</strong> It isn&#39;t installed",
+            r#"<strong><a href="/tools/alpha">tool alpha</a>:</strong> It isn&#39;t installed"#,
             "<button>Check now</button>",
             "The last update</h2> <p class=\"muted\">None yet.</p>",
         ] {
@@ -138,7 +154,7 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
             ),
             "{page}"
         );
-        assert!(!page.contains("<strong>tool"), "{page}");
+        assert!(!page.contains("tool alpha</a>:"), "{page}");
 
         // A `status` command that gave no answer in time says nothing of the login: the
         // page says that m8r can't tell, and that's no error.
@@ -153,7 +169,7 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         let page = words(&request.get("/tools").await.text());
         let cant_tell = r#"<td data-label="Status"><span class="muted">m8r can't tell</span></td>"#;
         assert!(page.contains(cant_tell), "{page}");
-        assert!(!page.contains("<strong>tool"), "{page}");
+        assert!(!page.contains("tool alpha</a>:"), "{page}");
 
         // m8r runs none of the commands here, whatever asks.
         let not_here = "m8r installs and updates only where it manages its account";
@@ -164,6 +180,25 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
             assert!(page.contains(&format!(r#"<div class="problem">{not_here}"#)), "{path}: {page}");
         }
         assert_eq!(request.post("/tools/alpha/version").await.status_code(), 404);
+        // A tool's own page shows how it is, and offers nothing to run either.
+        let res = request.get("/tools/alpha").await;
+        assert_eq!(res.status_code(), 200);
+        let page = words(&res.text());
+        for shown in [
+            r#"<h2 class="mono">alpha</h2>"#,
+            r#"<th scope="row">Version</th> <td>alpha 1.2.3</td>"#,
+            "m8r runs none of the tool's commands here",
+        ] {
+            assert!(page.contains(shown), "{shown}: {page}");
+        }
+        assert!(!page.contains("<button"), "{page}");
+        let form = [("host", "gitlab.com"), ("token", "glpat-not-a-real-one")];
+        let res = request.post("/tools/alpha/token").form(&form).await;
+        assert_eq!(res.status_code(), 200);
+        let page = words(&res.text());
+        assert!(page.contains(&format!(r#"<div class="problem">{not_here}"#)), "{page}");
+        assert!(!page.contains("glpat-not-a-real-one"), "{page}");
+        assert_eq!(request.get("/tools/nothing").await.status_code(), 404);
         // Nor does it clone a repo: the Repos page offers no such button, and refuses.
         let page = request.get("/repos").await.text();
         assert!(!page.contains("Clone</button>"), "{page}");
@@ -185,8 +220,9 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         let page = words(&request.get("/tools").await.text());
         let no_file = r#"<div class="problem" id="dotfiles-problem">The dotfiles repo has no m8r.toml: "#;
         assert!(page.contains(no_file), "{page}");
-        assert!(page.contains("<strong>m8r.toml:</strong> The dotfiles repo has no"), "{page}");
-        assert!(page.contains(r#"<td class="mono">alpha</td>"#), "{page}");
+        let alert = r#"<strong><a href="/tools">m8r.toml</a>:</strong> The dotfiles repo has no"#;
+        assert!(page.contains(alert), "{page}");
+        assert!(page.contains(r#"<a href="/tools/alpha">alpha</a>"#), "{page}");
         origin.git(&checkout, &["checkout", "--quiet", "m8r.toml"]);
 
         // The settings name another repo, whose checkout has the same name. The clone that's
@@ -198,7 +234,7 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         let something_else = "Something else is at the place of the dotfiles repo&#39;s checkout: ";
         for shown in [
             &*format!(r#"<div class="problem" id="dotfiles-problem">{something_else}"#),
-            &*format!("<strong>dotfiles:</strong> {something_else}"),
+            &*format!(r#"<strong><a href="/tools">dotfiles</a>:</strong> {something_else}"#),
             r#"<span class="muted" id="no-checkout">none</span>"#,
         ] {
             assert!(page.contains(shown), "{shown}: {page}");
@@ -232,6 +268,7 @@ async fn the_tools_are_for_a_session_or_a_token_for_everything() {
             "/tools/check",
             "/tools/claude/install",
             "/tools/claude/login",
+            "/tools/claude/token",
             "/terminals/clone",
         ];
 

@@ -14,16 +14,16 @@
     account's home. Set that account up here:</p>
   <ol>
     <li>On <a href="/settings">Settings</a>, copy the SSH public key to your account on each
-      forge, and give the address of your dotfiles repo. Its <code>m8r.toml</code> says how to
-      install the dotfiles, and which tools there are.</li>
-    <li>On <a href="/tools">Tools</a>, choose "Update now": a terminal clones the dotfiles and
-      installs the tools. Then choose "Sign in" for each tool that's signed out.</li>
+      forge. If you keep dotfiles, give the address of their repo: its <code>m8r.toml</code>
+      says how to install them, which more tools there are, and which tasks m8r keeps.</li>
+    <li>On <a href="/tools">Tools</a>, m8r installs the tools by itself, within a few minutes:
+      its own, and the ones that your dotfiles declare. Then choose "Sign in" for each tool
+      that's signed out.</li>
     <li>On <a href="/repos">Repos</a>, give each repo to maintain its path and the URL to
       clone from, and choose "Clone".</li>
   </ol>
-  <p>With no dotfiles repo, m8r installs nothing. Then set the home up by hand, as you would
-    a new computer, in a <a href="/terminals">terminal</a> or in a shell of the account
-    (<code>m8r shell</code>, on the host).</p>
+  <p>For all else that the home needs, use a <a href="/terminals">terminal</a>, or a shell of
+    the account (<code>m8r shell</code>, on the host).</p>
   <p>Then <a href="/tasks/new">add a task</a>, and run it now.</p>
   {% else %}
   <p>m8r runs your agent as the account of its container, with the tools and logins in that

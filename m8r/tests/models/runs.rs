@@ -100,7 +100,7 @@ async fn a_task_queues_a_run_for_each_of_its_repos_and_they_start_together() {
 
     // A task that's removed takes its runs that wait with it, so the next in line is another
     // task's. The run that had started stays, without its task.
-    tasks::Model::remove(db, task.id).await.unwrap();
+    tasks::Model::remove(db, task.id).await.unwrap().unwrap();
     assert_eq!(ids(&runs::Model::next_batch(db).await.unwrap()), [after.id]);
     let kept = runs::Model::find(db, started.id).await.unwrap();
     assert_eq!((kept.status.as_str(), kept.task_id), ("running", None));
@@ -141,6 +141,7 @@ async fn a_run_takes_its_task_and_its_repo_as_they_are_when_the_run_starts() {
     // The history outlives the task and the repo.
     tasks::Model::remove(db, run.task_id.unwrap())
         .await
+        .unwrap()
         .unwrap();
     let repo = repos::Model::find(db, run.repo_id.unwrap()).await.unwrap();
     repo.removed(db).await.unwrap().unwrap();
@@ -292,7 +293,7 @@ async fn a_repo_that_left_the_task_gets_no_run() {
     assert_eq!(runs::Model::unfinished(db).await.unwrap().len(), 1);
 
     // The same when the task itself went.
-    tasks::Model::remove(db, task.id).await.unwrap();
+    tasks::Model::remove(db, task.id).await.unwrap().unwrap();
     let queued = runs::Model::queue(db, &task, &read, "Deploy.").await;
     assert!(queued.unwrap().is_empty());
 }

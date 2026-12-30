@@ -1,0 +1,38 @@
+# The tools that m8r knows by itself. The format is the one of a dotfiles repo's `m8r.toml`,
+# which m8r's README describes under "Tools". A tool of that file with one of these names
+# takes from here each key that it leaves out.
+
+[[tools]]
+name = "claude"
+install = "curl -fsSL https://claude.ai/install.sh | bash"
+update = "claude update"
+version = "claude --version"
+login = "claude auth login"
+status = "claude auth status --text"
+
+[[tools]]
+name = "codex"
+install = "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
+update = "codex update"
+version = "codex --version"
+login = "codex login --device-auth"
+status = "codex login status"
+
+# gh and glab have no installer of their own, and no update. Each line here takes the newest
+# release's build into ~/.local/bin, unless that's the version that's there. So it's the
+# update too.
+[[tools]]
+name = "gh"
+install = '''u=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest) && v=${u##*/v} && if gh --version 2>/dev/null | grep -qF " $v "; then echo "gh $v is the newest"; else a=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && mkdir -p ~/.local/bin && curl -fsSL "https://github.com/cli/cli/releases/download/v$v/gh_${v}_linux_$a.tar.gz" | tar -xz -C ~/.local/bin --strip-components=2 "gh_${v}_linux_$a/bin/gh" && echo "installed gh $v"; fi'''
+version = "gh --version"
+login = "gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web"
+token = 'gh auth login --hostname "$M8R_HOST" --git-protocol ssh --with-token'
+status = "gh auth status"
+
+[[tools]]
+name = "glab"
+install = '''u=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://gitlab.com/gitlab-org/cli/-/releases/permalink/latest) && v=${u##*/v} && if glab --version 2>/dev/null | grep -qF " $v "; then echo "glab $v is the newest"; else a=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && mkdir -p ~/.local/bin && curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v$v/downloads/glab_${v}_linux_$a.tar.gz" | tar -xz -C ~/.local/bin --strip-components=1 bin/glab && echo "installed glab $v"; fi'''
+version = "glab --version"
+login = "glab auth login"
+token = 'glab auth login --hostname "$M8R_HOST" --stdin'
+status = "glab auth status"

@@ -23,6 +23,15 @@ pub struct Settings {
     /// `models::settings::Managed`). Settings that don't say are false.
     #[serde(default)]
     pub managed: bool,
+    /// m8r's own tools, beside the ones that the dotfiles repo declares (see
+    /// `dotfiles::builtin`). m8r always has them, so no settings file of m8r's says this but
+    /// the tests' one: their installers come from the network, and no test runs one.
+    #[serde(default = "yes")]
+    pub builtin_tools: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Settings {

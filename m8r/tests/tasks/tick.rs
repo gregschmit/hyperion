@@ -406,7 +406,7 @@ async fn a_tick_queues_the_tasks_that_are_due() {
     ] {
         let params = tasks::Params {
             name: name.to_string(),
-            when: when.into(),
+            schedule: when.into(),
             ..task_params(&sandbox.repo(), "Go.")
         };
         task(&ctx, &params).await;
@@ -429,7 +429,7 @@ async fn a_task_that_is_not_enabled_runs_only_when_asked() {
     let sandbox = Sandbox::new("tick-not-enabled");
     let ctx = sandbox.context(&boot.app_context, "cat");
     let params = tasks::Params {
-        when: "every minute".into(),
+        schedule: "every minute".into(),
         enabled: false,
         ..task_params(&sandbox.repo(), "Go.")
     };
@@ -523,7 +523,10 @@ async fn a_tick_says_what_m8r_needs_before_anything_runs() {
     assert!(errors(&ctx).await.is_empty());
 
     // And it's back when that goes.
-    tasks::Model::remove(&ctx.db, only.id).await.unwrap();
+    tasks::Model::remove(&ctx.db, only.id)
+        .await
+        .unwrap()
+        .unwrap();
     tick(&ctx).await;
     assert_eq!(errors(&ctx).await, ["tasks"]);
 }
@@ -546,7 +549,7 @@ async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
     let command = r#"other-tool "Update the changelog.""#;
     let params = |prompt: &str| tasks::Params {
         name: "other".to_string(),
-        when: "every minute".into(),
+        schedule: "every minute".into(),
         command: command.to_string(),
         ..task_params(&sandbox.repo(), prompt)
     };
@@ -596,7 +599,7 @@ async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
     repo(&ctx, &sandbox.repo(), "https://github.com/o/r").await;
     let params = tasks::Params {
         name: "ad hoc".to_string(),
-        when: "".into(),
+        schedule: "".into(),
         category: ISSUES.to_string(),
         command: "agent".to_string(),
         ..task_params(
@@ -663,7 +666,7 @@ async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it(
     let ctx = sandbox.context(&boot.app_context, "agent");
     // A task with times, whose prompt says nothing of a run's own.
     let params = tasks::Params {
-        when: "every minute".into(),
+        schedule: "every minute".into(),
         command: "agent".to_string(),
         ..task_params(
             &sandbox.repo(),
@@ -721,7 +724,7 @@ async fn runs_that_were_asked_for_start_in_the_order_asked() {
     // The task's own prompt is blank, so `cat` gets a run's own prompt and prints it back.
     let params = tasks::Params {
         name: "ad hoc".to_string(),
-        when: "".into(),
+        schedule: "".into(),
         ..task_params(&sandbox.repo(), "")
     };
     let ad_hoc = task(&ctx, &params).await;
@@ -803,7 +806,7 @@ async fn a_run_that_was_asked_by_a_path_from_the_repos_dir_starts_in_that_clone(
     let params = tasks::Params {
         name: "ad hoc".to_string(),
         repos: "o/r\no/s".into(),
-        when: "".into(),
+        schedule: "".into(),
         command: "agent".to_string(),
         prompt: "The task's prompt, in {{ repo }}.".to_string(),
         ..tasks::Params::default()

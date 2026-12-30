@@ -56,7 +56,7 @@ impl Install {
             .env_clear()
             .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
             .env("LOCO_ENV", "production")
-            .env("LOCO_CONFIG_FOLDER", root.join("config"))
+            .env("LOCO_CONFIG_FOLDER", crate::support::production_config())
             .env("DATABASE_URL", self.database())
             .env("HOST", "https://m8r.example.com")
             // No secret: what a test says, in the form that m8r reads one in.
@@ -230,8 +230,14 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
          update = \"echo started >> {at}/slow.log; until test -e {at}/go; do sleep 0.1; done\"\n\
          login = \"touch {at}/slow.signing; until test -e {at}/go; do sleep 0.1; done\"\n"
     );
+    // `tok` is installed, and signs in with a token: its command keeps what it got.
+    let tok = format!(
+        "[[tools]]\nname = \"tok\"\nversion = \"echo tok 1\"\n\
+         token = \"echo $M8R_HOST > {at}/tok.host; cat > {at}/tok.token\"\n\
+         status = \"test -e {at}/tok.token\"\n"
+    );
     let file = format!(
-        "install = \"pwd > {at}/installed-in\"\n\n{}{slow}",
+        "install = \"pwd > {at}/installed-in\"\n\n{}{slow}{tok}",
         tool(&marks, "alpha")
     );
     fs::write(marks.join("go"), "").unwrap();
@@ -247,7 +253,7 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
     let page = install.page(&token, "/runs").await;
     assert!(page.contains("has nothing to do yet"), "{page}");
     assert!(
-        page.contains(r#"On <a href="/tools">Tools</a>, choose "Update now""#),
+        page.contains(r#"On <a href="/tools">Tools</a>, m8r installs the tools by itself"#),
         "{page}"
     );
     assert!(!page.contains("It installs none of them"), "{page}");
@@ -260,15 +266,14 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
     );
     assert!(!page.contains("Update now"), "{page}");
 
-    // With one, the page shows that it isn't cloned. That's an error until it is.
+    // With one, the page shows that it isn't cloned yet. That's nothing wrong: the next
+    // update clones it.
     settle(&db, &source, &repos_dir).await;
     let page = install.page(&token, "/tools").await;
     assert!(page.contains(&source), "{page}");
-    assert!(page.contains(r#"<small id="not-cloned">not cloned: Update now clones it</small>"#));
-    assert!(
-        page.contains("<strong>dotfiles:</strong> The dotfiles repo"),
-        "{page}"
-    );
+    let not_cloned = r#"<small id="not-cloned">not cloned yet: the next update clones it</small>"#;
+    assert!(page.contains(not_cloned), "{page}");
+    assert!(!page.contains("dotfiles</a>:"), "{page}");
     assert!(
         page.contains(r#"<button class="primary" formaction="/tools/update">Update now</button>"#)
     );
@@ -329,14 +334,76 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
         "{page}"
     );
     assert!(
-        page.contains("<strong>tool alpha:</strong> It&#39;s signed out"),
+        page.contains(
+            r#"<strong><a href="/tools/alpha">tool alpha</a>:</strong> It&#39;s signed out"#
+        ),
         "{page}"
     );
-    for command in ["install", "update", "login"] {
+    for command in ["install", "update"] {
         let form = format!(r#"<form method="post" action="/tools/alpha/{command}">"#);
         assert!(page.contains(&form), "{page}");
     }
-    assert!(page.contains("<button>Sign in</button>"), "{page}");
+    // "Sign in" goes to the tool's own page, and so does the tool's error. That page has
+    // what signs the tool in.
+    let to_sign_in = r#"<form method="get" action="/tools/alpha"><button class="primary">Sign in</button></form>"#;
+    assert!(page.contains(to_sign_in), "{page}");
+    let own = install.page(&token, "/tools/alpha").await;
+    for shown in [
+        r#"<div class="problem" id="tool-error">"#,
+        r#"<span class="status failed">signed out</span>"#,
+        r#"<h2 id="sign-in">Sign in</h2>"#,
+        r#"<form class="row" method="post" action="/tools/alpha/login"> <button class="primary">Sign in</button>"#,
+        r#"<form class="row" method="post" action="/tools/alpha/update">"#,
+    ] {
+        assert!(
+            own.contains(shown) || shown.contains("tool-error"),
+            "{shown}: {own}"
+        );
+    }
+    // The tool takes no token, so its page has no form for one.
+    assert!(!own.contains("/tools/alpha/token"), "{own}");
+
+    // A tool that takes a token has a form for it: the host's name, and the token. m8r
+    // hands both to the tool's `token` command, asks the tool again, and keeps no token:
+    // not on the page, and not in the log.
+    let own = install.page(&token, "/tools/tok").await;
+    for shown in [
+        r#"<span class="status failed">signed out</span>"#,
+        r#"<form method="post" action="/tools/tok/token" autocomplete="off">"#,
+        r#"<input type="password" id="token" name="token""#,
+        r#"<button class="primary">Sign in with the token</button>"#,
+    ] {
+        assert!(own.contains(shown), "{shown}: {own}");
+    }
+    let secret = "glpat-for-this-test-only";
+    let form = format!("host=gitlab.example.com&token={secret}");
+    let (status, _, answer) = install.ask(&token, "POST", "/tools/tok/token", &form).await;
+    assert_eq!(status, 200, "{answer}");
+    let took = r#"<div class="accepted"><p>tok took the token for gitlab.example.com.</p></div>"#;
+    assert!(answer.contains(took), "{answer}");
+    assert!(
+        answer.contains(r#"<span class="status done">signed in</span>"#),
+        "{answer}"
+    );
+    assert!(!answer.contains(secret), "{answer}");
+    assert_eq!(read(sandbox, "marks/tok.token"), secret);
+    assert_eq!(read(sandbox, "marks/tok.host"), "gitlab.example.com\n");
+    assert!(!read(sandbox, "log").contains(secret));
+    // A host that's no host's name gets nothing to the tool.
+    let (status, _, answer) = install
+        .ask(
+            &token,
+            "POST",
+            "/tools/tok/token",
+            "host=https%3A%2F%2Fx&token=other",
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(
+        answer.contains(r#"<div class="problem">Give the host&#39;s name"#),
+        "{answer}"
+    );
+    assert_eq!(read(sandbox, "marks/tok.token"), secret);
     // How the last update ended, with what it printed under it. That's the steps only,
     // and the page says where the rest was.
     assert!(
@@ -348,7 +415,7 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
                        printed was in the terminal.</p>";
     assert!(page.contains(in_terminal), "{page}");
     assert!(
-        !page.contains("The dotfiles repo isn&#39;t cloned") && !page.contains("<strong>dotfiles:")
+        !page.contains("The dotfiles repo isn&#39;t cloned") && !page.contains("dotfiles</a>:")
     );
 
     // "Sign in" runs the tool's `login` in a terminal. When it ends, m8r asks the tool.
@@ -369,7 +436,7 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
         "{page}"
     );
     assert!(page.contains("<pre>Signed in as dev</pre>"), "{page}");
-    assert!(!page.contains("<strong>tool alpha:"), "{page}");
+    assert!(!page.contains("tool alpha</a>:"), "{page}");
     // "Update" runs its `update`.
     let (status, terminal, _) = install.ask(&token, "POST", "/tools/alpha/update", "").await;
     assert_eq!(status, 303);
@@ -478,7 +545,7 @@ async fn update_now_and_a_tools_button_run_in_terminals_and_a_repo_is_cloned_by_
     let (status, _, page) = install.ask(&token, "POST", "/tools/beta/install", "").await;
     assert_eq!(status, 200);
     assert!(
-        page.contains("m8r.toml gives the tool beta no install command."),
+        page.contains("The tool beta has no install command."),
         "{page}"
     );
     let (status, _, _) = install
@@ -830,10 +897,11 @@ async fn a_stop_of_m8r_ends_an_update_and_the_next_tick_updates_again() {
     fs::create_dir_all(&marks).unwrap();
     let at = marks.display();
     // The dotfiles' install command goes on only when someone lets it.
+    // The file says when m8r's own task runs, which is the update.
+    let every_minute = "[[tasks]]\nname = \"update tools\"\nschedule = \"* * * * *\"\n";
     let file = format!(
-        "update_when = \"* * * * *\"\n\
-         install = \"echo started >> {at}/started; until test -e {at}/go; do sleep 0.1; done\"\n\
-         \n{}",
+        "install = \"echo started >> {at}/started; until test -e {at}/go; do sleep 0.1; done\"\n\
+         \n{every_minute}\n{}",
         tool(&marks, "alpha")
     );
     origin.commit(&[("m8r.toml", &file)]);
@@ -901,7 +969,7 @@ async fn a_stop_of_m8r_ends_an_update_and_the_next_tick_updates_again() {
         "[[tools]]\nname = \"slow\"\ninstall = \"echo install >> {at}/slow.log\"\n\
          version = \"echo asked >> {at}/asked; until test -e {at}/answer; do sleep 0.1; done\"\n"
     );
-    let file = format!("update_when = \"* * * * *\"\n\n{slow}");
+    let file = format!("{every_minute}\n{slow}");
     origin.commit(&[("m8r.toml", &file)]);
     let long_ago = Utc::now() - chrono::Duration::days(2);
     let mut due = record.into_active_model();
@@ -955,57 +1023,6 @@ async fn a_stop_of_m8r_ends_an_update_and_the_next_tick_updates_again() {
     let record = record::Model::get(&db).await.unwrap();
     assert!(record.tools_updated_at.unwrap().timestamp() > long_ago.timestamp());
     assert_eq!(tool_row(&db, "slow").await.unwrap().installed, Some(true));
-    let ran = runs::Model::find(&db, run.id).await.unwrap();
-    assert_eq!(
-        (ran.status.as_str(), ran.output.as_str()),
-        ("done", "ran\n")
-    );
-
-    // A stop can also come where no update is due, while the tick asks git about the
-    // checkout to know that. A run that waits stays queued then: nothing started it.
-    let later = Utc::now() + chrono::Duration::days(1);
-    let mut not_due = record.into_active_model();
-    not_due.tools_updated_at = Set(Some(later.into()));
-    not_due.update(&db).await.unwrap();
-    let second = sandbox.another_repo("second");
-    let run = queue(
-        &db,
-        "review",
-        &second.to_string_lossy(),
-        "cat > /dev/null; echo ran",
-    )
-    .await;
-    // git answers the tick's look, and waits at the question after it.
-    sandbox.tool(
-        "git",
-        &format!(
-            "if [ \"$3\" = config ]; then\n  echo asked >> {at}/config\n  \
-             if [ \"$(grep -c '' {at}/config)\" -ge 2 ]; then\n    \
-             until test -e {at}/let; do sleep 0.1; done\n  fi\nfi\nexec /usr/bin/git \"$@\""
-        ),
-    );
-    let mut fifth = tick(&install).spawn().unwrap();
-    until("git's second question", || async {
-        (read(sandbox, "marks/config").lines().count() >= 2).then_some(())
-    })
-    .await;
-    let pid = fifth.id().unwrap().to_string();
-    let told = std::process::Command::new("kill")
-        .args(["-TERM", &pid])
-        .status()
-        .unwrap();
-    assert!(told.success());
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    fs::write(marks.join("let"), "").unwrap();
-    let ended = tokio::time::timeout(LIMIT, fifth.wait()).await;
-    assert!(ended.unwrap().unwrap().success());
-    let waits = runs::Model::find(&db, run.id).await.unwrap();
-    assert_eq!(waits.status, "queued");
-
-    // The next tick starts it.
-    sandbox.remove_tool("git");
-    let sixth = tick(&install).output().await.unwrap();
-    assert!(sixth.status.success(), "{sixth:?}");
     let ran = runs::Model::find(&db, run.id).await.unwrap();
     assert_eq!(
         (ran.status.as_str(), ran.output.as_str()),

@@ -272,10 +272,14 @@ pub fn guest_page(v: &TeraView, key: &str, mut data: Value) -> Result<Response> 
 pub fn error(error: &errors::Model) -> Value {
     // Where the error can be looked into, or put right.
     let href = match error.subject.as_str() {
-        errors::TASKS => "/tasks".to_string(),
+        errors::TASKS => "/tasks/new".to_string(),
         errors::ACCOUNT => "/settings".to_string(),
         errors::DOTFILES | errors::FILE | errors::INSTALL | errors::UPDATE => "/tools".to_string(),
-        subject if subject.starts_with("tool ") => "/tools".to_string(),
+        errors::FILE_TASKS => "/tools".to_string(),
+        // The tool's own page: what's wrong with it, and what puts that right.
+        subject if subject.starts_with("tool ") => {
+            format!("/tools/{}", subject.trim_start_matches("tool "))
+        }
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         subject if subject.starts_with("passkey ") => "/passkeys".to_string(),
         _ => error
@@ -395,7 +399,6 @@ pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64), record: &record::Mo
 pub fn dotfiles(state: &dotfiles::State) -> Value {
     let file = state.file.as_ref().ok();
     let text = |value: Option<&String>| value.cloned().unwrap_or_default();
-    let when = file.and_then(|file| file.update_when.as_ref());
     json!({
         "dotfiles_repo": state.source,
         "dir": state.dir.as_ref().ok().map(|dir| dir.display().to_string()),
@@ -404,13 +407,22 @@ pub fn dotfiles(state: &dotfiles::State) -> Value {
         "commit": state.commit,
         "repos_dir": text(file.and_then(|file| file.repos_dir.as_ref())),
         "install": text(file.and_then(|file| file.install.as_ref())),
-        // One time to a line, as a task's `when` has them.
-        "update_when": when.map_or_else(Vec::new, |when| tasks::lines(when).collect()),
-        "output": state.output,
-        "in_terminal": state.in_terminal,
+        // The names of the tasks that the file declares.
+        "tasks": file.map_or_else(Vec::new, |file| {
+            file.tasks.iter().map(|task| task.name.as_str()).collect()
+        }),
+    })
+}
+
+/// The last update of the tools as the Tools page shows it.
+#[must_use]
+pub fn last_update(last: &dotfiles::Last) -> Value {
+    json!({
+        "output": last.output,
+        "in_terminal": last.in_terminal,
         // The last line that the last update printed: how it ended, or where it is.
-        "end": state.output.lines().rfind(|line| !line.trim().is_empty()),
-        "updating": state.updating,
+        "end": last.output.lines().rfind(|line| !line.trim().is_empty()),
+        "updating": last.updating,
     })
 }
 
@@ -434,6 +446,8 @@ pub fn tool(row: &tools::Model, declared: Option<&dotfiles::Tool>) -> Value {
         "install": gives(dotfiles::Command::Install),
         "update": gives(dotfiles::Command::Update),
         "login": gives(dotfiles::Command::Login),
+        // Whether the tool signs in with a token too, which its page has a form for.
+        "token": declared.is_some_and(|tool| tool.token.is_some()),
     })
 }
 
@@ -476,13 +490,13 @@ pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
 
 #[must_use]
 pub fn task((task, repos): &tasks::Listed) -> Value {
-    let mut when = Vec::new();
+    let mut schedule = Vec::new();
     let mut unreadable = false;
     for text in task.times() {
         let time = tasks::parse(text).ok();
         // A valid time can have no cron equivalent. Cron also omits the time zone.
         unreadable |= time.is_none();
-        when.push(json!({
+        schedule.push(json!({
             "text": text,
             "cron": time.as_ref().and_then(|t| t.to_cron().ok()),
             "zone": time.as_ref().and_then(hron::Schedule::timezone),
@@ -500,8 +514,11 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         "action": task.action,
         "max_items": task.max_items,
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
-        "when": when,
+        "schedule": schedule,
         "enabled": task.enabled,
+        // m8r keeps it by its name. Its own, which updates the tools, has no command.
+        "builtin": task.builtin,
+        "own": task.is_own(),
         "command": task.command,
         // The first of its times to come. Blank while it's off, and with no times.
         "next": next,
@@ -525,6 +542,8 @@ pub fn run_form(
     json!({
         "id": task.id,
         "name": task.name,
+        // m8r's own task has nothing to ask: its run updates the tools.
+        "own": task.is_own(),
         "prompt": params.prompt,
         "repos": repos,
     })

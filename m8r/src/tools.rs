@@ -165,6 +165,53 @@ pub async fn ask(
     })
 }
 
+/// Give `input` to `line`, a line for the shell, on its stdin, with `env` added to what a
+/// tool gets, and return what it printed. That's how a tool gets a secret: on no command
+/// line, and in no file.
+///
+/// # Errors
+/// When the shell can't start, or the line takes longer than `limit`.
+pub async fn give(
+    shell: &str,
+    line: &str,
+    dir: &Path,
+    env: &[(&str, &str)],
+    input: &str,
+    limit: Duration,
+) -> io::Result<Output> {
+    let mut child = login(shell)
+        .args(["-lc", line])
+        .envs(env.iter().copied())
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()?;
+    let group = child.id();
+    let stdin = child.stdin.take();
+    let given = tokio::time::timeout(limit, async {
+        if let Some(mut stdin) = stdin {
+            // A line that reads nothing closes its end, and that's no failure of this.
+            let _ = stdin.write_all(input.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        }
+        child.wait_with_output().await
+    })
+    .await;
+    if let Some(group) = group {
+        signal_group(group, "-KILL").await;
+    }
+    let output =
+        given.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "gave no answer in time"))??;
+    Ok(Output {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
 /// All that `pipe` gives of an answer.
 ///
 /// # Errors

@@ -26,11 +26,30 @@
     <a href="/runs"{% if section == "runs" %} aria-current="page"{% endif %}>Runs</a>
     <a href="/watchlist"{% if section == "watchlist" %} aria-current="page"{% endif %}>Watchlist</a>
     <a href="/tasks"{% if section == "tasks" %} aria-current="page"{% endif %}>Tasks</a>
-    <a href="/repos"{% if section == "repos" %} aria-current="page"{% endif %}>Repos</a>
-    <a href="/terminals"{% if section == "terminals" %} aria-current="page"{% endif %}>Terminals</a>
-    <a href="/settings"{% if section == "settings" %} aria-current="page"{% endif %}>Settings</a>
-    <a href="/errors"{% if section == "errors" %} aria-current="page"{% endif %}>Errors</a>
+    {# What few need every day. The summary is the entry, and it shows as the current one for
+       a page of its menu. #}
+    <details class="menu">
+      <summary{% if section in ["settings", "repos", "terminals", "errors"] %} aria-current="true"{% endif %}>Advanced</summary>
+      <div>
+        <a href="/settings"{% if section == "settings" %} aria-current="page"{% endif %}>Settings</a>
+        <a href="/repos"{% if section == "repos" %} aria-current="page"{% endif %}>Repos</a>
+        <a href="/terminals"{% if section == "terminals" %} aria-current="page"{% endif %}>Terminals</a>
+        <a href="/errors"{% if section == "errors" %} aria-current="page"{% endif %}>Errors</a>
+      </div>
+    </details>
   </nav>
+  <script>
+    {
+      // The menu closes when you choose something else: a click outside it, or Escape.
+      const menu = document.querySelector('header .menu');
+      document.addEventListener('click', (event) => {
+        if (!menu.contains(event.target)) menu.open = false;
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') menu.open = false;
+      });
+    }
+  </script>
   {% endif %}
 </header>
 {% if error_count > 0 %}
@@ -38,7 +57,7 @@
   <a class="count" href="/errors">{{ error_count }} {% if error_count == 1 %}error{% else %}errors{% endif %}</a>
   <ol>
     {% for error in open_errors %}
-    <li{% if not loop.first %} hidden{% endif %}><strong>{{ error.subject }}:</strong> {{ error.summary }}</li>
+    <li{% if not loop.first %} hidden{% endif %}><strong>{% if error.href %}<a href="{{ error.href }}">{{ error.subject }}</a>{% else %}{{ error.subject }}{% endif %}:</strong> {{ error.summary }}</li>
     {% endfor %}
   </ol>
 </aside>

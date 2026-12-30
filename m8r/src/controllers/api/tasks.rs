@@ -39,8 +39,7 @@ pub async fn update(
 
 #[debug_handler]
 pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    Model::remove(&ctx.db, id).await?;
-    format::empty_json()
+    saved(Model::remove(&ctx.db, id).await?, |()| json!({}))
 }
 
 /// Queue the task's runs now. A body is optional: it can hold the runs' own `prompt`, and

@@ -37,7 +37,9 @@ async fn tasks_are_added_changed_run_and_removed() {
         assert!(page.contains(r#"colspan="6" class="muted">No tasks."#), "{page}");
         // What's missing is in the alert, on every page.
         assert!(
-            page.contains("<strong>tasks:</strong> There&#39;s no task"),
+            page.contains(
+                r#"<strong><a href="/tasks/new">tasks</a>:</strong> There&#39;s no task of yours"#
+            ),
             "{page}"
         );
 
@@ -50,7 +52,7 @@ async fn tasks_are_added_changed_run_and_removed() {
             r#"<label for="category">Category "#,
             r#"<label for="action">Action "#,
             r#"<label for="max_items">Max items "#,
-            r#"<label for="when">When "#,
+            r#"<label for="schedule">Schedule "#,
             r#"<label for="enabled">Enabled "#,
             r#"<label for="command">Command "#,
             r#"<label for="prompt">Prompt "#,
@@ -90,13 +92,13 @@ async fn tasks_are_added_changed_run_and_removed() {
             "{page}"
         );
 
-        let triage = |repo: &'static str, when: &'static str, command: &'static str| {
+        let triage = |repo: &'static str, schedule: &'static str, command: &'static str| {
             [
                 ("name", "triage"),
                 ("category", ""),
                 ("max_items", "10"),
                 ("repos", repo),
-                ("when", when),
+                ("schedule", schedule),
                 ("command", command),
                 ("prompt", "Triage the new issues."),
                 ("enabled", "true"),
@@ -160,7 +162,7 @@ async fn tasks_are_added_changed_run_and_removed() {
                 ("action", "review"),
                 ("max_items", "50"),
                 ("repos", here),
-                ("when", "every 12 hours"),
+                ("schedule", "every 12 hours"),
                 ("command", r#"claude -p "Update the <changelog>.""#),
                 ("prompt", "{{ watchlist }}"),
                 ("enabled", "true"),
@@ -173,7 +175,7 @@ async fn tasks_are_added_changed_run_and_removed() {
                 task.name.as_str(),
                 task.category.as_str(),
                 task.max_items(),
-                task.when.as_str(),
+                task.schedule.as_str(),
                 task.command.as_str(),
                 task.prompt.as_str(),
             ),
@@ -203,7 +205,7 @@ async fn tasks_are_added_changed_run_and_removed() {
         assert!(page.contains(&checked), "{page}");
         let page = request.get("/tasks").await.text();
         assert!(
-            page.contains("<th>Category</th><th>Repos and command</th><th>When</th>"),
+            page.contains("<th>Category</th><th>Repos and command</th><th>Schedule</th>"),
             "{page}"
         );
         assert!(
@@ -258,13 +260,13 @@ async fn tasks_are_added_changed_run_and_removed() {
         );
 
         // A time that m8r can't read: hron says where it went wrong.
-        let review = |when: &'static str, command: &'static str, category: &'static str| {
+        let review = |schedule: &'static str, command: &'static str, category: &'static str| {
             [
                 ("name", "review"),
                 ("category", category),
                 ("max_items", "0"),
                 ("repos", here),
-                ("when", when),
+                ("schedule", schedule),
                 ("command", command),
                 ("prompt", ""),
                 ("enabled", "true"),
@@ -425,7 +427,7 @@ async fn a_tasks_page_says_what_a_prompt_can_use_and_shows_it_compiled() {
                 ("category", category.to_string()),
                 ("max_items", "0".to_string()),
                 ("repos", here.clone()),
-                ("when", "every day at 9:00".to_string()),
+                ("schedule", "every day at 9:00".to_string()),
                 ("command", "cat".to_string()),
                 ("prompt", prompt.to_string()),
                 ("enabled", "true".to_string()),
@@ -543,7 +545,7 @@ async fn cron_keeps_the_time_zone_and_falls_back_to_words_for_other_times() {
     signed_in(|request, ctx| async move {
         let path = std::env::current_dir().unwrap();
         let mut params = support::task_params(&path, "");
-        params.when = "every weekday at 09:00, 11:00, 13:00, 15:00, 17:00\n\
+        params.schedule = "every weekday at 09:00, 11:00, 13:00, 15:00, 17:00\n\
                        every day at 20:00 in America/New_York\n\
                        every 2 weeks on monday at 09:00"
             .into();
@@ -574,7 +576,7 @@ async fn a_task_whose_time_cannot_be_read_says_so() {
         // From before m8r read times in words: a cron expression that hron has no words for.
         let mut old = tasks::ActiveModel::new();
         old.name = Set("triage".to_string());
-        old.when = Set("*/7 * * * *".to_string());
+        old.schedule = Set("*/7 * * * *".to_string());
         old.command = Set("claude -p".to_string());
         old.insert(&ctx.db).await.unwrap();
 
@@ -602,18 +604,18 @@ async fn a_task_takes_several_repos_and_several_times() {
             3
         );
         assert!(
-            page.contains(r#"<textarea id="when" name="when" rows="3""#),
+            page.contains(r#"<textarea id="schedule" name="schedule" rows="3""#),
             "{page}"
         );
 
         // A checked box sends its repo. The times are one to a line, and a browser ends a
         // line with a return too.
-        let form = |repos: &[&String], when: &'static str| {
+        let form = |repos: &[&String], schedule: &'static str| {
             let mut form = vec![
                 ("name", "triage".to_string()),
                 ("category", String::new()),
                 ("max_items", "0".to_string()),
-                ("when", when.to_string()),
+                ("schedule", schedule.to_string()),
                 ("command", "cat".to_string()),
                 ("prompt", String::new()),
                 ("enabled", "true".to_string()),
@@ -638,7 +640,7 @@ async fn a_task_takes_several_repos_and_several_times() {
             )),
             "{page}"
         );
-        let times = page.split_once(r#"<td class="task-times" data-label="When">"#);
+        let times = page.split_once(r#"<td class="task-times" data-label="Schedule">"#);
         let times = times.unwrap().1;
         let cell = times.split_once("</td>").unwrap().0;
         assert!(cell.contains(">0 6 * * 1-5</code></div>"), "{cell}");
@@ -700,7 +702,7 @@ async fn a_task_with_no_times_says_that_it_runs_only_when_asked() {
         let page = request.get("/tasks/new").await.text();
         assert!(
             page.contains(
-                r#"name="when" rows="3" placeholder="every weekday at 06:00"></textarea>"#
+                r#"name="schedule" rows="3" placeholder="every weekday at 06:00"></textarea>"#
             ),
             "{page}"
         );
@@ -715,7 +717,7 @@ async fn a_task_with_no_times_says_that_it_runs_only_when_asked() {
                 ("category", ""),
                 ("max_items", "0"),
                 ("repos", here.as_str()),
-                ("when", " \r\n"),
+                ("schedule", " \r\n"),
                 ("command", "cat"),
                 ("prompt", ""),
                 ("enabled", "true"),
@@ -726,7 +728,7 @@ async fn a_task_with_no_times_says_that_it_runs_only_when_asked() {
         // The list says so where its times would be, and has no next time for it. It's
         // enabled all the same: that's about its times, and it has none.
         let page = request.get("/tasks").await.text();
-        let times = page.split_once(r#"<td class="task-times" data-label="When">"#);
+        let times = page.split_once(r#"<td class="task-times" data-label="Schedule">"#);
         let cell = times.unwrap().1.split_once("</td>").unwrap().0;
         assert_eq!(cell.trim(), r#"<span class="muted">only when asked</span>"#);
         assert!(
@@ -770,7 +772,7 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
         support::task(&ctx, &timed).await;
         let untimed = tasks::Params {
             name: "investigate".to_string(),
-            when: "".into(),
+            schedule: "".into(),
             ..support::task_params(std::path::Path::new(&src), "{{ m8r_prompt }}")
         };
         support::task(&ctx, &untimed).await;
@@ -783,7 +785,7 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
             at(r#"<a href="/tasks/2">investigate</a>"#) < at(r#"<a href="/tasks/1">changelog</a>"#),
             "{page}"
         );
-        assert!(page.contains("The tasks with no times come\n  first."), "{page}");
+        assert!(page.contains("The tasks with no schedule come\n  first."), "{page}");
 
         // "Run" goes to its form. The page has that form in a dialog for each task, and its
         // script opens the dialog in place of the visit.
@@ -1038,7 +1040,7 @@ async fn run_takes_a_repo_by_its_path_from_the_repos_dir() {
         let params = tasks::Params {
             name: "ad hoc".to_string(),
             repos: "o/r\no/s".into(),
-            when: "".into(),
+            schedule: "".into(),
             command: "cat".to_string(),
             ..tasks::Params::default()
         };

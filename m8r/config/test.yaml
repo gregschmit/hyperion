@@ -52,3 +52,6 @@ settings:
   data: target/test-data
   # The tests' account is the developer's. A test that needs `managed` gives m8r a home.
   managed: false
+  # m8r's own tools (../src/builtin.toml) install from the network, and no test does that.
+  # A test of them says so itself, and brings stand-ins.
+  builtin_tools: false

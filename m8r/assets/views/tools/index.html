@@ -2,21 +2,23 @@
 {% block title %}Tools · m8r{% endblock title %}
 {% block content %}
 {% include "settings/tabs.html" %}
-<p class="muted">The account's dotfiles, and the tools that they declare. A file at the root of
-  the dotfiles repo, <code>m8r.toml</code>, says which command installs the dotfiles, when the
-  tools update, and which tools there are: each a name, and the commands that install it, update
-  it, ask its version, sign it in, and ask whether it's signed in. m8r has no list of its
-  own.{% if not managed %} m8r doesn't manage the account here (<code>M8R_MANAGED</code> is
-  off). It shows what the file declares and how each tool is, and it clones, installs and
-  updates nothing.{% endif %}</p>
+<p class="muted">The tools that the agents use, and the account's dotfiles. m8r brings some
+  tools of its own{% if builtin %} (<span class="mono">{{ builtin | join(sep=", ") }}</span>){% endif %}. A file at the root of the
+  dotfiles repo, <code>m8r.toml</code>, says which command installs the dotfiles, which more
+  tools there are, and which tasks m8r keeps: for a tool, a name, and the commands that install
+  it, update it, ask its version, sign it in, and ask whether it's signed in. What the file says
+  of a tool that m8r brings goes before m8r's own.{% if not managed %} m8r doesn't manage the
+  account here (<code>M8R_MANAGED</code> is off). It shows the tools and how each one is, and it
+  clones, installs and updates nothing.{% endif %}</p>
 
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
 {% if not dotfiles %}
-<div class="setup" id="no-dotfiles">The settings name no dotfiles repo, so m8r has no tools to
-  show. Say one in <a href="/settings">Settings</a>.</div>
-{% else %}
-{% if dotfiles.problem %}<div class="problem" id="dotfiles-problem">{{ dotfiles.problem }}</div>{% endif %}
+<div class="setup" id="no-dotfiles">The settings name no dotfiles repo{% if tools %}, so m8r
+  looks after its own tools, and no more{% else %}, so m8r has no tools to show{% endif %}. Say
+  one in <a href="/settings">Settings</a>.</div>
+{% elif dotfiles.problem %}<div class="problem" id="dotfiles-problem">{{ dotfiles.problem }}</div>{% endif %}
 <table id="dotfiles">
+  {% if dotfiles %}
   <tr>
     <th scope="row">Dotfiles repo</th>
     <td class="mono address">{{ dotfiles.dotfiles_repo }}</td>
@@ -26,7 +28,7 @@
     <td>{% if not dotfiles.dir %}<span class="muted" id="no-checkout">none</span>
       {% else %}<span class="mono address">{{ dotfiles.dir }}</span><br>
       {% if dotfiles.cloned %}<small id="commit">{% if dotfiles.commit %}at {{ dotfiles.commit }}{% else %}m8r can't tell its commit{% endif %}</small>
-      {% else %}<small id="not-cloned">not cloned{% if managed %}: Update now clones it{% endif %}</small>{% endif %}{% endif %}</td>
+      {% else %}<small id="not-cloned">not cloned yet{% if managed %}: the next update clones it{% endif %}</small>{% endif %}{% endif %}</td>
   </tr>
   {% if dotfiles.repos_dir %}
   <tr>
@@ -40,10 +42,19 @@
     <td>{% if dotfiles.install %}<code>{{ dotfiles.install }}</code>{% else %}<span class="muted">none</span>{% endif %}</td>
   </tr>
   <tr>
-    <th scope="row">Update when</th>
-    <td>{% for time in dotfiles.update_when %}<div><code>{{ time }}</code></div>{% else %}<span class="muted">only when you choose Update now</span>{% endfor %}</td>
+    <th scope="row">Tasks</th>
+    <td id="file-tasks">{% for name in dotfiles.tasks %}<div>{{ name }}</div>{% else %}<span class="muted">none</span>{% endfor %}</td>
   </tr>
   {% endif %}
+  {% endif %}
+  <tr>
+    <th scope="row">Schedule</th>
+    <td id="schedule">{% if not updates %}<span class="muted">m8r updates nothing here</span>
+      {% elif not task %}<span class="muted">from the scheduler's first tick</span>
+      {% elif not task.enabled %}<span class="muted">off</span>
+      {% else %}{% for time in task.schedule %}<div>{{ time.text }}</div>{% else %}<span class="muted">only when asked</span>{% endfor %}{% endif %}
+      {% if task %}<small>of the task <a href="/tasks/{{ task.id }}">{{ task.name }}</a>, whose run is the update</small>{% endif %}</td>
+  </tr>
   <tr>
     <th scope="row">Tools updated at</th>
     <td id="tools_updated_at">{% if tools_updated_at %}{{ tools_updated_at }}{% else %}<span class="muted">never</span>{% endif %}</td>
@@ -51,11 +62,11 @@
 </table>
 
 <form class="row" method="post" action="/tools/check">
-  {% if managed %}<button class="primary" formaction="/tools/update">Update now</button>{% endif %}
+  {% if updates %}<button class="primary" formaction="/tools/update">Update now</button>{% endif %}
   <button>Check now</button>
-  <span class="muted">{% if managed %}Update now opens a terminal that pulls the dotfiles repo,
-    runs its install command, and installs or updates each tool. It waits while a run is in
-    progress. {% endif %}Check now asks each tool for its version and its status.</span>
+  <span class="muted">{% if updates %}Update now opens a terminal that clones or pulls the
+    dotfiles repo, runs its install command, and installs or updates each tool. It waits while a
+    run is in progress. {% endif %}Check now asks each tool for its version and its status.</span>
 </form>
 
 <h2>Tools</h2>
@@ -63,7 +74,7 @@
   <tr><th>Name</th><th>Version</th><th>Status</th><th>Checked at</th><th></th></tr>
   {% for tool in tools %}
   <tr>
-    <td class="mono">{{ tool.name }}</td>
+    <td class="mono"><a href="/tools/{{ tool.name }}">{{ tool.name }}</a></td>
     <td data-label="Version">{% if tool.installed == false %}<span class="status failed">not installed</span>{% elif tool.version %}{{ tool.version }}{% elif tool.installed == true %}<span class="muted">installed</span>{% elif tool.version_command == false %}<span class="muted">no version command</span>{% else %}<span class="muted">m8r can't tell</span>{% endif %}{% if tool.error %}<br><small>{{ tool.error }}</small>{% endif %}</td>
     <td data-label="Status">{% if tool.signed_in == true %}<details><summary><span class="status done">signed in</span></summary><pre>{{ tool.status }}</pre></details>{% elif tool.signed_in == false %}<details><summary><span class="status failed">signed out</span></summary><pre>{{ tool.status }}</pre></details>{% elif tool.status_command == false %}<span class="muted">no status command</span>{% elif tool.status %}<span class="muted">m8r can't tell</span>{% else %}<span class="muted">not asked</span>{% endif %}</td>
     <td class="nowrap" data-label="Checked at">{% if tool.checked_at %}{{ tool.checked_at }}{% else %}<span class="muted">never</span>{% endif %}</td>
@@ -71,28 +82,27 @@
       {% if managed %}
       {% if tool.install %}<form method="post" action="/tools/{{ tool.name }}/install"><button>Install</button></form>{% endif %}
       {% if tool.update %}<form method="post" action="/tools/{{ tool.name }}/update"><button>Update</button></form>{% endif %}
-      {% if tool.login %}<form method="post" action="/tools/{{ tool.name }}/login"><button>Sign in</button></form>{% endif %}
+      {% if tool.login or tool.token %}<form method="get" action="/tools/{{ tool.name }}"><button{% if tool.signed_in == false %} class="primary"{% endif %}>Sign in</button></form>{% endif %}
       {% endif %}
     </td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">{% if dotfiles.problem %}None that m8r knows of.{% elif dotfiles.cloned %}The dotfiles repo declares no tools.{% else %}None yet: the dotfiles repo isn't cloned.{% endif %}</td></tr>
+  <tr><td colspan="5" class="muted">{% if dotfiles and dotfiles.problem %}None that m8r knows of.{% elif not dotfiles or dotfiles.cloned %}None.{% else %}None yet: the dotfiles repo isn't cloned.{% endif %}</td></tr>
   {% endfor %}
 </table>
 
 <h2>The last update</h2>
-{% if dotfiles.updating %}<p id="updating">An update, or a command of one tool, is in progress now. Load
+{% if last.updating %}<p id="updating">An update, or a command of one tool, is in progress now. Load
   the page again to see what it did.</p>{% endif %}
-{% if dotfiles.output %}
-<p id="update-end">{{ dotfiles.end }}</p>
+{% if last.output %}
+<p id="update-end">{{ last.end }}</p>
 <details id="update-output">
   <summary>What it printed</summary>
-  <pre>{{ dotfiles.output }}</pre>
+  <pre>{{ last.output }}</pre>
 </details>
-{% if dotfiles.in_terminal %}<p class="muted" id="in-terminal">This update ran in a terminal.
+{% if last.in_terminal %}<p class="muted" id="in-terminal">This update ran in a terminal.
   m8r keeps its steps and what failed. What the commands printed was in the terminal.</p>{% endif %}
 {% else %}
 <p class="muted">None yet.</p>
-{% endif %}
 {% endif %}
 {% endblock content %}

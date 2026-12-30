@@ -1,7 +1,7 @@
 //! The JSON API, as a caller with a token for everything sees it.
 
 use loco_rs::{prelude::*, TestServer};
-use m8r::app::App;
+use m8r::{app::App, models::tasks};
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -415,7 +415,7 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
             .authorization_bearer(&token)
             .json(
                 &json!({ "name": "review", "category": REQUESTS, "max_items": 50,
-                "repos": [tests, src], "when": ["0 6 * * 1-5", "every saturday at 10:00"],
+                "repos": [tests, src], "schedule": ["0 6 * * 1-5", "every saturday at 10:00"],
                 "command": "claude -p", "prompt": "{{ m8r_prompt }}\n\n{{ watchlist }}" }),
             )
             .await;
@@ -433,8 +433,9 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
                 "action": "all",
                 "max_items": 50,
                 "repos": [src, tests],
-                "when": ["every weekday at 06:00", "every saturday at 10:00"],
+                "schedule": ["every weekday at 06:00", "every saturday at 10:00"],
                 "enabled": true,
+                "builtin": false,
                 "command": "claude -p",
                 "prompt": "{{ m8r_prompt }}\n\n{{ watchlist }}",
                 "next": next,
@@ -450,17 +451,17 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
 
         for (body, why) in [
             (
-                json!({ "name": "triage", "repos": [src], "when": ["every day at 6am"],
+                json!({ "name": "triage", "repos": [src], "schedule": ["every day at 6am"],
                 "command": "claude -p" }),
                 "error: unknown keyword 'am'\n  every day at 6am\n                ^^".to_string(),
             ),
             (
-                json!({ "name": "review", "repos": [src], "when": ["every day at 6:00"],
+                json!({ "name": "review", "repos": [src], "schedule": ["every day at 6:00"],
                 "command": "claude -p" }),
                 "There's already a task \"review\".".to_string(),
             ),
             (
-                json!({ "name": "triage", "repos": [here], "when": ["every day at 6:00"],
+                json!({ "name": "triage", "repos": [here], "schedule": ["every day at 6:00"],
                 "command": "claude -p" }),
                 format!("\"{here}\" isn't one of m8r's repos. Add it to the repos first."),
             ),
@@ -509,13 +510,13 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let res = request
             .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
-            .json(&json!({ "when": "every 12 hours", "category": "" }))
+            .json(&json!({ "schedule": "every 12 hours", "category": "" }))
             .await;
         let (status, changed) = answer(&res);
         assert_eq!(status, 200);
         assert_eq!(
             (
-                &changed["when"],
+                &changed["schedule"],
                 &changed["category"],
                 &changed["max_items"],
                 &changed["command"],
@@ -584,6 +585,64 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let why = refused["description"].as_str().unwrap();
         assert!(why.starts_with("The prompt doesn't compile."), "{why}");
 
+        // m8r keeps a builtin task by its name. Here that's m8r's own, which a tick makes.
+        // A change of its schedule, or of whether it's enabled, is all that it takes, and
+        // it stays.
+        let own = tasks::Model::keep_own(&ctx.db).await.unwrap();
+        let own_path = format!("{tasks}/{}", own.id);
+        let res = request.get(&own_path).authorization_bearer(&token).await;
+        let (_, shown) = answer(&res);
+        assert_eq!(
+            (&shown["name"], &shown["builtin"], &shown["schedule"]),
+            (
+                &json!("update tools"),
+                &json!(true),
+                &json!(["every day at 04:00"])
+            )
+        );
+        assert_eq!(
+            (&shown["command"], &shown["repos"]),
+            (&json!(""), &json!([]))
+        );
+        let res = request
+            .patch(&own_path)
+            .authorization_bearer(&token)
+            .json(&json!({ "schedule": ["every sunday at 03:00"], "enabled": false }))
+            .await;
+        let (status, changed) = answer(&res);
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(
+            (
+                &changed["schedule"],
+                &changed["enabled"],
+                &changed["builtin"]
+            ),
+            (
+                &json!(["every sunday at 03:00"]),
+                &json!(false),
+                &json!(true)
+            )
+        );
+        let builtin = "\"update tools\" is a builtin task: m8r keeps it by its name. Only its \
+                       schedule, and whether it's enabled, change here.";
+        for change in [
+            json!({ "name": "nightly" }),
+            json!({ "command": "apt upgrade" }),
+            json!({ "repos": [src] }),
+            json!({ "schedule": [], "prompt": "Do more." }),
+        ] {
+            let res = request
+                .patch(&own_path)
+                .authorization_bearer(&token)
+                .json(&change)
+                .await;
+            assert_eq!(answer(&res), bad_request(builtin), "{change}");
+        }
+        let res = request.delete(&own_path).authorization_bearer(&token).await;
+        let stays = "\"update tools\" is a builtin task, and m8r keeps it. Turn it off to stop it.";
+        assert_eq!(answer(&res), bad_request(stays));
+        let (kept, _) = tasks::Model::find(&ctx.db, own.id).await.unwrap();
+        assert_eq!(kept.schedule, "every sunday at 03:00");
         // "Run", with nothing more: the answer is the runs that wait, one for each repo, and
         // again the same ones.
         let res = request
@@ -700,7 +759,7 @@ async fn a_task_with_no_times_runs_when_the_api_asks() {
         let (status, added) = answer(&res);
         assert_eq!(status, 200, "{added}");
         assert_eq!(
-            (&added["when"], &added["next"], &added["enabled"]),
+            (&added["schedule"], &added["next"], &added["enabled"]),
             (&json!([]), &json!(null), &json!(true))
         );
 
@@ -721,7 +780,7 @@ async fn a_task_with_no_times_runs_when_the_api_asks() {
             let res = request
                 .patch("/api/tasks/1")
                 .authorization_bearer(&token)
-                .json(&json!({ "when": when }))
+                .json(&json!({ "schedule": when }))
                 .await;
             let (status, changed) = answer(&res);
             assert_eq!(status, 200, "{changed}");

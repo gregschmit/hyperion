@@ -30,6 +30,9 @@ pub const DOTFILES: &str = "dotfiles";
 /// The dotfiles repo's `m8r.toml` can't be read. Whatever reads the file raises and clears
 /// it.
 pub const FILE: &str = "m8r.toml";
+/// m8r can't keep a task as the dotfiles repo's `m8r.toml` declares it. Whatever reads the
+/// file raises and clears it (see `tasks::Model::declare`).
+pub const FILE_TASKS: &str = "m8r.toml tasks";
 /// The file's `install` command failed at an update of the tools, and one that goes well
 /// clears it.
 pub const INSTALL: &str = "install";
@@ -258,15 +261,18 @@ impl Model {
         }
     }
 
-    /// m8r runs nothing without a task, which is an error while it's missing. Every tick
+    /// No agent runs without a task of yours, which is an error while it's missing. Every tick
     /// asks, and so does every page, so that the error goes as soon as you look after you put
     /// it right.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn check_setup(db: &DatabaseConnection) -> ModelResult<()> {
-        let has_one = tasks::Entity::find().count(db).await? > 0;
-        let problem = "There's no task, so nothing runs. Add one.";
+        // m8r's own task, which updates the tools, is no work for an agent.
+        let own = tasks::Model::own(db).await?.map_or(0, |own| own.id);
+        let others = tasks::Entity::find().filter(tasks::Column::Id.ne(own));
+        let has_one = others.count(db).await? > 0;
+        let problem = "There's no task of yours, so no agent runs. Add one.";
         Self::set(db, TASKS, (!has_one).then_some(problem)).await
     }
 

@@ -650,6 +650,7 @@ async fn a_page_that_is_open_on_a_run_that_is_dropped_can_say_that_it_is_gone() 
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             tasks::Model::remove(db, run.task_id.unwrap())
                 .await
+                .unwrap()
                 .unwrap();
         };
         let (res, ()) = tokio::join!(async { request.get("/api/runs/1/output").await }, removed);

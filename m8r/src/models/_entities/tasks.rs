@@ -19,7 +19,8 @@ pub struct Model {
     pub prompt: String,
     pub enabled: bool,
     pub action: String,
-    pub when: String,
+    pub schedule: String,
+    pub builtin: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

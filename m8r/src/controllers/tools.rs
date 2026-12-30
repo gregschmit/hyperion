@@ -1,13 +1,14 @@
 #![allow(clippy::missing_errors_doc)]
 use axum::Extension;
 use loco_rs::prelude::*;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::terminals::log_opened;
 use crate::{
     dotfiles::{self, Account, Command},
     initializers::access::Caller,
-    models::{sessions, settings as record, tools::Model},
+    models::{sessions, settings as record, tasks, tools::Model, Checked},
     terminals, views,
 };
 
@@ -27,21 +28,109 @@ async fn page(
     dotfiles::look(&ctx.db, &account, false).await?;
     let record = record::Model::get(&ctx.db).await?;
     let state = dotfiles::State::of(&record, &account).await;
-    let file = state.as_ref().and_then(|state| state.file.as_ref().ok());
+    // With no dotfiles repo, m8r goes by its own tools.
+    let own = match state {
+        Some(_) => None,
+        None => dotfiles::file(&record, &account).await,
+    };
+    let file = match &state {
+        Some(state) => state.file.as_ref().ok(),
+        None => own.as_ref(),
+    };
     let rows = Model::list(&ctx.db).await?;
     let tools: Vec<Value> = rows
         .iter()
         .map(|row| views::tool(row, file.and_then(|file| file.tool(&row.name))))
         .collect();
+    let builtin = dotfiles::builtin(&account.settings);
+    // The task whose run updates the tools: the page says when that is.
+    let task = tasks::Model::own(&ctx.db).await?;
     let data = json!({
         "managed": account.settings.managed,
+        // Whether an update has something to do here.
+        "updates": dotfiles::updates(&record, &account),
         "dotfiles": state.as_ref().map(views::dotfiles),
+        "last": views::last_update(&dotfiles::Last::of(&account.settings)),
+        "builtin": builtin.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+        "task": task.map(|task| views::task(&(task, Vec::new()))),
         "tools_updated_at": record.tools_updated_at.as_ref().map(views::time),
         "tools": tools,
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
     });
     views::settings_page(v, ctx, caller, "tools/index.html", "/tools", data).await
+}
+
+/// One tool's page: how it is, and all that puts it right, in the order that someone new
+/// goes through. A tool's error links here.
+async fn tool_page(
+    v: &TeraView,
+    ctx: &AppContext,
+    caller: &Caller,
+    name: &str,
+    notice: Option<Checked<String>>,
+) -> Result<Response> {
+    let account = Account::of(ctx)?;
+    dotfiles::look(&ctx.db, &account, false).await?;
+    let record = record::Model::get(&ctx.db).await?;
+    let file = dotfiles::file(&record, &account).await;
+    let rows = Model::list(&ctx.db).await?;
+    let row = rows.iter().find(|row| row.name == name);
+    let row = row.ok_or(Error::NotFound)?;
+    let declared = file.as_ref().and_then(|file| file.tool(name));
+    let (said, problem) = match notice {
+        Some(Ok(said)) => (said, String::new()),
+        Some(Err(problem)) => (String::new(), problem),
+        None => (String::new(), String::new()),
+    };
+    let data = json!({
+        "managed": account.settings.managed,
+        "tool": views::tool(row, declared),
+        "updating": dotfiles::updating(&account.settings),
+        "said": said,
+        "has_problem": !problem.is_empty(),
+        "problem": problem,
+    });
+    views::settings_page(v, ctx, caller, "tools/show.html", "/tools", data).await
+}
+
+/// One tool.
+#[debug_handler]
+pub async fn show(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Path(name): Path<String>,
+) -> Result<Response> {
+    tool_page(&v, &ctx, &caller, &name, None).await
+}
+
+/// What the token form sends. The token is in the body of a POST: never in an address.
+#[derive(Deserialize)]
+pub struct Token {
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    token: String,
+}
+
+/// Sign a tool in with a token: its `token` command gets it, and m8r keeps none of it.
+#[debug_handler]
+pub async fn token(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Path(name): Path<String>,
+    Form(sent): Form<Token>,
+) -> Result<Response> {
+    let account = Account::of(&ctx)?;
+    if !account.settings.managed {
+        let notice = Some(Err(NOT_MANAGED.to_string()));
+        return tool_page(&v, &ctx, &caller, &name, notice).await;
+    }
+    let signed_in = dotfiles::sign_in(&ctx.db, &account, &name, &sent.host, &sent.token).await?;
+    let notice = signed_in.map(|()| format!("{name} took the token for {}.", sent.host.trim()));
+    tool_page(&v, &ctx, &caller, &name, Some(notice)).await
 }
 
 /// The dotfiles repo, and the tools that its `m8r.toml` declares.
@@ -112,19 +201,14 @@ pub async fn run(
     };
     let lock = (command != Command::Login).then_some(lock);
     let record = record::Model::get(&ctx.db).await?;
-    let (shell, home) = (&account.settings.shell, &account.home);
-    let file = dotfiles::file(&record, shell, home).await;
+    let file = dotfiles::file(&record, &account).await;
     let line = file
         .as_ref()
         .and_then(|file| file.tool(&name))
         .and_then(|tool| tool.command(command));
     let Some(line) = line else {
         drop(lock);
-        let problem = format!(
-            "{} gives the tool {name} no {} command.",
-            dotfiles::FILE,
-            command.as_str()
-        );
+        let problem = format!("The tool {name} has no {} command.", command.as_str());
         return page(&v, &ctx, &caller, Some(problem)).await;
     };
     // The tool and the button: the terminal shows the command beside its name.
@@ -156,5 +240,7 @@ pub fn routes() -> Routes {
         .add("/", get(index))
         .add("/update", post(update))
         .add("/check", post(ask))
+        .add("/{name}", get(show))
+        .add("/{name}/token", post(token))
         .add("/{name}/{command}", post(run))
 }

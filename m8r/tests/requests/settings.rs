@@ -84,8 +84,8 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         assert_eq!(res.status_code(), 200);
         let page = res.text();
 
-        // Settings is in the navigation before Errors, and the passkeys and the connections
-        // are tabs of it.
+        // Settings is in the navigation under Advanced, which shows as the current entry
+        // for a page of its list. The passkeys and the connections are tabs of Settings.
         assert_eq!(
             links(&page, "<nav>"),
             [
@@ -93,10 +93,15 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
                 r#"<a href="/runs">Runs</a>"#,
                 r#"<a href="/watchlist">Watchlist</a>"#,
                 r#"<a href="/tasks">Tasks</a>"#,
+                r#"<details class="menu">"#,
+                r#"<summary aria-current="true">Advanced</summary>"#,
+                "<div>",
+                r#"<a href="/settings" aria-current="page">Settings</a>"#,
                 r#"<a href="/repos">Repos</a>"#,
                 r#"<a href="/terminals">Terminals</a>"#,
-                r#"<a href="/settings" aria-current="page">Settings</a>"#,
                 r#"<a href="/errors">Errors</a>"#,
+                "</div>",
+                "</details>",
             ]
         );
         assert_eq!(
@@ -613,7 +618,8 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
             "{page}"
         );
         // The error leads to the page.
-        assert!(page.contains("<strong>account:</strong>"), "{page}");
+        let alert = r#"<strong><a href="/settings">account</a>:</strong>"#;
+        assert!(page.contains(alert), "{page}");
         let listed = request.get("/errors").await.text();
         assert!(listed.contains(r#"href="/settings""#), "{listed}");
 

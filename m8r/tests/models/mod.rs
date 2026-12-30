@@ -1,4 +1,5 @@
 mod artifacts;
+mod builtin_tasks;
 mod connections;
 mod dashboards;
 mod errors;

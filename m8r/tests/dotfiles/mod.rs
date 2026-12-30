@@ -3,6 +3,7 @@
 //! sandbox. Its commands are lines that leave marks in the sandbox, so no test installs
 //! anything, and none touches the developer's home.
 
+mod builtin;
 mod task;
 mod tick;
 
@@ -22,7 +23,7 @@ use m8r::{
     models::{
         errors, repos,
         settings::{self as record, Managed},
-        tools as rows,
+        tasks, tools as rows,
     },
     settings::Settings,
     tools::Stop,
@@ -201,7 +202,6 @@ fn the_file_gives_each_of_its_keys() {
         r#"
         repos_dir = " ~/src "
         install = "./install"
-        update_when = "every day at 04:00"
 
         [[tools]]
         name = "claude"
@@ -209,6 +209,7 @@ fn the_file_gives_each_of_its_keys() {
         update = "claude update"
         version = "claude --version"
         login = "claude auth login"
+        token = " claude setup-token "
         status = "claude auth status"
 
         [[tools]]
@@ -222,7 +223,6 @@ fn the_file_gives_each_of_its_keys() {
         File {
             repos_dir: text("~/src"),
             install: text("./install"),
-            update_when: text("every day at 04:00"),
             tools: vec![
                 Tool {
                     name: "claude".to_string(),
@@ -230,6 +230,7 @@ fn the_file_gives_each_of_its_keys() {
                     update: text("claude update"),
                     version: text("claude --version"),
                     login: text("claude auth login"),
+                    token: text("claude setup-token"),
                     status: text("claude auth status"),
                 },
                 // A name is all that a tool needs, and a blank command is none.
@@ -238,20 +239,84 @@ fn the_file_gives_each_of_its_keys() {
                     ..Tool::default()
                 },
             ],
+            tasks: Vec::new(),
         }
     );
     // Every key is optional, so a file that says nothing is a file.
     assert_eq!(File::parse("").unwrap(), File::default());
     assert_eq!(File::parse("# Nothing yet.\n").unwrap(), File::default());
-    // A time can be cron, as a task's.
-    let file = File::parse("update_when = \"0 4 * * *\"").unwrap();
-    assert_eq!(file.update_when, text("0 4 * * *"));
-    // And it can be more than one, one to a line.
-    let both = "update_when = \"\"\"\n0 4 * * *\n\n  every monday at 16:00\n\"\"\"\n";
-    let file = File::parse(both).unwrap();
+}
+
+#[test]
+fn the_file_declares_tasks() {
+    let file = File::parse(
+        r#"
+        [[tasks]]
+        name = " update tools "
+        schedule = "0 4 * * *"
+
+        [[tasks]]
+        name = "nightly review"
+        category = "pull/merge requests"
+        action = "review"
+        max_items = 5
+        repos = ["rgnets/rxg", "gregschmit/hyperion"]
+        schedule = ["every weekday at 06:00", "every saturday at 10:00"]
+        enabled = false
+        command = "claude -p"
+        prompt = """
+        Review each one.
+        """
+
+        [[tasks]]
+        name = "by hand"
+        command = "codex exec -"
+        "#,
+    )
+    .unwrap();
+    let names: Vec<&str> = file.tasks.iter().map(|task| task.name.as_str()).collect();
+    assert_eq!(names, ["update tools", "nightly review", "by hand"]);
+    let own = &file.tasks[0];
+    // A time can be cron, as in a task's form, and m8r keeps it in words.
+    assert_eq!(own.schedule.as_ref().unwrap().kept(), "every day at 04:00");
+    assert_eq!((own.enabled, own.command.as_ref()), (None, None));
+    let review = &file.tasks[1];
     assert_eq!(
-        file.update_when,
-        text("0 4 * * *\n\n  every monday at 16:00")
+        review.schedule.as_ref().unwrap().kept(),
+        "every weekday at 06:00\nevery saturday at 10:00"
+    );
+    assert_eq!(review.repos.as_ref().unwrap().len(), 2);
+    assert_eq!((review.enabled, review.max_items), (Some(false), Some(5)));
+    // A key that the file leaves out is none: the task keeps what it has there.
+    assert_eq!(
+        (file.tasks[2].schedule.as_ref(), file.tasks[2].enabled),
+        (None, None)
+    );
+
+    let refused = |text: &str| File::parse(text).unwrap_err();
+    assert_eq!(
+        refused("[[tasks]]\ncommand = \"cat\"\n"),
+        "Task 1: it has no name, and each task needs one."
+    );
+    assert_eq!(
+        refused("[[tasks]]\nname = \"a\"\n\n[[tasks]]\nname = \" a \"\n"),
+        "Two tasks have the name \"a\", and a name is one task."
+    );
+    let why = refused("[[tasks]]\nname = \"a\"\nschedule = \"whenever\"\n");
+    assert!(why.starts_with("Task \"a\": its schedule: "), "{why}");
+    assert!(!why.contains('\n'), "{why}");
+    let why = refused("[[tasks]]\nname = \"a\"\nwhen = \"0 4 * * *\"\n");
+    assert!(why.contains("unknown field `when`"), "{why}");
+    let why = refused("[[tasks]]\nname = \"a\"\ncategory = \"requests\"\n");
+    assert!(
+        why.starts_with("Task \"a\": its category is all, issues or"),
+        "{why}"
+    );
+    // m8r's own task has no command to say.
+    let why = refused("[[tasks]]\nname = \"update tools\"\ncommand = \"apt upgrade\"\n");
+    assert!(
+        why.starts_with("Task \"update tools\": it's m8r's own task, which updates the tools."),
+        "{why}"
     );
 }
 
@@ -260,12 +325,9 @@ fn the_file_refuses_what_m8r_cant_use_and_says_why() {
     let refused = |text: &str| File::parse(text).unwrap_err();
 
     // A key that m8r doesn't know, by its name and its line.
-    let why = refused("install = \"./install\"\nupdate_wen = \"every day at 04:00\"\n");
-    assert!(
-        why.starts_with("Line 2: unknown field `update_wen`"),
-        "{why}"
-    );
-    assert!(why.contains("`update_when`"), "{why}");
+    let why = refused("install = \"./install\"\nrepo_dir = \"~/git\"\n");
+    assert!(why.starts_with("Line 2: unknown field `repo_dir`"), "{why}");
+    assert!(why.contains("`repos_dir`"), "{why}");
     let why = refused("[[tools]]\nname = \"claude\"\nupgrade = \"claude update\"\n");
     assert!(why.contains("unknown field `upgrade`"), "{why}");
     assert!(why.contains("`update`"), "{why}");
@@ -298,20 +360,6 @@ fn the_file_refuses_what_m8r_cant_use_and_says_why() {
     assert!(File::parse(&format!("[[tools]]\nname = \"{}\"\n", "a".repeat(64))).is_ok());
     assert!(File::parse("[[tools]]\nname = \"node.js_20-lts\"\n").is_ok());
 
-    let why = refused("update_when = \"whenever\"\n");
-    assert!(why.starts_with("update_when: "), "{why}");
-    assert!(!why.contains('\n'), "{why}");
-    let why = refused("update_when = \"61 4 * * *\"\n");
-    assert!(
-        why.starts_with("update_when: m8r can't use that cron expression"),
-        "{why}"
-    );
-    // Each of its lines is a time.
-    let why = refused("update_when = \"\"\"\n0 4 * * *\n61 4 * * *\n\"\"\"\n");
-    assert!(
-        why.starts_with("update_when: m8r can't use that cron expression"),
-        "{why}"
-    );
     assert_eq!(
         refused("repos_dir = \"git\"\n"),
         "repos_dir: A repos dir says its whole place: it starts with ~/ or with /, such as \
@@ -328,7 +376,8 @@ fn the_readmes_example_is_a_file_that_m8r_reads() {
     let file = File::parse(example).unwrap();
     assert_eq!(file.repos_dir, text("~/git"));
     assert_eq!(file.install, text("./install"));
-    assert!(file.update_when.is_some());
+    let tasks: Vec<&str> = file.tasks.iter().map(|task| task.name.as_str()).collect();
+    assert_eq!(tasks, ["update tools", "nightly review"]);
     let names: Vec<&str> = file.tools.iter().map(|tool| tool.name.as_str()).collect();
     assert_eq!(
         names,
@@ -427,22 +476,29 @@ fn the_checkout_has_the_repos_name_in_the_repos_dir() {
 
 #[tokio::test]
 #[serial]
-async fn an_update_is_due_when_a_time_of_the_file_has_come_since_the_last_one() {
+async fn an_update_is_due_when_a_time_of_the_own_task_has_come_since_the_last_one() {
     let boot = boot_test::<App>().await.unwrap();
     let mut record = record::Model::get(&boot.app_context.db).await.unwrap();
     let at = |time: &str| -> Zoned { format!("{time}[UTC]").parse().unwrap() };
-    let file = |when: &str| File {
-        update_when: text(when),
-        ..File::default()
+    let own = tasks::Model::keep_own(&boot.app_context.db).await.unwrap();
+    assert_eq!(own.schedule, "every day at 04:00");
+    let file = |schedule: &str| tasks::Model {
+        schedule: schedule.to_string(),
+        ..own.clone()
     };
     let daily = file("every day at 04:00");
 
-    // No time in the file: only a person updates.
+    // No schedule, or a task that's off: only someone who asks updates.
     assert!(!dotfiles::due(
-        &File::default(),
+        &file(""),
         &record,
         &at("2026-12-29T04:00:00")
     ));
+    let off = tasks::Model {
+        enabled: false,
+        ..daily.clone()
+    };
+    assert!(!dotfiles::due(&off, &record, &at("2026-12-29T04:00:00")));
     // Never updated: the first tick does it.
     assert!(dotfiles::due(&daily, &record, &at("2026-12-29T03:00:00")));
 
@@ -478,6 +534,24 @@ async fn an_update_is_due_when_a_time_of_the_file_has_come_since_the_last_one() 
         assert!(!dotfiles::due(&both, &record, &at("2026-12-29T15:59:00")));
         assert!(dotfiles::due(&both, &record, &at("2026-12-29T16:00:00")));
     }
+
+    // An update has something to do where m8r manages the account, and there's a dotfiles
+    // repo, or m8r has tools of its own.
+    let sandbox = Sandbox::new("dotfiles-updates");
+    let managed = account(&sandbox, &boot.app_context, true);
+    let unmanaged = account(&sandbox, &boot.app_context, false);
+    assert!(!dotfiles::updates(&record, &managed));
+    let with_own = Account {
+        settings: Settings {
+            builtin_tools: true,
+            ..managed.settings.clone()
+        },
+        home: managed.home.clone(),
+    };
+    assert!(dotfiles::updates(&record, &with_own));
+    record.dotfiles_repo = "git@git.example.com:you/dotfiles.git".to_string();
+    assert!(dotfiles::updates(&record, &managed));
+    assert!(!dotfiles::updates(&record, &unmanaged));
 }
 
 #[tokio::test]
@@ -778,8 +852,9 @@ async fn a_second_update_only_pulls_and_follows_the_tools_that_come_and_go() {
     );
     assert!(
         why.ends_with(
-            "m8r updates nothing by itself until it can use the file: push the fix, and \
-             choose Update now on the Tools page."
+            "Until m8r can use the file, the tools and the tasks are as they were: push the \
+             fix, and the next update of the tools pulls it. Update now, on the Tools page, \
+             pulls it at once."
         ),
         "{why}"
     );
@@ -789,8 +864,7 @@ async fn a_second_update_only_pulls_and_follows_the_tools_that_come_and_go() {
     dotfiles::look(db, &account, true).await.unwrap();
     assert_eq!(message(db, errors::FILE).await, why);
     let record = record::Model::get(db).await.unwrap();
-    let (shell, home) = (&account.settings.shell, &account.home);
-    assert_eq!(dotfiles::file(&record, shell, home).await, None);
+    assert_eq!(dotfiles::file(&record, &account).await, None);
 
     // A file that's there and declares nothing is another thing: m8r keeps no tool.
     origin.commit(&[("m8r.toml", "# Nothing to install.\n")]);
@@ -1110,29 +1184,21 @@ async fn a_look_keeps_the_tools_and_their_errors_as_they_are_now() {
     dotfiles::look(db, &managed, false).await.unwrap();
     assert_eq!((open(db).await, names(db).await), (vec![], vec![]));
 
-    // Not cloned. Where the account is m8r's, that's an error, which says what to do.
+    // Not cloned yet. That's nothing wrong, and a look clones nothing: the next update of
+    // the tools does, where the account is m8r's.
     settle(db, &source, &repos_dir).await;
-    dotfiles::look(db, &unmanaged, false).await.unwrap();
-    assert_eq!(open(db).await, []);
-    dotfiles::look(db, &managed, false).await.unwrap();
-    let not_cloned =
-        format!("The dotfiles repo {source} isn't cloned. Open Tools, and choose Update now.");
-    assert_eq!(open(db).await, [("dotfiles".to_string(), not_cloned)]);
+    for account in [&unmanaged, &managed] {
+        dotfiles::look(db, account, false).await.unwrap();
+        assert_eq!(open(db).await, []);
+    }
     assert!(!repos_dir.exists());
-    // Where it isn't, m8r has nothing to say of the clone.
-    dotfiles::look(db, &unmanaged, false).await.unwrap();
-    assert_eq!(open(db).await, []);
 
-    // The error is about the repo that the settings name now.
+    // The settings name another repo, which isn't cloned either.
     let other = sandbox.path("origin/other.git");
     let other = other.to_string_lossy().into_owned();
     settle(db, &other, &repos_dir).await;
     dotfiles::look(db, &managed, false).await.unwrap();
-    let said = message(db, errors::DOTFILES).await;
-    assert!(
-        said.starts_with(&format!("The dotfiles repo {other} isn't cloned.")),
-        "{said}"
-    );
+    assert_eq!(message(db, errors::DOTFILES).await, "");
     // An update that can't clone it says why, and a look keeps that for as long as it's
     // true of this repo.
     assert_eq!(update(db, &managed).await.problems.len(), 1);
@@ -1143,13 +1209,10 @@ async fn a_look_keeps_the_tools_and_their_errors_as_they_are_now() {
     );
     dotfiles::look(db, &managed, false).await.unwrap();
     assert_eq!(message(db, errors::DOTFILES).await, why);
+    // It's of that repo alone: the error goes when the settings name another.
     settle(db, &source, &repos_dir).await;
     dotfiles::look(db, &managed, false).await.unwrap();
-    let said = message(db, errors::DOTFILES).await;
-    assert!(
-        said.starts_with(&format!("The dotfiles repo {source} isn't cloned.")),
-        "{said}"
-    );
+    assert_eq!(message(db, errors::DOTFILES).await, "");
     // An address that gives the checkout no name is an error, until the address is right.
     settle(db, "git@git.example.com:..", &repos_dir).await;
     dotfiles::look(db, &managed, false).await.unwrap();
@@ -1221,7 +1284,10 @@ async fn a_look_keeps_the_tools_and_their_errors_as_they_are_now() {
         no_file.starts_with("The dotfiles repo has no m8r.toml: "),
         "{no_file}"
     );
-    assert!(no_file.ends_with("choose Update now on the Tools page."));
+    assert!(
+        no_file.ends_with("Update now, on the Tools page, pulls it at once."),
+        "{no_file}"
+    );
     assert_eq!(names(db).await, ["alpha"]);
     // While an update is in progress, a look leaves all of it alone.
     let lock = fs::File::create(unmanaged.settings.update_lock_file()).unwrap();
@@ -1311,7 +1377,7 @@ async fn m8r_runs_nothing_from_what_is_at_the_checkouts_place_and_isnt_the_check
     }
     // Nothing reads the file, and the page gets the reason.
     let record = record::Model::get(db).await.unwrap();
-    assert_eq!(dotfiles::file(&record, shell, home).await, None);
+    assert_eq!(dotfiles::file(&record, &account).await, None);
     let state = dotfiles::State::of(&record, &account).await.unwrap();
     assert_eq!((state.dir, state.cloned), (Err(why), false));
     assert_eq!(state.file, Ok(File::default()));
@@ -1406,14 +1472,10 @@ async fn m8r_runs_nothing_from_what_is_at_the_checkouts_place_and_isnt_the_check
     // The tools are as they were.
     assert_eq!(names(db).await, ["alpha"]);
 
-    // It's moved away: the repo isn't cloned, and a look says that.
+    // It's moved away: the repo isn't cloned yet, which is nothing wrong.
     fs::remove_dir_all(&plain).unwrap();
     dotfiles::look(db, &account, false).await.unwrap();
-    let said = message(db, errors::DOTFILES).await;
-    assert!(
-        said.ends_with("isn't cloned. Open Tools, and choose Update now."),
-        "{said}"
-    );
+    assert_eq!(message(db, errors::DOTFILES).await, "");
 }
 
 #[tokio::test]
@@ -1792,174 +1854,6 @@ async fn an_update_ends_when_the_settings_name_another_repo_under_it() {
     assert!(names(db).await.is_empty());
     let record = record::Model::get(db).await.unwrap();
     assert_eq!(record.tools_updated_at, None);
-}
-
-#[tokio::test]
-#[serial]
-async fn the_time_of_one_dotfiles_repo_starts_no_update_of_another() {
-    let boot = boot_test::<App>().await.unwrap();
-    let db = &boot.app_context.db;
-    let sandbox = Sandbox::new("dotfiles-due-change");
-    let origin = Origin::new(&sandbox);
-    let marks = sandbox.path("marks");
-    fs::create_dir_all(&marks).unwrap();
-    fs::write(marks.join("alpha.signed"), "").unwrap();
-    let at = marks.display();
-    let file = format!("update_when = \"* * * * *\"\n\n{}", tool(&marks, "alpha"));
-    origin.commit(&[("m8r.toml", &file)]);
-    let repos_dir = sandbox.path("git");
-    let source = origin.bare.to_string_lossy().into_owned();
-    settle(db, &source, &repos_dir).await;
-    let account = account(&sandbox, &boot.app_context, true);
-    assert_eq!(update(db, &account).await, Outcome::default());
-    // Its last update was an hour ago, so one is due.
-    let mut row = record::Model::get(db).await.unwrap().into_active_model();
-    row.tools_updated_at = Set(Some((Utc::now() - Duration::hours(1)).into()));
-    row.update(db).await.unwrap();
-    let now = Zoned::now();
-    let if_due = || {
-        let alone = Alone {
-            limits: Limits::default(),
-            stop: Stop::listen().unwrap(),
-        };
-        dotfiles::update_if_due(db, &account, alone, &now)
-    };
-
-    // git takes its time to say whose clone the checkout is. While it does, the settings
-    // get another dotfiles repo.
-    sandbox.tool(
-        "git",
-        &format!(
-            "if [ \"$3\" = config ]; then\n  touch {at}/asked\n  \
-             until test -e {at}/go; do sleep 0.1; done\nfi\nexec /usr/bin/git \"$@\""
-        ),
-    );
-    let other = sandbox.path("origin/other.git");
-    let changes = async {
-        while !marks.join("asked").exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        settle(db, &other.to_string_lossy(), &repos_dir).await;
-        fs::write(marks.join("go"), "").unwrap();
-    };
-    let (updated, ()) = tokio::join!(if_due(), changes);
-    sandbox.remove_tool("git");
-
-    // The time that came was the first repo's. Nothing starts for the other one: no clone,
-    // no command and no error.
-    assert_eq!(updated.unwrap(), None);
-    assert!(!repos_dir.join("other").exists());
-    assert_eq!(read(&sandbox, "marks/alpha.log"), "install\n");
-    assert_eq!(open(db).await, []);
-
-    // With the first repo in the settings again, its time has come.
-    settle(db, &source, &repos_dir).await;
-    assert_eq!(if_due().await.unwrap(), Some(Ok(Outcome::default())));
-    assert_eq!(read(&sandbox, "marks/alpha.log"), "install\nupdate\n");
-    // And then it hasn't, until the next one.
-    assert_eq!(if_due().await.unwrap(), None);
-    // m8r updates by itself only where it manages the account.
-    let mut row = record::Model::get(db).await.unwrap().into_active_model();
-    row.tools_updated_at = Set(None);
-    row.update(db).await.unwrap();
-    let unmanaged = Account {
-        settings: Settings {
-            managed: false,
-            ..account.settings.clone()
-        },
-        home: account.home.clone(),
-    };
-    let alone = Alone {
-        limits: Limits::default(),
-        stop: Stop::listen().unwrap(),
-    };
-    let updated = dotfiles::update_if_due(db, &unmanaged, alone, &now).await;
-    assert_eq!(updated.unwrap(), None);
-    assert_eq!(read(&sandbox, "marks/alpha.log"), "install\nupdate\n");
-}
-
-/// A thread that waits until an update has started, which then waits itself: the file of
-/// its output is a pipe at `output` that nobody reads yet. Then the checkout at `from` moves
-/// to `to`, and the update goes on. This gives the pipe's reader, for as long as the update
-/// writes.
-fn move_under_an_update(
-    lock: PathBuf,
-    output: PathBuf,
-    from: PathBuf,
-    to: PathBuf,
-) -> std::thread::JoinHandle<Option<fs::File>> {
-    let held_at = |lock: &Path| fs::metadata(lock).and_then(|lock| lock.modified()).ok();
-    let before = held_at(&lock);
-    std::thread::spawn(move || {
-        let started = std::time::Instant::now();
-        // An update says when it took its lock.
-        while held_at(&lock) == before {
-            if started.elapsed() > std::time::Duration::from_secs(60) {
-                return None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        fs::rename(&from, &to).unwrap();
-        Some(fs::File::open(&output).unwrap())
-    })
-}
-
-#[tokio::test]
-#[serial]
-async fn an_update_by_itself_never_clones_the_dotfiles_repo() {
-    let boot = boot_test::<App>().await.unwrap();
-    let db = &boot.app_context.db;
-    let sandbox = Sandbox::new("dotfiles-never-clones");
-    let origin = Origin::new(&sandbox);
-    let marks = sandbox.path("marks");
-    fs::create_dir_all(&marks).unwrap();
-    let file = format!("update_when = \"* * * * *\"\n\n{}", tool(&marks, "alpha"));
-    origin.commit(&[("m8r.toml", &file)]);
-    let repos_dir = sandbox.path("git");
-    let source = origin.bare.to_string_lossy().into_owned();
-    settle(db, &source, &repos_dir).await;
-    let account = account(&sandbox, &boot.app_context, true);
-    // An update that someone asked for clones it.
-    assert_eq!(update(db, &account).await, Outcome::default());
-    let mut row = record::Model::get(db).await.unwrap().into_active_model();
-    row.tools_updated_at = Set(Some((Utc::now() - Duration::hours(1)).into()));
-    row.update(db).await.unwrap();
-
-    // The checkout is there when a tick reads the time of the next update from its file,
-    // and that time has come. Then someone moves the checkout away, before the update
-    // looks at it. The update's output goes to a pipe here, so that the update waits at
-    // its start until that's done.
-    let output = sandbox.path("data/update.out");
-    fs::remove_file(&output).unwrap();
-    let made = Process::new("mkfifo").arg(&output).status().unwrap();
-    assert!(made.success());
-    let (checkout, away) = (repos_dir.join("dotfiles"), repos_dir.join("away"));
-    let moved = move_under_an_update(
-        sandbox.path("data/update.lock"),
-        output.clone(),
-        checkout.clone(),
-        away.clone(),
-    );
-    let alone = Alone {
-        limits: Limits::default(),
-        stop: Stop::listen().unwrap(),
-    };
-    let updated = dotfiles::update_if_due(db, &account, alone, &Zoned::now()).await;
-    let reader = moved.join().unwrap();
-    assert!(reader.is_some(), "no update started");
-
-    // Nobody asked for that update, and nobody is there to answer git: it clones nothing.
-    // The error says what does.
-    let why =
-        format!("The dotfiles repo {source} isn't cloned. Open Tools, and choose Update now.");
-    let outcome = updated.unwrap().unwrap().unwrap();
-    assert_eq!(outcome.problems, std::slice::from_ref(&why));
-    assert_eq!(message(db, errors::DOTFILES).await, why);
-    assert!(!checkout.exists());
-    assert!(!repos_dir.join("dotfiles.cloning").exists());
-    assert_eq!(read(&sandbox, "marks/alpha.log"), "install\n");
-    drop(reader);
-    fs::remove_file(&output).unwrap();
 }
 
 #[tokio::test]

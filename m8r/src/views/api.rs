@@ -66,8 +66,11 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         "max_items": task.max_items,
         // The paths of the repos' clones.
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
-        "when": task.times().collect::<Vec<_>>(),
+        "schedule": task.times().collect::<Vec<_>>(),
         "enabled": task.enabled,
+        // m8r keeps a builtin task by its name: only its schedule, and whether it's enabled,
+        // change here.
+        "builtin": task.builtin,
         "command": task.command,
         "prompt": task.prompt,
         // The first of its times to come. None while it's off, and with no times.

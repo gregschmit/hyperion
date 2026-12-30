@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
+    dotfiles::{self, Account},
     initializers::access::Caller,
     models::{
         repos, runs, settings as record,
@@ -27,7 +28,7 @@ pub struct Sent {
     action: Option<String>,
     max_items: String,
     repos: Vec<String>,
-    when: String,
+    schedule: String,
     enabled: bool,
     command: String,
     prompt: String,
@@ -50,7 +51,7 @@ impl Sent {
             action: self.action.unwrap_or_else(|| "all".to_string()),
             max_items: max_items.unwrap_or_default(),
             repos: self.repos.join("\n").as_str().into(),
-            when: self.when.as_str().into(),
+            schedule: self.schedule.as_str().into(),
             enabled: self.enabled,
             command: self.command,
             prompt: self.prompt,
@@ -148,16 +149,30 @@ async fn form(
     let shown = chosen.first().copied();
     let compiled = form.compile(&ctx.db, shown, prompts::RUN_PROMPT).await?;
     // "Run" starts the task as it's saved, whatever the form holds now.
-    let run_form = match id {
-        Some(id) => {
-            let saved = tasks::Model::find(&ctx.db, id).await?;
-            Some(views::run_form(&record, &saved, &runs::Params::default()))
-        }
+    let saved = match id {
+        Some(id) => Some(tasks::Model::find(&ctx.db, id).await?),
         None => None,
     };
+    let run_form = saved
+        .as_ref()
+        .map(|saved| views::run_form(&record, saved, &runs::Params::default()));
+    // Of a builtin task, the form changes the schedule and whether it's enabled, and not
+    // even those where the dotfiles repo's file says them.
+    let task = saved.as_ref().map(|(task, _)| task);
+    let builtin = task.is_some_and(|task| task.builtin);
+    let says = match task.filter(|task| task.builtin) {
+        Some(task) => dotfiles::task_says(&record, &Account::of(ctx)?, &task.name).await,
+        None => None,
+    };
+    let (schedule_from_file, enabled_from_file) = says.unwrap_or_default();
     let data = json!({
         "is_new": id.is_none(),
         "id": id.unwrap_or_default(),
+        "builtin": builtin,
+        "own": task.is_some_and(tasks::Model::is_own),
+        "from_file": says.is_some(),
+        "schedule_from_file": schedule_from_file,
+        "enabled_from_file": enabled_from_file,
         "form": form,
         "run_form": run_form,
         "repos": repos,
@@ -221,8 +236,23 @@ pub async fn update(
     Path(id): Path<i64>,
     axum_extra::extract::Form(sent): axum_extra::extract::Form<Sent>,
 ) -> Result<Response> {
-    let (task, _) = tasks::Model::find(&ctx.db, id).await?;
-    let (params, problem) = sent.params();
+    let listed = tasks::Model::find(&ctx.db, id).await?;
+    let (mut params, mut problem) = sent.params();
+    if listed.0.builtin {
+        // Its form sends the schedule and whether it's enabled, and the rest stays. So
+        // does each of the two that the dotfiles repo's file says.
+        let record = record::Model::get(&ctx.db).await?;
+        let says = dotfiles::task_says(&record, &Account::of(&ctx)?, &listed.0.name).await;
+        let (schedule_from_file, enabled_from_file) = says.unwrap_or_default();
+        let open = tasks::Changes {
+            schedule: (!schedule_from_file).then_some(params.schedule),
+            enabled: (!enabled_from_file).then_some(params.enabled),
+            ..tasks::Changes::default()
+        };
+        params = Params::changed(&listed, open);
+        problem = None;
+    }
+    let (task, _) = listed;
     if problem.is_some() {
         return form(&v, &ctx, &caller, Some(id), &params, problem).await;
     }
@@ -233,9 +263,21 @@ pub async fn update(
 }
 
 #[debug_handler]
-pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
-    tasks::Model::remove(&ctx.db, id).await?;
-    format::redirect("/tasks")
+pub async fn remove(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    match tasks::Model::remove(&ctx.db, id).await? {
+        Ok(()) => format::redirect("/tasks"),
+        // A builtin task stays, and its page says why.
+        Err(problem) => {
+            let task = tasks::Model::find(&ctx.db, id).await?;
+            let params = Params::changed(&task, tasks::Changes::default());
+            form(&v, &ctx, &caller, Some(id), &params, Some(problem)).await
+        }
+    }
 }
 
 /// Turn the task on: it runs at its times again.

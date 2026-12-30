@@ -16,11 +16,11 @@ use serial_test::serial;
 
 use crate::support::{self, queue_all, start, watch, ISSUES, REQUESTS};
 
-fn params(name: &str, repo: &str, when: &str) -> Params {
+fn params(name: &str, repo: &str, schedule: &str) -> Params {
     Params {
         name: name.to_string(),
         repos: repo.into(),
-        when: when.into(),
+        schedule: schedule.into(),
         command: "claude -p".to_string(),
         ..Params::default()
     }
@@ -308,7 +308,7 @@ async fn a_change_to_a_task_keeps_what_it_does_not_name() {
     // A change keeps what it doesn't name.
     let moved = Changes {
         category: Some(ISSUES.to_string()),
-        when: Some("0 7 * * *".into()),
+        schedule: Some("0 7 * * *".into()),
         ..Changes::default()
     };
     let (changed, repos) = tasks::Model::change(&ctx.db, task.id, moved)
@@ -319,7 +319,7 @@ async fn a_change_to_a_task_keeps_what_it_does_not_name() {
     assert_eq!(
         (
             changed.name.as_str(),
-            changed.when.as_str(),
+            changed.schedule.as_str(),
             changed.command.as_str(),
             changed.prompt.as_str(),
             changed.max_items(),
@@ -362,7 +362,7 @@ async fn a_task_is_due_for_the_whole_minute_of_its_time_on_the_servers_clock() {
         .unwrap()
         .unwrap();
     // Kept as hron writes it, so the page shows how m8r read it.
-    assert_eq!(task.when, "every weekday at 06:30");
+    assert_eq!(task.schedule, "every weekday at 06:30");
     assert_eq!(task.command, "claude -p --model opus");
 
     // A tick starts some seconds into its minute.
@@ -496,7 +496,7 @@ async fn a_task_with_no_times_runs_only_when_asked() {
     // Blank lines say no time.
     let made = tasks::Model::create(db, &params("deploy", &here, " \r\n\n")).await;
     let (task, repos) = made.unwrap().unwrap();
-    assert_eq!(task.when, "");
+    assert_eq!(task.schedule, "");
     assert_eq!(task.times().count(), 0);
     // It's on, and its time never comes.
     let monday = chicago(16, 6, 30, 0);
@@ -524,7 +524,7 @@ async fn a_task_with_no_times_runs_only_when_asked() {
 
     // It can get times, and lose them again. The run that was asked for waits all along.
     let timed = Changes {
-        when: Some("30 6 * * 1-5".into()),
+        schedule: Some("30 6 * * 1-5".into()),
         ..Changes::default()
     };
     let (timed, _) = tasks::Model::change(db, task.id, timed)
@@ -533,14 +533,14 @@ async fn a_task_with_no_times_runs_only_when_asked() {
         .unwrap();
     assert!(timed.is_due(&monday));
     let untimed = Changes {
-        when: Some("".into()),
+        schedule: Some("".into()),
         ..Changes::default()
     };
     let (untimed, _) = tasks::Model::change(db, task.id, untimed)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(untimed.when, "");
+    assert_eq!(untimed.schedule, "");
     assert!(!untimed.is_due(&monday));
     for run in [&asked_for[0], &with_prompt[0]] {
         let waits = runs::Model::find(db, run.id).await.unwrap();
@@ -577,7 +577,7 @@ async fn the_tasks_with_no_times_come_first_in_the_list() {
     tasks::Model::switch(db, backup.id, false).await.unwrap();
     assert_eq!(names().await, ["ad hoc", "investigate", "backup", "triage"]);
     let untimed = Changes {
-        when: Some("".into()),
+        schedule: Some("".into()),
         ..Changes::default()
     };
     let (triage, _) = tasks::Model::list(db).await.unwrap().remove(3);
@@ -608,7 +608,7 @@ async fn a_task_that_is_removed_takes_its_queued_runs_and_leaves_its_history() {
     // Another task's run waits too.
     let other = support::queue(db, "review", &src, "cat").await;
 
-    tasks::Model::remove(db, task.id).await.unwrap();
+    tasks::Model::remove(db, task.id).await.unwrap().unwrap();
 
     // Its runs that waited are gone with it, so no tick starts one of them. The other
     // task's is as it was.
@@ -668,7 +668,7 @@ async fn a_task_runs_at_each_of_its_times() {
         ["every weekday at 06:00, 15:30", "every saturday at 12:00"]
     );
     assert_eq!(
-        task.when,
+        task.schedule,
         "every weekday at 06:00, 15:30\nevery saturday at 12:00"
     );
 
@@ -817,7 +817,7 @@ async fn a_repo_that_leaves_a_task_leaves_nothing_behind() {
         fail(start(db, run, "p").await).await;
     }
     assert_eq!(open().await, [in_src.as_str()]);
-    tasks::Model::remove(db, task.id).await.unwrap();
+    tasks::Model::remove(db, task.id).await.unwrap().unwrap();
     assert!(open().await.is_empty());
     // The list keeps them all.
     assert_eq!(errors::Model::list(db, 10).await.unwrap().len(), 3);

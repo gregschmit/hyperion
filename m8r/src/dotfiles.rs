@@ -1,10 +1,13 @@
-//! The dotfiles repo, and the tools that it declares.
+//! The dotfiles repo, and the tools: m8r's own, and the ones that the repo declares.
 //!
 //! The settings record names a dotfiles repo. A file at its root, `m8r.toml`, says what m8r
-//! does with it: where the repos are, which command installs the dotfiles, when the tools
-//! update, and which tools there are. m8r has no list of its own. A tool is a name, and the
-//! commands that install it, update it, ask its version, sign it in, and ask whether it's
-//! signed in. Each command runs in a login shell of its own, as the account (see `tools`).
+//! does with it: where the repos are, which command installs the dotfiles, which tools
+//! there are, and which tasks. A tool is a name, and the commands that install it, update
+//! it, ask its version, sign it in, and ask whether it's signed in. Each command runs in a
+//! login shell of its own, as the account (see `tools`).
+//!
+//! m8r knows some tools by itself (see `builtin`). The file changes one of them by its
+//! name, and adds its own.
 //!
 //! The checkout is `<repos_dir>/<the repo's name>`. It's no row of `repos`, and m8r reads
 //! and runs what's there only while it's a clone of the settings' repo.
@@ -13,7 +16,10 @@
 //! `settings::Managed`). Anywhere else it reads the file, if the checkout is there, and asks
 //! each tool how it is.
 //!
-//! With no dotfiles repo, all of this is off.
+//! The update of them all is the run of m8r's own task (see `tasks::UPDATE_TOOLS`), which
+//! says when it comes.
+//!
+//! With no dotfiles repo, m8r has only its own tools.
 
 use std::{
     fs,
@@ -96,10 +102,28 @@ pub struct File {
     pub repos_dir: Option<String>,
     /// What installs the dotfiles. It runs in the checkout after each pull.
     pub install: Option<String>,
-    /// When the tools update with nobody there: as a task's `when`, one time to a line.
-    pub update_when: Option<String>,
     #[serde(default)]
     pub tools: Vec<Tool>,
+    /// The tasks that m8r keeps by their names, with what the file says of each.
+    #[serde(default)]
+    pub tasks: Vec<tasks::Declared>,
+}
+
+/// m8r's own file: the tools that it knows by itself, in the file's format.
+const BUILTIN: &str = include_str!("builtin.toml");
+
+/// The tools that m8r knows by itself. The file of a dotfiles repo changes one of them by
+/// its name (see `File::with`). Only the tests' settings leave them out.
+///
+/// # Panics
+/// When m8r's own file is wrong, which a test would find.
+#[must_use]
+pub fn builtin(settings: &Settings) -> Vec<Tool> {
+    if !settings.builtin_tools {
+        return Vec::new();
+    }
+    let file = File::parse(BUILTIN).expect("m8r's own tools are a file that m8r can use");
+    file.tools
 }
 
 /// A tool that the file declares: its name and its commands. Only the name is required.
@@ -117,6 +141,9 @@ pub struct Tool {
     pub version: Option<String>,
     /// What signs it in. It needs a person, so it runs in a terminal.
     pub login: Option<String>,
+    /// What signs it in with a token, which it reads on stdin. `M8R_HOST` in its
+    /// environment is the host that the token is for.
+    pub token: Option<String>,
     /// What succeeds when it's signed in.
     pub status: Option<String>,
 }
@@ -200,7 +227,8 @@ fn one_line(text: &str) -> String {
 
 impl File {
     /// Read the file's text, or say why m8r can't use it. A key that m8r doesn't know is
-    /// an error that names it: a misspelled `update_when` would else update nothing.
+    /// an error that names it: a misspelled key would else do nothing, and nobody would
+    /// know.
     ///
     /// # Errors
     /// What's wrong with the file, for the developer to fix.
@@ -214,19 +242,29 @@ impl File {
             let line = before.iter().filter(|byte| **byte == b'\n').count() + 1;
             format!("Line {line}: {message}")
         })?;
-        for value in [
-            &mut file.repos_dir,
-            &mut file.install,
-            &mut file.update_when,
-        ] {
+        for value in [&mut file.repos_dir, &mut file.install] {
             given(value);
         }
         if let Some(dir) = &file.repos_dir {
             record::whole_place(dir).map_err(|why| format!("repos_dir: {why}"))?;
         }
-        // One time to a line, as a task's `when` has them.
-        for time in file.update_when.iter().flat_map(|when| tasks::lines(when)) {
-            tasks::parse(time).map_err(|why| format!("update_when: {}", one_line(&why)))?;
+        let mut named: Vec<String> = Vec::new();
+        for (index, task) in file.tasks.iter_mut().enumerate() {
+            let problem = task.problem();
+            let which = match task.name.as_str() {
+                "" => format!("Task {}", index + 1),
+                name => format!("Task \"{name}\""),
+            };
+            if let Some(problem) = problem {
+                return Err(format!("{which}: {problem}"));
+            }
+            if named.contains(&task.name) {
+                return Err(format!(
+                    "Two tasks have the name \"{}\", and a name is one task.",
+                    task.name
+                ));
+            }
+            named.push(task.name.clone());
         }
         let mut names: Vec<String> = Vec::new();
         for (index, tool) in file.tools.iter_mut().enumerate() {
@@ -236,6 +274,7 @@ impl File {
                 &mut tool.update,
                 &mut tool.version,
                 &mut tool.login,
+                &mut tool.token,
                 &mut tool.status,
             ] {
                 given(value);
@@ -287,6 +326,26 @@ impl File {
         }
     }
 
+    /// This file with m8r's own tools, `builtin`. A tool of the file that has the name of
+    /// one of them takes from it each command that the file leaves out, and keeps its
+    /// place. The others of m8r's own come after the file's.
+    #[must_use]
+    pub fn with(mut self, builtin: Vec<Tool>) -> Self {
+        for own in builtin {
+            let Some(tool) = self.tools.iter_mut().find(|tool| tool.name == own.name) else {
+                self.tools.push(own);
+                continue;
+            };
+            tool.install = tool.install.take().or(own.install);
+            tool.update = tool.update.take().or(own.update);
+            tool.version = tool.version.take().or(own.version);
+            tool.login = tool.login.take().or(own.login);
+            tool.token = tool.token.take().or(own.token);
+            tool.status = tool.status.take().or(own.status);
+        }
+        self
+    }
+
     /// The tool that the file declares with `name`.
     #[must_use]
     pub fn tool(&self, name: &str) -> Option<&Tool> {
@@ -298,14 +357,15 @@ impl File {
     }
 }
 
-/// Whether an update with nobody there is due at `now`: the file says when, and one of its
+/// Whether the update of the tools is due at `now`: m8r's own `task` is on, and one of its
 /// times has come since the last update ended. So an update that m8r missed while it was
-/// down comes at the next tick, and so does one that a stop of m8r ended early.
+/// down comes at the next tick, and so does one that a stop of m8r ended early. Tools that
+/// were never updated are due at once.
 #[must_use]
-pub fn due(file: &File, record: &record::Model, now: &Zoned) -> bool {
-    let Some(when) = &file.update_when else {
+pub fn due(task: &tasks::Model, record: &record::Model, now: &Zoned) -> bool {
+    if !task.enabled || task.times().next().is_none() {
         return false;
-    };
+    }
     let last = record
         .tools_updated_at
         .and_then(|last| jiff::Timestamp::from_second(last.timestamp()).ok());
@@ -313,7 +373,15 @@ pub fn due(file: &File, record: &record::Model, now: &Zoned) -> bool {
         return true;
     };
     let last = last.to_zoned(now.time_zone().clone());
-    tasks::next_of(when, &last).is_some_and(|next| next.timestamp() <= now.timestamp())
+    tasks::next_of(&task.schedule, &last).is_some_and(|next| next.timestamp() <= now.timestamp())
+}
+
+/// Whether an update has something to do for this account: m8r manages it, and there's a
+/// dotfiles repo, or m8r has tools of its own.
+#[must_use]
+pub fn updates(record: &record::Model, account: &Account) -> bool {
+    let has_repo = !record.dotfiles_repo.trim().is_empty();
+    account.settings.managed && (has_repo || account.settings.builtin_tools)
 }
 
 /// Who runs the commands, and where: m8r's settings, and the account's home.
@@ -505,7 +573,7 @@ fn name_of(source: &str) -> Option<&str> {
 
 /// What the file of the record's dotfiles repo says, where the checkout is there and m8r
 /// can use its file. `shell` and `home` are the account's.
-pub async fn file(record: &record::Model, shell: &str, home: &Path) -> Option<File> {
+async fn written(record: &record::Model, shell: &str, home: &Path) -> Option<File> {
     let checkout = Checkout::of(record, home)?.ok()?;
     if checkout.there(shell, home).await != Ok(true) {
         return None;
@@ -513,9 +581,35 @@ pub async fn file(record: &record::Model, shell: &str, home: &Path) -> Option<Fi
     File::read(&checkout.dir).ok()
 }
 
-/// What that file says for `repos_dir`. While it says one, that one is the record's.
+/// What m8r has to go by for `account`: the file of the record's dotfiles repo, with m8r's
+/// own tools. With no dotfiles repo, that's m8r's own tools alone. None: there's a
+/// dotfiles repo, and m8r can't read its file now.
+pub async fn file(record: &record::Model, account: &Account) -> Option<File> {
+    let own = builtin(&account.settings);
+    if record.dotfiles_repo.trim().is_empty() {
+        return Some(File::default().with(own));
+    }
+    let file = written(record, &account.settings.shell, &account.home).await?;
+    Some(file.with(own))
+}
+
+/// What the file of the dotfiles repo says for `repos_dir`. While it says one, that one is
+/// the record's.
 pub async fn repos_dir(record: &record::Model, shell: &str, home: &Path) -> Option<String> {
-    file(record, shell, home).await?.repos_dir
+    written(record, shell, home).await?.repos_dir
+}
+
+/// What each task of the file leaves to the pages: whether the file says its schedule, and
+/// whether it says if the task is enabled. The pages show a field closed that the file
+/// says. None: the file declares no task with the `name`, or m8r can't read it.
+pub async fn task_says(
+    record: &record::Model,
+    account: &Account,
+    name: &str,
+) -> Option<(bool, bool)> {
+    let file = written(record, &account.settings.shell, &account.home).await?;
+    let task = file.tasks.iter().find(|task| task.name == name)?;
+    Some((task.schedule.is_some(), task.enabled.is_some()))
 }
 
 /// What an update or a command of a tool gets while another is in progress: one at a time.
@@ -601,6 +695,7 @@ pub struct State {
 impl State {
     /// None: the record names no dotfiles repo.
     pub async fn of(record: &record::Model, account: &Account) -> Option<Self> {
+        let own = || File::default().with(builtin(&account.settings));
         let checkout = Checkout::of(record, &account.home)?;
         let output = read_end(&account.settings.update_file());
         let in_terminal = in_terminal(&account.settings.update_file());
@@ -613,7 +708,7 @@ impl State {
                     dir: Err(why),
                     cloned: false,
                     commit: String::new(),
-                    file: Ok(File::default()),
+                    file: Ok(own()),
                     output,
                     in_terminal,
                     updating,
@@ -629,7 +724,7 @@ impl State {
                     dir: Err(why),
                     cloned: false,
                     commit: String::new(),
-                    file: Ok(File::default()),
+                    file: Ok(own()),
                     output,
                     in_terminal,
                     updating,
@@ -649,9 +744,9 @@ impl State {
             String::new()
         };
         let file = if cloned {
-            File::read(&checkout.dir)
+            File::read(&checkout.dir).map(|file| file.with(builtin(&account.settings)))
         } else {
-            Ok(File::default())
+            Ok(own())
         };
         Some(Self {
             source: checkout.source,
@@ -663,6 +758,29 @@ impl State {
             in_terminal,
             updating,
         })
+    }
+}
+
+/// The last update of the tools, for the Tools page.
+#[derive(Debug)]
+pub struct Last {
+    /// The end of what it printed.
+    pub output: String,
+    /// It ran in a terminal, where its commands printed: `output` has its steps, and what
+    /// failed.
+    pub in_terminal: bool,
+    /// An update is in progress now, or a tool's command that a person started.
+    pub updating: bool,
+}
+
+impl Last {
+    #[must_use]
+    pub fn of(settings: &Settings) -> Self {
+        Self {
+            output: read_end(&settings.update_file()),
+            in_terminal: in_terminal(&settings.update_file()),
+            updating: updating(settings),
+        }
     }
 }
 
@@ -824,24 +942,27 @@ async fn ask_tools(
     Ok(())
 }
 
-/// The tools that `file` declares are the ones with a row, and with an error.
+/// The tools that `file` declares are the ones with a row, and with an error. Its tasks
+/// are the builtin ones, beside m8r's own, and what m8r can't keep of them is an error.
 async fn declare(db: &DatabaseConnection, file: &File) -> Result<()> {
     let names = file.names();
     rows::Model::keep(db, &names).await?;
-    Ok(errors::Model::clear_tools(db, &names).await?)
+    errors::Model::clear_tools(db, &names).await?;
+    let problems = tasks::Model::declare(db, &file.tasks).await?;
+    let problem = (!problems.is_empty()).then(|| {
+        format!(
+            "{} m8r keeps each of these as it was, until {FILE} is right.",
+            problems.join(" ")
+        )
+    });
+    Ok(errors::Model::set(db, errors::FILE_TASKS, problem.as_deref()).await?)
 }
 
 /// How the errors of the dotfiles repo start and end that say that there's no checkout:
 /// its address gives it no name, it isn't cloned, an update couldn't clone it, or something
 /// else is at its place (see `SOMETHING_ELSE`).
 const NO_NAME: &str = "The checkout of the dotfiles repo has the repo's name";
-const NOT_CLONED: &str = "isn't cloned. Open Tools, and choose Update now.";
 const CLONE_FAILED: &str = "m8r couldn't clone the dotfiles repo";
-
-/// What the error says while m8r manages the account and the dotfiles repo isn't cloned.
-fn not_cloned(checkout: &Checkout) -> String {
-    format!("The dotfiles repo {} {NOT_CLONED}", checkout.source)
-}
 
 /// What the error says when an update couldn't clone the dotfiles repo, before the reason.
 fn clone_failed(checkout: &Checkout) -> String {
@@ -854,17 +975,17 @@ fn no_checkout(message: &str) -> bool {
     message.starts_with(NO_NAME)
         || message.starts_with(CLONE_FAILED)
         || message.starts_with(SOMETHING_ELSE)
-        || message.ends_with(NOT_CLONED)
 }
 
-/// What the file's error says: why m8r can't use the file, and what puts that right. m8r
-/// knows the update's time from the file only, so it pulls no fix by itself.
+/// What the file's error says: why m8r can't use the file, and what puts that right. An
+/// update pulls the fix.
 fn unusable(why: &str, managed: bool) -> String {
     let why = why.trim_end_matches('.');
     if managed {
         format!(
-            "{why}. m8r updates nothing by itself until it can use the file: push the fix, \
-             and choose Update now on the Tools page."
+            "{why}. Until m8r can use the file, the tools and the tasks are as they were: \
+             push the fix, and the next update of the tools pulls it. Update now, on the \
+             Tools page, pulls it at once."
         )
     } else {
         format!("{why}. Put the file right in the checkout.")
@@ -879,18 +1000,6 @@ fn unusable(why: &str, managed: bool) -> String {
 /// When a query fails, or the data directory can't be made.
 pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Result<()> {
     let record = record::Model::get(db).await?;
-    let Some(checkout) = Checkout::of(&record, &account.home) else {
-        // No dotfiles repo: nothing of this says anything.
-        for subject in [
-            errors::DOTFILES,
-            errors::FILE,
-            errors::INSTALL,
-            errors::UPDATE,
-        ] {
-            errors::Model::clear(db, subject).await?;
-        }
-        return declare(db, &File::default()).await;
-    };
     fs::create_dir_all(&account.settings.data)?;
     // An update keeps all of this itself, and its commands change the answers.
     if updating(&account.settings) {
@@ -898,6 +1007,14 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
         return Ok(errors::Model::set(db, errors::UPDATE, problem.as_deref()).await?);
     }
     errors::Model::clear(db, errors::UPDATE).await?;
+    let own = || File::default().with(builtin(&account.settings));
+    let Some(checkout) = Checkout::of(&record, &account.home) else {
+        // No dotfiles repo: nothing says anything of one, and m8r has its own tools.
+        for subject in [errors::DOTFILES, errors::FILE, errors::INSTALL] {
+            errors::Model::clear(db, subject).await?;
+        }
+        return look_at(db, account, &own(), all).await;
+    };
     let managed = account.settings.managed;
     if !managed {
         // Only an update raises this, and m8r updates nothing here.
@@ -916,14 +1033,13 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
     match there.await {
         Ok(true) => {}
         Ok(false) => {
+            // A repo that isn't cloned yet is nothing wrong: the next update clones it.
             // What an update said of its clone of this repo stays: it says why.
-            if !managed {
+            if !managed || !open.starts_with(&clone_failed(&checkout)) {
                 errors::Model::clear(db, errors::DOTFILES).await?;
-            } else if !open.starts_with(&clone_failed(&checkout)) {
-                errors::Model::raise(db, errors::DOTFILES, &not_cloned(&checkout), None).await?;
             }
             errors::Model::clear(db, errors::FILE).await?;
-            return declare(db, &File::default()).await;
+            return look_at(db, account, &own(), all).await;
         }
         Err(why) => {
             // The rows stay: the tools are as they were, and m8r has no file to ask with.
@@ -951,7 +1067,13 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
         }
     };
     errors::Model::clear(db, errors::FILE).await?;
-    declare(db, &file).await?;
+    look_at(db, account, &file.with(builtin(&account.settings)), all).await
+}
+
+/// The rest of a look, with the `file` that m8r goes by: keep its tools and its tasks, and
+/// ask each tool that nobody asked lately, or with `all`, each of them.
+async fn look_at(db: &DatabaseConnection, account: &Account, file: &File, all: bool) -> Result<()> {
+    declare(db, file).await?;
     let rows = rows::Model::list(db).await?;
     let old = Utc::now() - CHECK_EVERY;
     let stale = |tool: &&Tool| {
@@ -983,10 +1105,59 @@ pub async fn ran(
         rows::Model::ran(db, name, &error.unwrap_or_default()).await?;
     }
     let record = record::Model::get(db).await?;
-    let file = file(&record, &account.settings.shell, &account.home).await;
+    let file = file(&record, account).await;
     let tool = file.as_ref().and_then(|file| file.tool(name));
     let tool = tool.map(std::slice::from_ref).unwrap_or_default();
     ask_tools(db, account, tool, None, None).await
+}
+
+/// Sign the tool `name` in with a `token` for `host`: the tool's `token` command reads it
+/// on its stdin, with the host in `M8R_HOST`. m8r keeps the token nowhere, and shows it
+/// nowhere. Then m8r asks the tool how it is. It gives why the tool isn't signed in, where
+/// the command failed.
+///
+/// # Errors
+/// When a query fails.
+pub async fn sign_in(
+    db: &DatabaseConnection,
+    account: &Account,
+    name: &str,
+    host: &str,
+    token: &str,
+) -> Result<Checked<()>> {
+    let record = record::Model::get(db).await?;
+    let file = file(&record, account).await;
+    let Some(tool) = file.as_ref().and_then(|file| file.tool(name)) else {
+        return Ok(Err(format!("m8r has no tool {name}.")));
+    };
+    let Some(line) = tool.token.as_deref() else {
+        return Ok(Err(format!("The tool {name} takes no token.")));
+    };
+    let (host, token) = (host.trim(), token.trim());
+    // The host goes to the tool as it is, so it's a host's name, and nothing else.
+    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':');
+    if host.is_empty() || host.starts_with('-') || !host.chars().all(named) {
+        return Ok(Err(
+            "Give the host's name, such as gitlab.com, with no https:// and no path.".to_string(),
+        ));
+    }
+    if token.is_empty() {
+        return Ok(Err("Paste the token.".to_string()));
+    }
+    let shell = &account.settings.shell;
+    let env = [("M8R_HOST", host)];
+    let limit = tools::ANSWER_LIMIT * 2;
+    let said = tools::give(shell, line, &account.home, &env, token, limit).await;
+    let problem = match said {
+        Ok(said) if said.ok() => None,
+        // A tool can print what it got, and nobody is to see the token again.
+        Ok(said) => Some(said.complaint().replace(token, "(the token)")),
+        Err(err) => Some(err.to_string()),
+    };
+    ask_tools(db, account, std::slice::from_ref(tool), None, None).await?;
+    Ok(problem.map_or(Ok(()), |why| {
+        Err(format!("{name} didn't take the token for {host}: {why}"))
+    }))
 }
 
 /// What a tool's error says of its command that failed.
@@ -1013,14 +1184,18 @@ fn problem(end: &End, limit: Duration) -> Option<String> {
     }
 }
 
+/// How git reaches another machine with nobody there: ssh asks nothing, and takes the key
+/// of a host that it sees for the first time. It still refuses a host whose key changed.
+const ALONE_SSH: &str = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new";
+
 /// The two ways of an update.
 #[derive(Debug, Clone)]
 pub enum Way {
     /// A person started it in a terminal, where its commands print and can ask. A stop of
     /// m8r ends it as it ends any command of a terminal.
     Attended,
-    /// A tick started it. Its commands have no terminal, and what they print is kept for
-    /// the Tools page.
+    /// A tick started it, as the run of m8r's own task. Its commands have no terminal, and
+    /// what they print is kept for the run's page and the Tools page.
     Unattended(Alone),
 }
 
@@ -1042,12 +1217,13 @@ pub struct Outcome {
 }
 
 /// Update the dotfiles and the tools: clone the dotfiles repo or pull it, read its file,
-/// run the file's `install`, and install or update each tool that the file declares. Then
-/// ask each tool how it is. A step that fails is an error to show, and the steps after it
-/// still run where they can: one tool that can't be installed doesn't stop the others.
+/// run the file's `install`, and install or update each tool, m8r's own and the file's.
+/// Then ask each tool how it is. A step that fails is an error to show, and the steps
+/// after it still run where they can: one tool that can't be installed doesn't stop the
+/// others. With no dotfiles repo, the update is of m8r's own tools.
 ///
 /// It gives how the update went, or why there was none: m8r updates only where it manages
-/// its account, the settings must name a dotfiles repo, and one update runs at a time.
+/// its account, there must be something to update, and one update runs at a time.
 ///
 /// # Errors
 /// When a query fails, or a file of the data directory can't be written.
@@ -1064,57 +1240,16 @@ pub async fn update(
         ));
     }
     let record = record::Model::get(db).await?;
-    update_of(db, account, way, &record, true).await
-}
-
-/// Update them with nobody there, if their time has come at `now`: m8r manages the account,
-/// and the file of the dotfiles repo says a time that has come (see `due`). None: no update
-/// is due. This update never clones the dotfiles repo: nobody asked for it.
-///
-/// # Errors
-/// As `update`.
-pub async fn update_if_due(
-    db: &DatabaseConnection,
-    account: &Account,
-    alone: Alone,
-    now: &Zoned,
-) -> Result<Option<Checked<Outcome>>> {
-    if !account.settings.managed {
-        return Ok(None);
-    }
-    let judged = record::Model::get(db).await?;
-    let declared = file(&judged, &account.settings.shell, &account.home).await;
-    if !declared.is_some_and(|file| due(&file, &judged, now)) {
-        return Ok(None);
-    }
-    // git took its time to answer for that file, and the settings can name another repo by
-    // now. The time that has come is of the file's repo, and of no other one.
-    let record = record::Model::get(db).await?;
-    if record.dotfiles_repo != judged.dotfiles_repo || record.repos_dir != judged.repos_dir {
-        return Ok(None);
-    }
-    let updated = update_of(db, account, Way::Unattended(alone), &record, false).await?;
-    Ok(Some(updated))
-}
-
-/// The update of the dotfiles repo that `record` names, at the place that it says. With
-/// `clones`, it clones a dotfiles repo that isn't cloned.
-async fn update_of(
-    db: &DatabaseConnection,
-    account: &Account,
-    way: Way,
-    record: &record::Model,
-    clones: bool,
-) -> Result<Checked<Outcome>> {
-    let Some(checkout) = Checkout::of(record, &account.home) else {
+    let checkout = Checkout::of(&record, &account.home);
+    if checkout.is_none() && builtin(&account.settings).is_empty() {
         return Ok(Err(
             "The settings name no dotfiles repo, so there's nothing to update.".to_string(),
         ));
-    };
+    }
     let Some(_updating) = lock(&account.settings)? else {
         return Ok(Err(IN_PROGRESS.to_string()));
     };
-    let checkout = match checkout {
+    let checkout = match checkout.transpose() {
         Ok(checkout) => checkout,
         Err(why) => {
             errors::Model::raise(db, errors::DOTFILES, &why, None).await?;
@@ -1134,13 +1269,12 @@ async fn update_of(
             .as_ref()
             .map(|alone| Instant::now() + alone.limits.update),
         alone,
-        clones,
         outcome: Outcome::default(),
     };
     let starts = if attended {
         STARTS_IN_TERMINAL
     } else {
-        // Nobody sees this update, and the next one writes over what it printed.
+        // Nobody sees this update as it goes, and the next one writes over what it printed.
         tracing::info!("An update of the tools started");
         STARTS
     };
@@ -1148,7 +1282,7 @@ async fn update_of(
         "{starts}{}",
         Local::now().format("%Y-%m-%d %H:%M:%S %:z")
     ));
-    update.run(record, checkout).await?;
+    update.run(&record, checkout).await?;
     // The listener gets its turn, so a stop that came after the last command counts too.
     tokio::task::yield_now().await;
     // An update that a stop of m8r ended comes again. Any other one counts, whatever failed
@@ -1198,17 +1332,37 @@ struct Update<'a> {
     alone: Option<Alone>,
     /// When an update with nobody there starts no more commands.
     deadline: Option<Instant>,
-    /// Whether it clones a dotfiles repo that isn't cloned: only an update that someone
-    /// asked for does.
-    clones: bool,
     outcome: Outcome,
 }
 
 impl Update<'_> {
-    /// Run the update's steps, as far as they go: without a checkout or a file that m8r can
-    /// read, it doesn't get to the tools. It ends early when m8r is told to stop (see
-    /// `stopped`).
-    async fn run(&mut self, record: &record::Model, mut checkout: Checkout) -> Result<()> {
+    /// Run the update's steps, as far as they go. With a dotfiles repo, that's the repo's
+    /// part first: without a checkout or a file that m8r can read, the update doesn't get
+    /// to the tools. It ends early when m8r is told to stop (see `stopped`).
+    async fn run(&mut self, record: &record::Model, checkout: Option<Checkout>) -> Result<()> {
+        let own = builtin(&self.account.settings);
+        let file = match checkout {
+            // No dotfiles repo: m8r's own tools are all that there is.
+            None => File::default().with(own),
+            Some(checkout) => match self.dotfiles(record, checkout).await? {
+                Some(file) => file.with(own),
+                None => return Ok(()),
+            },
+        };
+        if self.stopped() {
+            return Ok(());
+        }
+        self.tools(&file).await
+    }
+
+    /// The part of the dotfiles repo: clone it or pull it, read its file, move the
+    /// checkout where the file says the repos are, and run the file's `install`. It gives
+    /// the file as it's written. None: the update ends here.
+    async fn dotfiles(
+        &mut self,
+        record: &record::Model,
+        mut checkout: Checkout,
+    ) -> Result<Option<File>> {
         let (db, home) = (self.db, self.account.home.clone());
         let dir = tools::quote(&checkout.dir.to_string_lossy());
         let there = checkout.there(&self.account.settings.shell, &home);
@@ -1216,7 +1370,7 @@ impl Update<'_> {
             Ok(there) => there,
             Err(why) => {
                 self.fail(errors::DOTFILES, why).await?;
-                return Ok(());
+                return Ok(None);
             }
         };
         if there {
@@ -1226,14 +1380,14 @@ impl Update<'_> {
             // follows another remote.
             let line = format!("git -C {dir} pull --ff-only origin");
             let problem = match self.step(&line, &home).await {
-                Step::Stopped => return Ok(()),
+                Step::Stopped => return Ok(None),
                 Step::Failed(why) => {
                     Some((format!("m8r couldn't pull the dotfiles repo: {why}"), ""))
                 }
                 Step::Done => self.own_changes(&dir).await,
             };
             if self.stopped() {
-                return Ok(());
+                return Ok(None);
             }
             match problem {
                 Some((problem, cure)) => {
@@ -1246,17 +1400,13 @@ impl Update<'_> {
                 }
                 None => errors::Model::clear(db, errors::DOTFILES).await?,
             }
-        } else if !self.clones {
-            // The checkout was there when the tick read its file, and it's gone now.
-            self.fail(errors::DOTFILES, not_cloned(&checkout)).await?;
-            return Ok(());
         } else {
             match self.clone_repo(&checkout, &home).await {
-                Step::Stopped => return Ok(()),
+                Step::Stopped => return Ok(None),
                 Step::Failed(why) => {
                     let problem = format!("{} {why}.", clone_failed(&checkout));
                     self.fail(errors::DOTFILES, problem).await?;
-                    return Ok(());
+                    return Ok(None);
                 }
                 Step::Done => errors::Model::clear(db, errors::DOTFILES).await?,
             }
@@ -1271,14 +1421,14 @@ impl Update<'_> {
                            an update of the tools was in progress, so the update ended \
                            there. Update again.";
             self.fail(errors::DOTFILES, problem.to_string()).await?;
-            return Ok(());
+            return Ok(None);
         }
 
         let file = match File::read(&checkout.dir) {
             Ok(file) => file,
             Err(why) => {
                 self.fail(errors::FILE, unusable(&why, true)).await?;
-                return Ok(());
+                return Ok(None);
             }
         };
         errors::Model::clear(db, errors::FILE).await?;
@@ -1292,14 +1442,14 @@ impl Update<'_> {
                 Ok(moved) => checkout = moved,
                 Err(why) => {
                     self.fail(errors::DOTFILES, why).await?;
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         }
 
         match &file.install {
             Some(line) => match self.step(line, &checkout.dir).await {
-                Step::Stopped => return Ok(()),
+                Step::Stopped => return Ok(None),
                 Step::Failed(why) => {
                     let problem = format!(
                         "The install command of the dotfiles repo failed at the last \
@@ -1312,7 +1462,14 @@ impl Update<'_> {
             None => errors::Model::clear(db, errors::INSTALL).await?,
         }
 
-        declare(db, &file).await?;
+        Ok(Some(file))
+    }
+
+    /// The part of the tools: keep the ones that `file` declares, install or update each,
+    /// and ask each how it is.
+    async fn tools(&mut self, file: &File) -> Result<()> {
+        let (db, home) = (self.db, self.account.home.clone());
+        declare(db, file).await?;
         for (index, tool) in file.tools.iter().enumerate() {
             if self.out_of_time() {
                 self.not_reached(&file.tools[index..]).await?;
@@ -1501,8 +1658,12 @@ impl Update<'_> {
                     most: Some(PRINTED_LIMIT),
                     stop: &mut alone.stop,
                 };
-                // With nobody there, git asks nobody for a name or a password.
-                let env = [("GIT_TERMINAL_PROMPT", "0".to_string())];
+                // With nobody there, git asks nobody for a name or a password, and ssh
+                // asks nobody whether a new host is the right one.
+                let env = [
+                    ("GIT_TERMINAL_PROMPT", "0".to_string()),
+                    ("GIT_SSH_COMMAND", ALONE_SSH.to_string()),
+                ];
                 let end = tools::run_line(shell, line, dir, Some(apart), &env).await;
                 (end, limit)
             }

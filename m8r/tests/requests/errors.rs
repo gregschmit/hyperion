@@ -21,7 +21,9 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             "{page}"
         );
         assert!(
-            page.contains("<li hidden><strong>tasks:</strong> There&#39;s no task"),
+            page.contains(
+                r#"<li hidden><strong><a href="/tasks/new">tasks</a>:</strong> There&#39;s no task"#
+            ),
             "{page}"
         );
         assert!(page.contains("setInterval"), "{page}");
@@ -32,9 +34,9 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             page.contains("<th>Created at</th><th>Subject</th><th>Message</th><th>Cleared at</th>"),
             "{page}"
         );
-        assert!(page.contains(r#"<a href="/tasks">tasks</a>"#), "{page}");
+        assert!(page.contains(r#"<a href="/tasks/new">tasks</a>"#), "{page}");
         // A subject can be as long as a repo's path, so it's a value that wraps when it's long.
-        for subject in ["scheduler", r#"<a href="/tasks">tasks</a>"#] {
+        for subject in ["scheduler", r#"<a href="/tasks/new">tasks</a>"#] {
             let cell = format!(r#"<td><span class="one-line">{subject}</span></td>"#);
             assert!(page.contains(&cell), "{page}");
         }
@@ -55,8 +57,8 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             page.contains(r#"<a class="count" href="/errors">1 error</a>"#),
             "{page}"
         );
-        assert!(!page.contains("<strong>tasks:</strong>"), "{page}");
-        assert!(page.contains(r#"<a href="/tasks">tasks</a>"#), "{page}");
+        assert!(!page.contains("tasks</a>:</strong>"), "{page}");
+        assert!(page.contains(r#"<a href="/tasks/new">tasks</a>"#), "{page}");
         assert_eq!(page.matches(open).count(), 1, "{page}");
         assert!(!page.contains("setInterval"), "{page}");
 
@@ -86,8 +88,8 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         // The alert has the first line.
         assert!(
             page.contains(
-                "<strong>task 1 in ~/git/rxg:</strong> Run 1 (review) failed: the command \
-                 exited with status 1</li>"
+                "<strong><a href=\"/runs/1\">task 1 in ~/git/rxg</a>:</strong> Run 1 (review) \
+                 failed: the command exited with status 1</li>"
             ),
             "{page}"
         );
@@ -100,7 +102,10 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             .await
             .unwrap();
         let page = request.get("/errors").await.text();
-        assert!(!page.contains("<strong>task 1 in"), "{page}");
+        assert!(
+            !page.contains("task 1 in ~/git/rxg</a>:</strong>"),
+            "{page}"
+        );
         assert!(
             page.contains(r#"<a href="/runs/1">task 1 in ~/git/rxg</a>"#),
             "{page}"

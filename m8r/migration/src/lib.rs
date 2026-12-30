@@ -17,6 +17,7 @@ mod m20261119_072132_rename_ok_status_to_done;
 mod m20261212_202210_actions_dashboards_and_passkeys;
 mod m20261214_190924_add_action_to_schedules;
 mod m20261229_012010_tasks_settings_tools_and_oauth;
+mod m20261230_001211_rename_when_to_schedule_and_add_builtin_to_tasks;
 pub struct Migrator;
 
 /// The same migrations, with the trait's own `up`. `Migrator::up` runs that one and then does
@@ -39,6 +40,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261212_202210_actions_dashboards_and_passkeys::Migration),
             Box::new(m20261214_190924_add_action_to_schedules::Migration),
             Box::new(m20261229_012010_tasks_settings_tools_and_oauth::Migration),
+            Box::new(m20261230_001211_rename_when_to_schedule_and_add_builtin_to_tasks::Migration),
             // inject-above (do not remove this comment)
         ]
     }
