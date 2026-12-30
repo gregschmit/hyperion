@@ -1,8 +1,11 @@
 #![allow(clippy::missing_errors_doc)]
+use axum::Extension;
 use loco_rs::prelude::*;
 
 use super::saved;
 use crate::{
+    controllers::repos::git,
+    initializers::access::Caller,
     models::repos::{Changes, Model, Params},
     settings::Settings,
     views::api::repo,
@@ -19,21 +22,30 @@ pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<
     format::json(repo(&Model::find(&ctx.db, id).await?))
 }
 
-/// Add a repo: a clone that's there. With no URL, m8r reads the project from the clone.
+/// Add a repo. With no URL, m8r reads the project from the clone, and with no path, the path
+/// is the project's. Where m8r clones for the caller (see `git`), the clone needn't be
+/// there: m8r clones the project that the URL names.
 #[debug_handler]
-pub async fn create(State(ctx): State<AppContext>, Json(params): Json<Params>) -> Result<Response> {
-    let shell = Settings::from_context(&ctx)?.shell;
-    saved(Model::create(&ctx.db, &shell, &params).await?, repo)
+pub async fn create(
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Json(params): Json<Params>,
+) -> Result<Response> {
+    let settings = Settings::from_context(&ctx)?;
+    let git = git(&settings, &caller);
+    saved(Model::create(&ctx.db, git, &params).await?, repo)
 }
 
 #[debug_handler]
 pub async fn update(
     State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
     Json(changes): Json<Changes>,
 ) -> Result<Response> {
-    let shell = Settings::from_context(&ctx)?.shell;
-    saved(Model::change(&ctx.db, &shell, id, changes).await?, repo)
+    let settings = Settings::from_context(&ctx)?;
+    let git = git(&settings, &caller);
+    saved(Model::change(&ctx.db, git, id, changes).await?, repo)
 }
 
 /// Remove it, unless a watchlist item is in it or a task runs in it.

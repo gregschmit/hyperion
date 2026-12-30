@@ -269,6 +269,9 @@ impl Sandbox {
             "case \"$*\" in\n*//127.0.0.1[:/]*|*//localhost[:/]*) exec /usr/bin/curl \"$@\" ;;\n\
              esac\necho 'curl: a test reaches no other machine' >&2\nexit 7",
         );
+        // No test reaches a host over SSH. m8r clones a repo that has no clone from its
+        // forge, where it manages its account, and this `ssh` connects to nothing.
+        sandbox.tool("ssh", "echo 'ssh: a test reaches no host' >&2\nexit 255");
         sandbox
     }
 

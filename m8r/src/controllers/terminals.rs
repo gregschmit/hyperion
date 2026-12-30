@@ -14,7 +14,7 @@ use super::repos;
 use crate::{
     initializers::access::{self, Caller},
     models::{
-        repos::{Model as Repo, Params},
+        repos::{clone_by_hand, Model as Repo, Params, CLONES_ITSELF},
         sessions,
     },
     settings::Settings,
@@ -160,12 +160,23 @@ pub async fn clone(
                 .to_string(),
         )
     };
-    let name = format!("Clone {}", params.path.trim());
-    let opened = match line {
-        Ok((line, dir)) => terminals::open(&ctx, &name, &line)?.map(|terminal| (terminal, dir)),
+    // m8r clones by itself too, and it must know that this clone is in progress: the
+    // terminal holds the clones' lock for as long as it takes.
+    let held = match line {
+        Ok(line) => match clone_by_hand(&settings)? {
+            Some(held) => Ok((line, held)),
+            None => Err(CLONES_ITSELF.to_string()),
+        },
         Err(problem) => Err(problem),
     };
-    let (terminal, dir) = match opened {
+    let name = format!("Clone {}", params.path.trim());
+    let opened = match held {
+        Ok(((line, dir), held)) => {
+            terminals::open(&ctx, &name, &line)?.map(|terminal| (terminal, dir, held))
+        }
+        Err(problem) => Err(problem),
+    };
+    let (terminal, dir, held) = match opened {
         Ok(opened) => opened,
         Err(problem) => return repos::page(&v, &ctx, &caller, &params, Some(problem)).await,
     };
@@ -174,11 +185,13 @@ pub async fn clone(
     let db = ctx.db.clone();
     // A task of the pages' process, as the terminal is: both end with it.
     tokio::spawn(async move {
+        // Until the clone is over and its repo is saved.
+        let _held = held;
         // git can leave a directory behind when it fails, and that's no clone to save.
         if terminal.exit_status().await != Some(0) {
             return;
         }
-        match Repo::cloned(&db, &settings.shell, &params, repo.as_ref(), &dir).await {
+        match Repo::cloned(&db, &settings, &params, repo.as_ref(), &dir).await {
             Ok(Ok(_)) => {}
             Ok(Err(problem)) => tracing::error!(problem, "m8r couldn't save a repo that it cloned"),
             Err(err) => tracing::error!(error = %err, "m8r couldn't save a repo that it cloned"),

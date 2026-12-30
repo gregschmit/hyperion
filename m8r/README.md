@@ -121,8 +121,8 @@ nothing to do: it starts no run until it has a task. Your part, in this order:
       page. Its link goes to the tool's page: choose **Sign in** there, and follow the tool's
       own login in the terminal that opens, or paste an access token where the tool takes
       one, as `glab` does.
-   5. **The repos.** On the Repos page, give each repo its path and the URL to clone from,
-      and choose **Clone** (see [Repos](#repos)).
+   5. **The repos.** On the Repos page, give each repo its project's URL. m8r clones it at
+      the next tick (see [Repos](#repos)).
 
    The account has no `sudo`, and only its home stays from one start of the container to the
    next. So a tool installs into the home. For a Debian package, name it in `M8R_PACKAGES`
@@ -209,29 +209,50 @@ still refresh an existing artifact.
 A repo is a clone, and the project on its forge. m8r works in the repos that it has: a task
 runs in some of them, and a watchlist item is in one.
 
-- **The path** is where the clone is, from the repos dir of the [settings](#settings):
-  with `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that
-  starts with `/` or `~` says its whole place, for a clone that's elsewhere: `/srv/project`,
-  or `~/elsewhere/project`. m8r adds a repo only for a directory that's there.
-- **Clone** makes that directory. Give the path that the clone gets, and in the URL field the
-  address to clone from, as `git clone` takes it: `git@git.example.com:group/project.git`. A
-  `~/` at its start is the account's home. m8r opens a [terminal](#terminals) that runs
-  `git clone` with the two. You see what git says, and you answer what it asks. git clones to
-  a directory beside the path's, with `.cloning` after its name, and the clone moves to the
-  path when it's whole. So a directory at a repo's path is never half a clone, and no run
-  starts in one. When git says that the clone went well, m8r adds the repo, with the project's
-  URL as below: what you typed, if that's the project's address on its forge, and else what
-  the clone's `origin` says. An address with no `scheme://` and no `host:` is a path of the
-  machine to git, and names no project. A clone that failed adds nothing. What it left behind
-  is the `.cloning` directory: while that's there, m8r starts no other clone to the path, and
-  says what to remove. A repo of the list whose directory is missing has a **Clone** of its
-  own: it clones to the path and from the URL that its row says now, and saves the row with
-  them. If someone changes or removes that repo while git clones, m8r saves nothing: add the
-  repo by its path. Before git runs, m8r refuses what it couldn't save after: a path that has
-  a directory or a repo already, a project that has a repo, and the checkout of the dotfiles
-  repo (see [Tools](#tools)). No repo's directory has a name that ends with `.cloning`. m8r
-  clones only where it manages its account (see [Deploying](#deploying)). Anywhere else, clone
-  the repo yourself, as the account.
+- **The path** is where the clone is, from the repos dir of the [settings](#settings): with
+  `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that starts with
+  `/` or `~` says its whole place, for a clone that's elsewhere: `/srv/project`, or
+  `~/elsewhere/project`. With the project's URL and no path, the path is the project's own:
+  `group/project`.
+- **m8r clones a repo itself,** where it manages its account (see [Deploying](#deploying)). So
+  the clone needn't be there when you add the repo: give the project's URL, and the path if the
+  clone goes elsewhere. The next tick makes the clone, before it starts a run, and a run that
+  waits for the repo starts in it at that tick. m8r clones over SSH, from
+  `git@<host>:<group>/<project>.git`, with the account's key, so that key must be on the forge
+  (see [Deploying](#deploying)). Nobody is there to answer, so git asks nothing: ssh takes the
+  key of a host that it meets for the first time, and refuses a host whose key changed. A clone
+  gets 30 minutes. Until the clone is there, the repo's row says "Not cloned yet", and that's
+  no error. A clone that fails is the repo's error (see [Errors](#errors)): it says why, with
+  the end of what git said. m8r tries that clone again 10 minutes later, and at once when you
+  change the repo's path or URL. A repo with no URL has nothing to clone from, so m8r adds it
+  only for a directory that's there. It does the same for a token whose scope isn't `all`: only
+  who opens a terminal has m8r bring a project's files to the account (see [Access](#access)).
+  Where m8r doesn't manage its account, it clones nothing: it adds a repo only for a directory
+  that's there.
+- **Clone** clones by hand, in a terminal: from an address that isn't the project's own over
+  SSH, or when git has something to ask. Give the path that the clone gets, and in the URL
+  field the address to clone from, as `git clone` takes it:
+  `git@git.example.com:group/project.git`. A `~/` at its start is the account's home. m8r opens
+  a [terminal](#terminals) that runs `git clone` with the two. You see what git says, and you
+  answer what it asks. git clones to a directory beside the path's, with `.cloning` after its
+  name, and the clone moves to the path when it's whole. So a directory at a repo's path is
+  never half a clone, and no run starts in one. When git says that the clone went well, m8r
+  adds the repo, with the project's URL as below: what you typed, if that's the project's
+  address on its forge, and else what the clone's `origin` says. An address with no `scheme://`
+  and no `host:` is a path of the machine to git, and names no project. A clone that failed
+  adds nothing. What it left behind is the `.cloning` directory: while that's there, no other
+  **Clone** starts to the path, and m8r says what to remove. One clone at a time writes to a
+  place. So m8r clones nothing by itself while a terminal has a **Clone** in progress, and it
+  refuses a **Clone** while it clones by itself. Before its own clone, m8r removes the
+  `.cloning` directory that it finds: no terminal clones then, so a clone that was cut off left
+  it. A repo of the list whose directory is missing has a **Clone** of its own: it clones to
+  the path and from the URL that its row says now, and saves the row with them. If someone
+  changes or removes that repo while git clones, m8r saves nothing: add the repo by its path.
+  Before git runs, m8r refuses what it couldn't save after: a path that has a directory or a
+  repo already, a project that has a repo, and the checkout of the dotfiles repo (see
+  [Tools](#tools)). No repo's directory has a name that ends with `.cloning`. m8r clones only
+  where it manages its account (see [Deploying](#deploying)). Anywhere else, clone the repo
+  yourself, as the account.
 - **The URL** is the project's, on GitHub or GitLab: `https://git.example.com/group/project`.
   Leave it blank, and m8r reads it from the clone's `origin`. Write it yourself when the
   clone's origin isn't the project that you follow, as with a fork.
@@ -395,6 +416,9 @@ The scheduler runs the **tick** every minute in its own process.
 7. It starts the oldest queued run and the other queued runs of its task, one in each repo,
    then waits for them to end.
 
+Before it starts the runs, the tick clones the repos that have no clone, where m8r manages
+its account (see [Repos](#repos)).
+
 A run:
 
 1. takes its task and its repo as they are now, and compiles the task's prompt with that
@@ -540,7 +564,8 @@ page (see [Tools](#tools) and [Access](#access)).
   there, and shows the tools. With no dotfiles repo, m8r has no tools to look after.
 - **Repos dir** is where the clones are: `~/git`, until you say another place. It starts with
   `~/` or `/`. A repo's path is from it (see [Repos](#repos)). A change moves no clone. Move
-  the clones too: a repo whose directory is then missing has its error, and its runs fail.
+  the clones too: a repo whose directory is then missing gets a new clone at the next tick,
+  where m8r clones repos itself. Anywhere else it has its error, and its runs fail.
   m8r refuses a repos dir that makes two repos one clone. Where m8r manages its account, the
   `m8r.toml` of the dotfiles repo can say the repos dir, and the file wins: the page then
   shows the field closed, and m8r refuses another value.
@@ -893,9 +918,13 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`task <id> in <repo>`:** a run of the task failed in that repo. It clears when the
   task's next run there goes well, or when the task drops the repo or is removed. It
   links to the run that failed.
-- **`repo <path>`:** the repo's clone isn't there, its `origin` names a project that another
-  repo has, or its clone is the checkout of the dotfiles repo (see [Tools](#tools)). A tick
-  raises it, and clears it when it's put right.
+- **`repo <path>`:** the repo's clone isn't there and m8r can't make it, a clone that m8r made
+  by itself failed, its `origin` names a project that another repo has, or its clone is the
+  checkout of the dotfiles repo (see [Tools](#tools)). m8r can't make the clone of a repo with
+  no URL, nor any clone where it doesn't manage its account (see [Repos](#repos)). A clone that
+  failed says why, with the end of what git said, and m8r tries again 10 minutes later. A tick
+  raises the error, and clears it when it's put right: for a clone that failed, when a later
+  one goes well or the clone is there.
 - **`tasks`:** there's no task of yours, so no agent runs. It clears when there's one. m8r's
   own task, `update tools`, doesn't count.
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
@@ -1084,8 +1113,9 @@ m8r task revoke name:duet                                   # ends one
   supplied. Set `"action": ""` to clear an action. The URL determines `repo` and `category`.
   Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
   Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
-  same fields and filters. A repo has a `path` and a `url`. A task's `repos` and `schedule`
-  are arrays. Identify repos by their paths. A task with no `schedule` runs only
+  same fields and filters. A repo has a `path` and a `url`. Where m8r manages its account, a
+  `POST` of a repo needs only the `url`, and m8r clones it (see [Repos](#repos)). A task's
+  `repos` and `schedule` are arrays. Identify repos by their paths. A task with no `schedule` runs only
   when asked, and the list has the tasks with no `schedule` first, as the page has. A task's
   `builtin` is true for one that m8r keeps by its name (see [Tasks](#tasks)): a `PATCH` of
   it changes only `schedule` and `enabled`, and a `DELETE` is refused, each with a 400 that
@@ -1909,8 +1939,14 @@ reaches the LAN and the router's own services, Redis among them.
   install one another way, declare a tool of that name in your dotfiles: its `install` is
   then yours.
   **Clone** on the Repos page is a terminal, for the callers that open one. It gives git the
-  URL as one word that's no option. Where m8r doesn't manage its account, it runs only
-  `version` and `status`, from a checkout that you cloned.
+  URL as one word that's no option. The clone that m8r makes by itself has no terminal, and the
+  same callers start one: only they add a repo that has no clone, or give a repo a path with
+  nothing at it. A token with the scope `repos` adds a repo for a directory that's there, so
+  it brings no project's files to the account. The address of such a clone is
+  `git@<host>:<path>.git`, from the project's URL: a host and a path of letters, digits, `-`,
+  `_` and `.`. git and ssh ask nothing there. ssh takes a new host's key at the first clone,
+  as a person who answers yes does, and refuses a host whose key changed. Where m8r doesn't
+  manage its account, it runs only `version` and `status`, from a checkout that you cloned.
 - **OAuth opens four requests to anyone.** A client has no token when it starts. So anyone
   can read the three documents that say where and how to sign in
   (`/.well-known/oauth-protected-resource`, the same with `/mcp` after it, and

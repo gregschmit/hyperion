@@ -1,4 +1,5 @@
 mod account;
+mod clones;
 mod dotfiles;
 mod fetch;
 mod follow;

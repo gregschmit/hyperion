@@ -1184,10 +1184,6 @@ fn problem(end: &End, limit: Duration) -> Option<String> {
     }
 }
 
-/// How git reaches another machine with nobody there: ssh asks nothing, and takes the key
-/// of a host that it sees for the first time. It still refuses a host whose key changed.
-const ALONE_SSH: &str = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new";
-
 /// The two ways of an update.
 #[derive(Debug, Clone)]
 pub enum Way {
@@ -1660,10 +1656,7 @@ impl Update<'_> {
                 };
                 // With nobody there, git asks nobody for a name or a password, and ssh
                 // asks nobody whether a new host is the right one.
-                let env = [
-                    ("GIT_TERMINAL_PROMPT", "0".to_string()),
-                    ("GIT_SSH_COMMAND", ALONE_SSH.to_string()),
-                ];
+                let env = tools::unattended_git();
                 let end = tools::run_line(shell, line, dir, Some(apart), &env).await;
                 (end, limit)
             }

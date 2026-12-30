@@ -39,8 +39,9 @@ impl Task for Tick {
             name: "tick".to_string(),
             detail: "Queue the tasks that are due, look at the repos and the tools, ask \
                      the forges about the watchlist, update the tools when their time has \
-                     come, and start the runs of the task that has waited the longest. The \
-                     scheduler runs this every minute."
+                     come, clone the repos that have no clone, and start the runs of the \
+                     task that has waited the longest. The scheduler runs this every \
+                     minute."
                 .to_string(),
         }
     }
@@ -59,7 +60,7 @@ impl Task for Tick {
         errors::Model::forget(&ctx.db).await?;
         sessions::Model::forget(&ctx.db).await?;
         sign_in_codes::Model::forget(&ctx.db).await?;
-        repos::Model::check(&ctx.db, &settings.shell).await?;
+        repos::Model::check(&ctx.db, &settings).await?;
 
         queue_due(ctx, &now).await?;
 
@@ -100,6 +101,13 @@ impl Task for Tick {
             if update(ctx, &account, run, alone).await? || stop.came() {
                 return Ok(());
             }
+        }
+
+        // A repo whose clone isn't there gets it here, for the same reason: no run starts in
+        // half a clone. The runs that wait start after it.
+        repos::Model::clone_missing(&ctx.db, &settings, &mut stop.clone()).await?;
+        if stop.came() {
+            return Ok(());
         }
 
         // One task's runs start together, one in each of its repos. Another task's

@@ -281,6 +281,18 @@ pub fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
+/// What git gets in its environment where nobody is there to answer it: git asks for no
+/// name and no password, and ssh asks nothing either. ssh takes the key of a host that it
+/// sees for the first time, and refuses a host whose key changed.
+#[must_use]
+pub(crate) fn unattended_git() -> [(&'static str, String); 2] {
+    let ssh = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new";
+    [
+        ("GIT_TERMINAL_PROMPT", "0".to_string()),
+        ("GIT_SSH_COMMAND", ssh.to_string()),
+    ]
+}
+
 /// How a run's command ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {

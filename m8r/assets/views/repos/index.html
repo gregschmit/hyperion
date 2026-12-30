@@ -5,18 +5,28 @@
 <p class="muted">The repos that m8r works in. A repo is a clone, at its path, and the project on
   its forge, at its URL. A task runs in repos, and a watchlist item is in the repo whose
   project its own URL names.</p>
-<p class="muted">Add a repo by the path of its clone.{% if can_clone %} If the clone isn't
-  there yet, give the path that it gets and the URL to clone from, as <code>git clone</code>
-  takes it, and choose Clone: m8r opens a terminal that clones it, and adds the repo when the
-  clone is there.{% else %} Clone it first, as the account that m8r runs as.{% endif %} A
-  path is from the repos dir, <a href="/settings"><span class="mono">{{ repos_dir }}</span></a>,
-  unless it starts with <code>/</code> or <code>~</code>: <code>group/project</code>, or
-  <code>/srv/project</code>. Leave the URL blank, and m8r reads it from the clone's
-  <code>origin</code>. A repo with no URL takes no watchlist items.</p>
+{% if can_clone %}
+<p class="muted">Add a repo by its project's URL: m8r clones it at the next tick, as the account
+  that it runs as, over SSH from <code>git@host:group/project.git</code>. So that account's key
+  must be on the forge. The clone goes to the path, and with no path, to the project's own:
+  <code>group/project</code>. To clone from another address, give the path that the clone gets
+  and the URL to clone from, as <code>git clone</code> takes it, and choose Clone: m8r opens a
+  terminal that clones it, and adds the repo when the clone is there.</p>
+<p class="muted">A clone that's there already is a repo by its path: leave the URL blank, and
+  m8r reads it from the clone's <code>origin</code>.</p>
+{% else %}
+<p class="muted">Add a repo by the path of its clone.
+  Clone it first, as the account that m8r runs as. Leave the URL blank, and m8r reads it from
+  the clone's <code>origin</code>.</p>
+{% endif %}
+<p class="muted">A path is from the repos dir,
+  <a href="/settings"><span class="mono">{{ repos_dir }}</span></a>, unless it starts with
+  <code>/</code> or <code>~</code>: <code>group/project</code>, or <code>/srv/project</code>.
+  A repo with no URL takes no watchlist items.</p>
 
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
 <form class="row" method="post" action="/repos">
-  <input type="text" name="path" class="mono" value="{{ form.path }}" placeholder="group/project" aria-label="Path" required>
+  <input type="text" name="path" class="mono" value="{{ form.path }}" placeholder="group/project{% if can_clone %}, or blank{% endif %}" aria-label="Path"{% if not can_clone %} required{% endif %}>
   <input type="text" name="url" value="{{ form.url }}" placeholder="https://git.example.com/group/project, or blank" aria-label="URL">
   <button class="primary">Add</button>
   {% if can_clone %}<button formaction="/terminals/clone">Clone</button>{% endif %}
@@ -26,7 +36,8 @@
   <tr><th>Path</th><th>URL</th><th>Watchlist items</th><th>Tasks</th><th></th></tr>
   {% for repo in repos %}
   <tr>
-    <td><input type="text" name="path" class="mono" value="{{ repo.path }}" form="repo-{{ repo.id }}" aria-label="Path" required></td>
+    <td><input type="text" name="path" class="mono" value="{{ repo.path }}" form="repo-{{ repo.id }}" aria-label="Path" required>{% if repo.missing %}
+      <small>{% if repo.error %}{{ repo.error }}{% elif repo.clones %}Not cloned yet: m8r clones it at the next tick.{% else %}Its clone isn't there.{% endif %}</small>{% endif %}</td>
     <td><input type="text" name="url" value="{{ repo.url }}" form="repo-{{ repo.id }}" placeholder="m8r doesn't know it" aria-label="URL"></td>
     <td class="nowrap" data-label="Watchlist items"><a href="/watchlist?repo_id={{ repo.id }}">{{ repo.items }} {% if repo.items == 1 %}item{% else %}items{% endif %}</a></td>
     <td class="nowrap" data-label="Tasks">{{ repo.tasks }}</td>
