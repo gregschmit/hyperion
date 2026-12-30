@@ -2,7 +2,7 @@
 {% block title %}{{ tool.name }} · Tools · m8r{% endblock title %}
 {% block content %}
 {% include "settings/tabs.html" %}
-<h2 class="mono">{{ tool.name }}</h2>
+<h2>{{ tool.name }}</h2>
 {% if has_problem %}<div class="problem">{{ problem }}</div>{% endif %}
 {% if said %}<div class="accepted"><p>{{ said }}</p></div>{% endif %}
 {% if updating %}<div class="warning" id="updating">An update of the tools, or a command of one

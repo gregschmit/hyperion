@@ -185,7 +185,7 @@ async fn the_tools_page_shows_the_dotfiles_and_each_tool_and_changes_nothing_her
         assert_eq!(res.status_code(), 200);
         let page = words(&res.text());
         for shown in [
-            r#"<h2 class="mono">alpha</h2>"#,
+            "<h2>alpha</h2>",
             r#"<th scope="row">Version</th> <td>alpha 1.2.3</td>"#,
             "m8r runs none of the tool's commands here",
         ] {
