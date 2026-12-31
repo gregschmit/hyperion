@@ -1,0 +1,20 @@
+# The LAN port: a port of the LAN's bridge, lan, which has the router's addresses (see
+# 20-lan.netdev and 20-lan.network). Frames with no tag are the LAN's, and go to the bridge.
+# Tagged ones are the guest networks' (VLANs 20 and 21) and the old rXg's network's (VLAN 10):
+# each VLAN has its own interface on this port (see the .netdev files), and the bridge never
+# gets its frames.
+[Match]
+Name=lan-port
+
+[Network]
+Bridge=lan
+VLAN=guest4
+VLAN=guest6
+VLAN=rxg
+# Like lan (see 20-lan.network): configure it even with no link.
+ConfigureWithoutCarrier=yes
+
+[Link]
+# Don't hold up boot without a LAN link (see 20-lan.network). Boot does wait until the port is
+# configured, and so until its VLANs' interfaces are there.
+RequiredForOnline=no-carrier

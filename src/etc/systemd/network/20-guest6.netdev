@@ -1,4 +1,5 @@
-# The guest network with IPv6: VLAN 21, tagged on lan (see 20-lan.network), named "guest6".
+# The guest network with IPv6: VLAN 21, tagged on the LAN port (see 20-lan-port.network), named
+# "guest6".
 [NetDev]
 Name=guest6
 Kind=vlan

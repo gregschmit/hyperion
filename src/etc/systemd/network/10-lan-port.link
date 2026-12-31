@@ -1,0 +1,10 @@
+# Name the LAN port "lan-port" by its MAC address, so the other configs can refer to it. The
+# router's own LAN interface, "lan", is a bridge that this port is in (see 20-lan.netdev).
+# Renames apply at the next boot.
+[Match]
+MACAddress=9c:6b:00:fc:68:5a
+# Only the NIC itself: the VLANs on it and the bridge share its MAC address.
+Type=ether
+
+[Link]
+Name=lan-port

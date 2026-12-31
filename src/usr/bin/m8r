@@ -39,7 +39,7 @@ IMAGE=localhost/m8r
 # The name that install gives the image that it builds, until a restart makes it $IMAGE.
 NEXT=localhost/m8r:next
 # Where the container's pages listen (see m8r.container).
-PAGES=http://10.51.50.2:5150
+PAGES=http://172.31.0.2:5150
 # The container's account, as the host sees it: uid and gid 1000 there (see m8r.container).
 ACCOUNT=1001000
 DATA=/var/lib/m8r/data
@@ -58,8 +58,6 @@ FOR_PODMAN=/run/m8r-memory.env
 KEEP=14
 # What `restart --if-idle` exits with when a run keeps it from a restart.
 BUSY=3
-# What `restart` exits with when the firewall's unit is down: the container starts once it's up.
-FIREWALL=4
 
 if [ "$(id -u)" -ne 0 ]; then exec sudo "$0" "$@"; fi
 # Some commands here run as the container's account, which the caller's directory may be
@@ -254,14 +252,7 @@ start() {
     # Only this name: with none given, untag takes them all.
     podman untag "$NEXT" "$NEXT"
   fi
-  if ! systemctl restart "$UNIT"; then
-    if systemctl -q is-active nftables.service; then exit 1; fi
-    # The unit starts only while the firewall's unit is up (see m8r.container), and tries
-    # again by itself until it is.
-    echo "m8r: not started, because the firewall isn't up. It starts once the firewall" \
-      "does: at the next boot, or now, with systemctl start nftables" >&2
-    exit $FIREWALL
-  fi
+  systemctl restart "$UNIT" || exit 1
   # systemd calls the container started before m8r is up: its pages say when it is.
   for _ in $(seq 60); do
     if curl --silent --output /dev/null --max-time 2 "$PAGES"; then exit 0; fi
@@ -373,26 +364,6 @@ case "${1:-}" in
       echo "m8r: not all of $HOMES could be deleted. m8r starts with what's left." >&2
     fi
     start --now
-    ;;
-  firewall)
-    # The unit runs this before each start of the container, and with "started" after it
-    # (see m8r.container).
-    state=$(systemctl is-active nftables.service) || true
-    case $state in active | reloading) exit 0 ;; esac
-    if [ "${2:-}" = started ]; then
-      case $state in
-        # The firewall's unit starts: the routing is that unit's to turn on.
-        activating) exit 0 ;;
-        # Podman turned the routing on, maybe after the firewall's unit turned it off.
-        inactive | failed | deactivating) echo 0 >/proc/sys/net/ipv4/ip_forward ;;
-      esac
-      # After a start that fails here, systemd doesn't run the unit's own stop: it waits a
-      # minute and a half, and then ends the container by force.
-      podman stop "$CONTAINER" >/dev/null 2>&1 || true
-    fi
-    echo "m8r starts only while the firewall is up, and nftables.service is not: podman" \
-      "would turn the routing on." >&2
-    exit 1
     ;;
   memory)
     # The unit runs this before each start of the container (see m8r.container). MemoryHigh,

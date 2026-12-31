@@ -34,17 +34,28 @@ Volume=/var/lib/m8r/home:/home
 # A task's times are on the router's clock.
 Timezone=local
 
-# nginx reaches the pages at this address (see nginx/conf.d/m8r.schmit.net.conf). For names,
-# the container asks podman's resolver on the bridge, which asks the router's (see
-# m8r.network).
-Network=m8r.network
-IP=10.51.50.2
+# The container is a host on the LAN: podman plugs it into lan, the LAN's bridge (see
+# /etc/systemd/network/20-lan.netdev). Podman knows that bridge as its network "lan", from
+# /etc/containers/networks/lan.json, a file with no room for a comment. install links that
+# file: podman makes no network itself for a subnet that the router has an interface in.
+#
+# The IPv4 address is set here, outside the pool of the LAN's DHCP (see dnsmasq.d/lan.conf).
+# nginx, the firewall and the m8r command know the container by it (see
+# nginx/conf.d/m8r.schmit.net.conf, /etc/nftables.conf and /usr/bin/m8r). Podman's own DHCP
+# can't get one from the router: it sends its request out by the bridge, and what the bridge
+# sends doesn't come back to the router's DHCP server.
+#
+# The IPv6 address is from the router's advertisements (SLAAC), like any LAN host's. Its last
+# half is from the MAC address, so it stays what it is. The firewall knows the MAC address too.
+Network=lan:ip=172.31.0.2,mac=02:6d:38:72:00:01
+# For names, the router's dnsmasq and the LAN's domain, as DHCP gives them to a LAN host: `nas`
+# resolves, and `nas.home.arpa`.
+DNS=172.31.0.1
+DNSSearch=home.arpa
 # Nothing of the router's /etc/hosts: it says that the router's own name is the loopback
 # address, which in the container is the container. So that name resolves as it does
 # everywhere, to the router.
 PodmanArgs=--hosts-file=none
-# IPv4 only: with no IPv6 address at all, an agent tries none.
-Sysctl=net.ipv6.conf.all.disable_ipv6=1
 # ping works for the account, which has no right to a raw socket.
 Sysctl="net.ipv4.ping_group_range=0 65535"
 
@@ -59,14 +70,6 @@ PodmanArgs=--memory=${M8R_MEMORY}
 StopTimeout=30
 
 [Service]
-# Podman turns the router's routing on when it starts a container. The router leaves that to
-# the firewall's unit, so that it routes nothing while no firewall is loaded (see
-# nftables.service.d/router.conf). So m8r starts only while that unit is up, and tries again
-# until it is. That unit can stop between the check and podman's start, so the check runs
-# again once the container is up, and then also turns the routing off (see `m8r firewall`
-# in /usr/bin/m8r).
-ExecStartPre=/usr/bin/m8r firewall
-ExecStartPost=/usr/bin/m8r firewall started
 # The memory limit of this unit, from m8r's settings, or else a part of the router's memory
 # (see `m8r memory` in /usr/bin/m8r). Past it, the kernel ends something in the container, and
 # not on the router. With no limit set, m8r doesn't start. The command also writes the limit

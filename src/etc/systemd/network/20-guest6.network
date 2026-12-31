@@ -1,7 +1,7 @@
-# Guest network for IPv6 only: VLAN 21 on lan, with a /64 of the ISP's /56 and the router at ::1 in
-# it (like lan; see 20-lan.network). dnsmasq sends the router advertisements that guests configure
-# their addresses from (SLAAC; see dnsmasq.d/guest.conf), nftables.conf lets guests reach the
-# internet but nothing local, and /usr/local/sbin/guest-shaper limits their bandwidth.
+# Guest network for IPv6 only: VLAN 21 on the LAN port, with a /64 of the ISP's /56 and the router
+# at ::1 in it (like lan; see 20-lan.network). dnsmasq sends the router advertisements that guests
+# configure their addresses from (SLAAC; see dnsmasq.d/guest.conf), nftables.conf lets guests reach
+# the internet but nothing local, and /usr/local/sbin/guest-shaper limits their bandwidth.
 [Match]
 Name=guest6
 

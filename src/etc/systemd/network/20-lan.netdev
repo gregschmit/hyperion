@@ -1,0 +1,18 @@
+# The LAN's bridge, named "lan": the router's own interface on the LAN, with its addresses (see
+# 20-lan.network). The LAN port is in it (see 20-lan-port.network), and podman plugs m8r's
+# container into it (see /etc/containers/networks/lan.json). So the container is a host on the
+# LAN, like any device beyond the port.
+[NetDev]
+Name=lan
+Kind=bridge
+# The LAN port's own address (see 10-lan-port.link), which LAN hosts know the router by. With
+# none set, a bridge takes the lowest address of its ports, which changes as a container comes
+# and goes.
+MACAddress=9c:6b:00:fc:68:5a
+
+[Bridge]
+# One port leads to the LAN, so there is no loop to find, and no port waits to forward.
+STP=no
+# Pass all multicast to all ports, like a plain switch: router advertisements, neighbor
+# discovery and mDNS need no querier then.
+MulticastSnooping=no

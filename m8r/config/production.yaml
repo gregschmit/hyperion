@@ -14,7 +14,7 @@ logger:
 server:
   port: <%= get_env(name="PORT", default="5150") %>
   # Loopback: a reverse proxy with TLS goes in front. In its container, m8r listens on every
-  # address (0.0.0.0), and only the host's proxy can reach the container.
+  # address (0.0.0.0), and only the host's proxy can reach the port.
   binding: <%= get_env(name="BINDING", default="127.0.0.1") %>
   # The public URL, e.g. https://m8r.example.com. With https, cookies are Secure.
   host: <%= get_env(name="HOST") %>

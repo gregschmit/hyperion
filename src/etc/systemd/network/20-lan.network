@@ -3,6 +3,9 @@
 # router advertisements that clients configure IPv6 from (SLAAC). There is no DHCPv6 on the LAN:
 # hosts use SLAAC or a static address.
 #
+# lan is a bridge (see 20-lan.netdev). Its ports are the LAN port (see 20-lan-port.network) and
+# the interface of m8r's container.
+#
 # Give hosts that need a fixed public address (e.g. for DNS records) the interface ID ::2 to ::9 in
 # the LAN's /64, with the router as gateway. SLAAC never picks these: its interface IDs are random
 # or come from the MAC address.
@@ -13,11 +16,6 @@ Name=lan
 Address=172.31.0.1/24
 # dnsmasq advertises this router here; never take an address or a route from another one.
 IPv6AcceptRA=no
-# VLANs on lan: the guest networks (20 and 21), and the old rXg's network (10). See the .netdev
-# files.
-VLAN=guest4
-VLAN=guest6
-VLAN=rxg
 # Configure lan even with no link, so boot doesn't wait for one (see RequiredForOnline= below).
 # dnsmasq sends quick router advertisements only for a minute after it starts; if lan gets its
 # link later, restart dnsmasq, or clients may wait up to 10 minutes for IPv6.

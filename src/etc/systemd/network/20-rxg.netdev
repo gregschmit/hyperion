@@ -1,4 +1,4 @@
-# The old rXg's network: VLAN 10, tagged on lan (see 20-lan.network), named "rxg".
+# The old rXg's network: VLAN 10, tagged on the LAN port (see 20-lan-port.network), named "rxg".
 [NetDev]
 Name=rxg
 Kind=vlan

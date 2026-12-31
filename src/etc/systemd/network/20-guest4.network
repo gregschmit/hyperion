@@ -1,5 +1,5 @@
-# Guest network for IPv4 only: VLAN 20 on lan, with 172.31.20.1/24. dnsmasq serves DHCP (see
-# dnsmasq.d/guest.conf), nftables.conf lets guests reach the internet but nothing local, and
+# Guest network for IPv4 only: VLAN 20 on the LAN port, with 172.31.20.1/24. dnsmasq serves DHCP
+# (see dnsmasq.d/guest.conf), nftables.conf lets guests reach the internet but nothing local, and
 # /usr/local/sbin/guest-shaper limits their bandwidth.
 [Match]
 Name=guest4

@@ -1,0 +1,22 @@
+{
+  "name": "lan",
+  "id": "6c616e0000000000000000000000000000000000000000000000000000000001",
+  "driver": "bridge",
+  "network_interface": "lan",
+  "created": "2026-12-31T00:00:00Z",
+  "subnets": [
+    {
+      "subnet": "172.31.0.0/24",
+      "gateway": "172.31.0.1"
+    }
+  ],
+  "ipv6_enabled": false,
+  "internal": false,
+  "dns_enabled": false,
+  "options": {
+    "mode": "unmanaged"
+  },
+  "ipam_options": {
+    "driver": "host-local"
+  }
+}

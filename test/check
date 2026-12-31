@@ -11,10 +11,12 @@
 #   isp6 (up6)---(isp6)        (c2)---(eth0) c2
 #                       switch (c3)---(eth0) c3, a guest on guest4
 #   router (wan)---(rtw)       (c4)---(eth0) c4, a guest on guest6
-#          (lan)---(rtr)       (c5)---(eth0) c5, a guest on guest6
+#     (lan-port)---(rtr)       (c5)---(eth0) c5, a guest on guest6
 #                              (c6)---(eth0) c6, on the rXg's network
-#          (m8r0)---(eth0) m8r, in place of m8r's container
+#     (veth-m8r)---(eth0) m8r, in place of m8r's container
 #
+# lan-port and veth-m8r are the ports of lan, the router's bridge, which has the router's LAN
+# addresses.
 # The ISPs' ports are in VLANs 2 and 3, which reach the router tagged on wan, as wan4 and wan6.
 #
 # Prints a PASS or FAIL line per check, and exits non-zero if any check fails. The fake hosts'
@@ -88,6 +90,13 @@ within() {
 }
 
 ## Plug in the NICs, as they would be at boot.
+
+# Docker's VM has br_netfilter loaded, for Docker's own networks. With it, what a bridge gets
+# passes the inet tables as if the router routed it, which the router's bridge, lan, doesn't
+# work with. The router doesn't load it. Each namespace has its own switch for it.
+for file in /proc/sys/net/bridge/bridge-nf-call-*; do
+  if [ -e "$file" ]; then echo 0 >"$file"; fi
+done
 
 # The router's NICs get their MAC addresses and names from the .link files (the names are
 # checked below). Its namespace is PID 1's; name it.
@@ -169,11 +178,11 @@ sed -n 's/^server=//p' /etc/dnsmasq.d/lan.conf | while read -r server; do
   esac
 done
 
-# The router's two ports, wan and lan. Like the real switch's, each one's port carries the LAN with
-# no tag, and every other VLAN tagged. The switch's end of lan stays down until boot is done, since
-# boot must not wait for a LAN link.
+# The router's two ports, wan and lan-port. Like the real switch's, each one's port carries the LAN
+# with no tag, and every other VLAN tagged. The switch's end of lan-port stays down until boot is
+# done, since boot must not wait for a LAN link.
 ip -n switch link add rtw type veth peer name wan address "$(mac wan)"
-ip -n switch link add rtr type veth peer name lan address "$(mac lan)"
+ip -n switch link add rtr type veth peer name lan-port address "$(mac lan-port)"
 for port in rtw rtr; do
   ip -n switch link set $port master br0
   for vid in 2 3 10 20 21; do
@@ -182,7 +191,7 @@ for port in rtw rtr; do
 done
 ip -n switch link set rtw up
 ip -n switch link set wan netns router
-ip -n switch link set lan netns router
+ip -n switch link set lan-port netns router
 
 # The LAN's six clients. c2 has the MAC address of rXg runner 144 (see lan.conf). c3 is a guest on
 # guest4, c4 and c5 on guest6, and c6 is on the old rXg's network: their ports are in VLANs 20, 21,
@@ -220,7 +229,7 @@ fi
 failed=$(systemctl list-units --failed --plain --no-legend | cut -d' ' -f1 | tr '\n' ' ')
 [ "$state" = running ]
 check $? "systemd booted: $state" || echo "      failed units: $failed"
-for nic in lan guest4 guest6 rxg; do
+for nic in lan lan-port guest4 guest6 rxg; do
   networkctl list --no-legend $nic | grep -q "no-carrier *configured"
   check $? "$nic is configured with no link"
 done
@@ -265,7 +274,7 @@ check $? "systemd-networkd logs no warnings about our .network files" || echo "$
 # MAC address. It keeps the current name if no .link file sets one, so the test NIC is "new", in
 # a namespace of its own.
 ip netns add probe
-for nic in wan lan; do
+for nic in wan lan-port; do
   ip -n probe link add new address "$(mac $nic)" type veth peer name peer
   out=$(ip netns exec probe udevadm test-builtin net_setup_link /sys/class/net/new 2>&1)
   ip -n probe link del new
@@ -306,6 +315,18 @@ check $? "wan itself has no address" || ip -o addr show dev wan | sed 's/^/     
 check $? "wan4 has the static $wan4_ip, with a default route via $wan4_gw"
 [ -n "$wan6_gw" ] && [ -n "$wan6_ip" ]
 check $? "wan6 got a default route via $wan6_gw by RA, and the address $wan6_ip"
+ip -d -o link show lan | grep -q ' bridge ' &&
+  [ "$(cat /sys/class/net/lan/address)" = "$(mac lan-port)" ] &&
+  [ "$(bridge -o link show | grep -c ' master lan ')" = 1 ] &&
+  bridge -o link show dev lan-port | grep -q ' master lan state forwarding '
+check $? "lan is a bridge with the LAN port's MAC address, and lan-port is its one port"
+[ -z "$(ip -o addr show dev lan-port)" ]
+check $? "lan-port itself has no address" || ip -o addr show dev lan-port | sed 's/^/      /'
+for vlan in guest4:20 guest6:21 rxg:10; do
+  ip -d -o link show "${vlan%:*}" |
+    grep -q "${vlan%:*}@lan-port:.* vlan protocol 802.1Q id ${vlan#*:} "
+  check $? "${vlan%:*} is VLAN ${vlan#*:} on lan-port"
+done
 ip -4 -o addr show dev lan | grep -q " 172.31.0.1/24 "
 check $? "lan has 172.31.0.1/24"
 ip -4 -o addr show dev guest4 | grep -q " 172.31.20.1/24 " && [ -z "$(ip -6 addr show dev guest4)" ]
@@ -694,7 +715,7 @@ echo 0 >/proc/sys/net/ipv4/conf/wan/rp_filter
 macs=$(ip netns exec c1 busybox arping -c 3 -w 5 -I eth0 172.31.0.1 2>/dev/null |
   sed -n 's/.* reply from [^ ]* \[\([^]]*\)\].*/\1/p' | sort -u)
 [ -n "$macs" ] && [ "$(echo "$macs" | wc -l)" = 1 ] &&
-  ip -n c1 neigh get 172.31.0.1 dev eth0 | grep -q "lladdr $(mac lan) "
+  ip -n c1 neigh get 172.31.0.1 dev eth0 | grep -q "lladdr $(mac lan-port) "
 check $? "the router answers c1's ARP request from lan alone" || echo "      answers from: $macs"
 # A host that sends to the WAN port's MAC address all the same gets nowhere.
 ip -n c1 neigh replace 172.31.0.1 lladdr "$(mac wan)" dev eth0 nud permanent
@@ -709,38 +730,64 @@ check $? "c1 reaches both again by lan"
 
 ## m8r
 
-# m8r and its agents run in a container, on a bridge of its own, m8r0 (see nftables.conf and
-# containers/systemd/m8r.network). A namespace on a link with that name stands in for it. It may
-# open a connection to anything that the router routes to: the internet (here, example.com, on
-# isp4), the router's own services, the hosts on the router's networks, and another container's
-# bridge. Only the router opens a connection to it, as nginx does to m8r's pages.
+# m8r and its agents run in a container, a host on the LAN: podman plugs its interface into lan,
+# the router's bridge, with the addresses of containers/systemd/m8r.container. A namespace on a
+# port of that bridge stands in for it. It gets its IPv6 address from the router's advertisements,
+# and reaches what a LAN host reaches: the internet (here, example.com, on isp4), the router's own
+# services, the LAN's hosts, and the rXg's network. Only the router opens a connection to its
+# pages, as nginx does (see nftables.conf).
+m8r_ip=$(sed -n 's/^Network=lan:ip=\([^,]*\),mac=.*/\1/p' /etc/containers/systemd/m8r.container)
+m8r_mac=$(sed -n 's/^Network=lan:ip=[^,]*,mac=//p' /etc/containers/systemd/m8r.container)
+m8r_dns=$(sed -n 's/^DNS=//p' /etc/containers/systemd/m8r.container)
+[ -n "$m8r_ip" ] && [ -n "$m8r_mac" ] && [ "$m8r_dns" = 172.31.0.1 ]
+check $? "m8r's unit puts the container on lan, as $m8r_ip ($m8r_mac), with the router for names"
+grep -q "proxy_pass http://$m8r_ip:5150;" /srv/hyperion/src/etc/nginx/conf.d/m8r.schmit.net.conf &&
+  grep -q "^PAGES=http://$m8r_ip:5150$" /srv/hyperion/src/usr/bin/m8r
+check $? "nginx and the m8r command know the container by that address"
+# Podman's own network for lan: it changes nothing on the bridge, and has no resolver.
+net=$(tr -d ' \n' </etc/containers/networks/lan.json)
+for part in '"network_interface":"lan"' '"mode":"unmanaged"' '"dns_enabled":false' \
+  '"subnet":"172.31.0.0/24"' '"gateway":"172.31.0.1"'; do
+  case $net in *"$part"*) ;; *) net="" ;; esac
+done
+[ -n "$net" ]
+check $? "podman's network for the container is the bridge lan as it is, with the LAN's subnet"
 ip netns add m8r
 ip -n m8r link set lo up
-ip -n m8r link add eth0 type veth peer name m8r0 netns router
-ip addr add 10.51.50.1/24 dev m8r0
-ip link set m8r0 up
-ip -n m8r addr add 10.51.50.2/24 dev eth0
+ip -n m8r link add eth0 address "$m8r_mac" type veth peer name veth-m8r netns router
+ip link set veth-m8r master lan up
+ip -n m8r addr add "$m8r_ip/24" dev eth0
 ip -n m8r link set eth0 up
-ip -n m8r route add default via 10.51.50.1
+ip -n m8r route add default via 172.31.0.1
 ip -n isp4 addr add 192.0.2.80/32 dev lo
 for port in 22 80 443; do
   listen isp4 $port isp4
 done
-# m8r's pages, as the container serves them to nginx.
+# m8r's pages, as the container serves them to nginx, and something else that an agent serves.
 listen m8r 5150 pages
-# For names, the container asks podman's resolver at the bridge's address, which asks the
-# router's own (see m8r.network). A second dnsmasq stands in for podman's.
-dnsmasq --conf-file=/dev/null --pid-file=$LOG/m8r-dns.pid --listen-address=10.51.50.1 \
-  --bind-interfaces --no-resolv --server=127.0.0.1 --cache-size=0
+listen m8r 8080 agent
+# The container's global address, written out in full, as socat prints addresses. Nothing can
+# send from it until the check for a duplicate is over.
+m8r_has_ip6() {
+  m8r_ip6=$(ip netns exec m8r cat /proc/net/if_inet6 |
+    awk '$6 == "eth0" && $4 == "00" { print $1 }' | sed 's/..../&:/g; s/:$//')
+  [ -n "$m8r_ip6" ] && [ -n "$(ip -n m8r -6 route show default)" ] &&
+    [ -n "$(ip -n m8r -6 -o addr show dev eth0 scope global -tentative)" ]
+}
+within 10 m8r_has_ip6
+[ -n "$m8r_ip6" ] && ip -6 route show match "$m8r_ip6" dev lan | grep -q "^$lan_net "
+check $? "m8r's container configured $m8r_ip6 by SLAAC, in $lan_net"
+[ "$(bridge -o link show | grep -c ' master lan ')" = 2 ] &&
+  [ "$(cat /sys/class/net/lan/address)" = "$(mac lan-port)" ]
+check $? "with the container's port in it, lan keeps its MAC address"
 sleep 1
 
 for name in example.com client1.home.arpa; do
-  answer=$(ip netns exec m8r dig +short +time=2 +tries=1 @10.51.50.1 $name 2>&1)
+  answer=$(ip netns exec m8r dig +short +time=2 +tries=1 "@$m8r_dns" $name 2>&1)
   case $name in example.com) want=192.0.2.80 ;; *) want=$c1_ip ;; esac
   [ "$answer" = "$want" ]
-  check $? "m8r's container looks up $name through the router's resolver: $answer"
+  check $? "m8r's container looks up $name at the router: $answer"
 done
-kill "$(cat $LOG/m8r-dns.pid)"
 for port in 22 80 443; do
   [ "$(tcp m8r "192.0.2.80:$port")" = isp4 ]
   check $? "m8r's container reaches the internet (example.com) on TCP $port"
@@ -748,10 +795,13 @@ done
 peer=$(tcp m8r 209.173.223.177:7)
 [ "$peer" = "$wan4_ip" ]
 check $? "m8r's container reaches the IPv4 ISP from wan4's address: $peer"
-# The router's own services, at its address on each network (its public one too, where its
-# other sites are), and a LAN host.
-for target in 10.51.50.1:22 10.51.50.1:443 10.51.50.1:5432 172.31.0.1:22 172.31.0.1:6379 \
-  172.31.0.1:11443 "$wan4_ip:80" "$wan4_ip:443"; do
+peer=$(tcp m8r '[2001:db8::1]:7')
+[ "$peer" = "[$m8r_ip6]" ]
+check $? "m8r's container reaches the IPv6 ISP from its own address (no NAT): $peer"
+# The router's own services, at its LAN address and its public one (where its other sites are),
+# and a LAN host.
+for target in 172.31.0.1:22 172.31.0.1:443 172.31.0.1:5432 172.31.0.1:6379 172.31.0.1:11443 \
+  "$wan4_ip:80" "$wan4_ip:443" "[$lan_ip6]:22"; do
   [ "$(tcp m8r "$target")" = router ]
   check $? "m8r's container reaches the router's own service at $target"
 done
@@ -759,7 +809,10 @@ for port in 22 443; do
   [ "$(tcp m8r "$c1_ip:$port")" = c1 ]
   check $? "m8r's container reaches c1, on the LAN, on TCP $port"
 done
-# Another container's bridge, as podman makes one.
+[ "$(tcp m8r "[$c1_ip6]:443")" = c1 ]
+check $? "m8r's container reaches c1 over IPv6"
+# The pages are for the router alone. Another container's bridge, as podman makes one, is one
+# more place that they are closed to.
 ip netns add other
 ip -n other link set lo up
 ip -n other link add eth0 type veth peer name podman1 netns router
@@ -768,31 +821,35 @@ ip link set podman1 up
 ip -n other addr add 10.89.0.2/24 dev eth0
 ip -n other link set eth0 up
 ip -n other route add default via 10.89.0.1
-listen other 80 other
 sleep 1
-[ "$(tcp m8r 10.89.0.2:80)" = other ]
-check $? "m8r's container reaches a container on another bridge on TCP 80"
-[ "$(tcp router 10.51.50.2:5150)" = pages ]
+[ "$(tcp router "$m8r_ip:5150")" = pages ]
 check $? "the router (nginx) reaches m8r's pages in the container on TCP 5150, and gets the answer"
-ip -n isp4 route add 10.51.50.0/24 via "$wan4_ip"
+ip -n isp4 route add "$m8r_ip/32" via "$wan4_ip"
 for c in c1 isp4 other; do
-  [ -z "$(tcp $c 10.51.50.2:5150)" ]
+  [ -z "$(tcp $c "$m8r_ip:5150")" ]
   check $? "$c can't reach m8r's pages in the container"
 done
-# While the container is down, its bridge is gone. What the router sends to it then mustn't go
-# to the internet, where another host can have its address (here, isp4).
-ip link set m8r0 down
-ip -n isp4 addr add 10.51.50.2/32 dev lo
+[ -z "$(tcp c1 "[$m8r_ip6]:5150")" ]
+check $? "c1 can't reach m8r's pages over IPv6"
+[ -z "$(tcp isp6 "[$m8r_ip6]:5150")" ] && [ -z "$(tcp isp6 "[$m8r_ip6]:8080")" ]
+check $? "isp6 can't reach the container over IPv6"
+# All else in the container is open to the LAN, as on any LAN host.
+[ "$(tcp c1 "$m8r_ip:8080")" = agent ] && [ "$(tcp c1 "[$m8r_ip6]:8080")" = agent ]
+check $? "c1 reaches another port of the container, over IPv4 and IPv6"
+# If lan is ever gone, what the router sends to the container would follow the default route to
+# the internet, where another host can have its address (here, isp4). A route by wan4 stands in
+# for that.
+ip -n isp4 addr add "$m8r_ip/32" dev lo
 listen isp4 5150 isp4
+ip route add "$m8r_ip/32" via "$wan4_gw" dev wan4
 sleep 1
-[ -z "$(tcp router 10.51.50.2:5150)" ]
-check $? "with the container down, the router (nginx) sends nothing for it to the internet"
-ip -n isp4 addr del 10.51.50.2/32 dev lo
-ip link set m8r0 up
-ip -n m8r route replace default via 10.51.50.1
+[ -z "$(tcp router "$m8r_ip:5150")" ]
+check $? "the router (nginx) sends nothing for the container to the internet"
+ip route del "$m8r_ip/32" via "$wan4_gw" dev wan4
+ip -n isp4 addr del "$m8r_ip/32" dev lo
 sleep 1
-[ "$(tcp router 10.51.50.2:5150)" = pages ]
-check $? "with the container up again, the router (nginx) reaches m8r's pages"
+[ "$(tcp router "$m8r_ip:5150")" = pages ]
+check $? "by lan again, the router (nginx) reaches m8r's pages"
 
 ## Guest networks
 
@@ -918,11 +975,10 @@ unreachable c3 c1 "$c1_ip"
 unreachable c4 c1 "[$c1_ip6]"
 unreachable c1 c3 "$c3_ip"
 unreachable c1 c4 "[$c4_ip6]"
-# m8r's container (see above) reaches a guest. No guest reaches the container.
-[ "$(tcp m8r "$c3_ip:80")" = c3 ]
-check $? "m8r's container reaches c3, a guest, on TCP 80"
-[ -z "$(tcp c3 10.51.50.2:5150)" ]
-check $? "c3 can't reach m8r's pages in the container"
+# m8r's container (see above) is a LAN host here too.
+unreachable m8r c3 "$c3_ip"
+[ -z "$(tcp c3 "$m8r_ip:5150")" ] && [ -z "$(tcp c3 "$m8r_ip:8080")" ]
+check $? "c3 can't reach m8r's container"
 
 # A guest that sends from a LAN address gets nothing through: the replies would go to the LAN.
 ip -n c3 addr add 172.31.0.99/32 dev eth0
@@ -952,13 +1008,13 @@ peer=$(tcp c1 10.255.0.5:7)
 check $? "c1 reaches c6 on the rXg's network, from its own address (no NAT): $peer"
 [ "$(tcp c6 "$c1_ip:80")" = c1 ]
 check $? "c6 reaches c1"
-# m8r's container reaches the rXg's network too. c6 gets a route back to it here: on the
-# router, podman's own NAT gives what the container sends the router's address on each link.
-ip -n c6 route add 10.51.50.0/24 via 10.255.0.2
+# m8r's container is a LAN host here too, but for its pages.
 peer=$(tcp m8r 10.255.0.5:7)
-[ "$peer" = 10.51.50.2 ]
-check $? "m8r's container reaches c6 on the rXg's network: $peer"
-[ -z "$(tcp c6 10.51.50.2:5150)" ]
+[ "$peer" = "$m8r_ip" ]
+check $? "m8r's container reaches c6 on the rXg's network, from its own address: $peer"
+[ "$(tcp c6 "$m8r_ip:8080")" = agent ]
+check $? "c6 reaches another port of m8r's container"
+[ -z "$(tcp c6 "$m8r_ip:5150")" ]
 check $? "c6 can't reach m8r's pages in the container"
 # The guests and the rXg's network don't reach each other.
 [ -z "$(tcp c3 10.255.0.5:7)" ]

@@ -11,8 +11,9 @@ address in its `.link` file:
 - `wan` carries the uplinks as tagged VLANs: Metronet on VLAN 2 (`wan4`) and Comcast on VLAN 3
   (`wan6`). Put the switch port of each ISP's modem in its VLAN, untagged. The router takes nothing
   that comes in on `wan` with no tag, so the native VLAN of its switch port can stay the LAN.
-- `lan` carries the LAN with no tag, and the guest networks (VLANs 20 and 21) and the old rXg's
-  network (VLAN 10) tagged.
+- `lan-port` carries the LAN with no tag, and the guest networks (VLANs 20 and 21) and the old
+  rXg's network (VLAN 10) tagged. The router's own interface on the LAN, `lan`, is a bridge with
+  this port in it, so that m8r's container can be a host on the LAN too.
 
 `gns` needs sudo. The Debian installer sets that up if you leave the root password empty; if you
 set one, run `su -c 'apt-get install -y sudo && usermod -aG sudo gns'`, and log in again. Then run
@@ -86,8 +87,8 @@ m8r, in `m8r/`, runs coding agents on a schedule to maintain repos, with pages a
 `m8r.schmit.net`. `install` builds its image and starts its container, and it runs nothing until
 it has a task: [m8r/README.md](m8r/README.md) says how to deploy and use it. m8r and its agents
 run in that one container (rootful podman), as an account that is nobody on the host. The
-container reaches all that the router reaches, and only the router (nginx) opens a connection to
-it. The `m8r` command gets you in: `m8r shell`.
+container is a host on the LAN, with IPv4 and IPv6 like any device there, and only the router
+(nginx) reaches m8r's pages in it. The `m8r` command gets you in: `m8r shell`.
 
 ## Testing
 

@@ -219,8 +219,8 @@ install_m8r() {
   base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' "$REPO/m8r/Containerfile" | tail -n 1)
   timeout 60 podman pull --quiet "$base" >/dev/null 2>&1 || true
   # The build's steps use the router's own network. A network of their own would be a
-  # container's, which the firewall keeps from the internet, and podman would turn routing on
-  # to make it. The stage that compiles m8r gets a name of its own: an image with no name
+  # container's bridge, which the firewall routes nothing for, and podman would turn routing
+  # on to make it. The stage that compiles m8r gets a name of its own: an image with no name
   # goes below, and the build's cache with it. The build is $next, and not yet the image
   # that the container starts with: `m8r restart` sees to that, after it copied the database.
   if ! out=$(podman build --network host --target build --tag "$image-build" "$REPO/m8r" 2>&1 &&
@@ -236,6 +236,14 @@ install_m8r() {
   systemctl daemon-reload
   systemctl enable -q --now m8r-backup.timer
 
+  # The container's network is the router's (see m8r.container). A start before the reboot
+  # would be on a network that isn't there yet.
+  if [ -n "$REBOOT" ]; then
+    echo "m8r:         not started again: it starts at the next boot, with the network changes." \
+      "After the reboot, run this script again."
+    return
+  fi
+
   # The container is as new as what is here if it runs this build, and if it started after the
   # last change to its units.
   started=$(podman container inspect --format '{{.State.StartedAt.Unix}}' m8r 2>/dev/null || true)
@@ -244,7 +252,7 @@ install_m8r() {
     "$(podman image inspect --format '{{.Id}}' "$next")" ]; then
     fresh=""
   fi
-  for file in "$REPO"/src/etc/containers/systemd/m8r.*; do
+  for file in "$REPO"/src/etc/containers/systemd/m8r.* "$REPO"/src/etc/containers/networks/*; do
     if [ -n "$fresh" ] && [ "$(stat -c %Y "$file")" -gt "$started" ]; then fresh=""; fi
   done
   if [ -n "$fresh" ]; then
@@ -260,10 +268,6 @@ install_m8r() {
   if [ $status = 3 ]; then
     echo "m8r:         a newer m8r is ready, and a run is in progress. To start it when the" \
       "runs end: m8r restart"
-  elif [ $status = 4 ]; then
-    # The container's unit starts only while the firewall's unit is up (see m8r.container).
-    echo "m8r:         not started, because the firewall isn't up. It starts once the firewall" \
-      "does: at the next boot, or now, with systemctl start nftables"
   elif [ $status != 0 ]; then
     echo "ERROR: m8r's restart failed:" >&2
     echo "$out" >&2

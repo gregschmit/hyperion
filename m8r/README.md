@@ -88,9 +88,8 @@ username and a home, makes m8r's secret, and migrates the database. m8r is then 
 nothing to do: it starts no agent until you give it work. Your part, in this order:
 
 1. Add `m8r.schmit.net` to public DNS.
-2. Load the new site, and the firewall's rules for the container's bridge. The container
-   starts only while the firewall is up. With these rules it reaches the internet and the
-   LAN, and only the router reaches it:
+2. Load the new site, and the firewall's rules for the container. The container is a host
+   on the LAN, and with these rules only the router reaches m8r's pages in it:
 
    ```sh
    sudo nft -c -f /etc/nftables.conf && sudo systemctl reload-or-restart nftables
@@ -1249,7 +1248,7 @@ once, in this order. m8r is down from step 1 to step 6. The pull changes the fil
 firewall and nginx load when they start next, so don't stop half way.
 
 The firewall kept the `m8r` user off the LAN and the router's services. It doesn't keep the
-container off them: an agent now reaches all that the router reaches (see
+container off them: an agent now reaches all that a LAN host reaches (see
 [Security](#security)).
 
 Before you start, `cat /etc/subuid /etc/subgid` must show no range that reaches 1000000 to
@@ -1369,7 +1368,7 @@ printed in place of `the-commit-of-step-2`. `git reflog` shows that commit too, 
 before the pull.
 
 ```sh
-sudo systemctl stop m8r m8r-network m8r-backup.timer
+sudo systemctl stop m8r m8r-backup.timer
 sudo podman rmi --ignore localhost/m8r localhost/m8r:next &&
   git checkout the-commit-of-step-2 &&
   sudo sh -ec '
@@ -1674,6 +1673,42 @@ the file: `sudo rm /etc/default/m8r`. What its lines said:
   as its one line. If you don't, m8r makes a new secret, and every session, share link and
   connection ends.
 
+### The container on the LAN
+
+The container was on a bridge of its own, `m8r0`, at `10.51.50.2`, with IPv4 only. It is now
+a host on the LAN, at `172.31.0.2`, with an IPv6 address from the router's advertisements
+(see [On hyperion](#on-hyperion)). For that, the router's `lan` becomes a bridge, and the
+LAN port gets a new name, `lan-port`. Both happen at a reboot, so the whole network is down
+for as long as the router takes to boot. Do it while no run is in progress
+(`m8r task runs`), in this order:
+
+1. `git pull && sudo ./install`, and answer `y` when it offers the reboot. `install` builds
+   the image, and doesn't start the container again: the network that its unit names comes
+   with the reboot. The pull changes the files that the firewall and nginx load when they
+   start next, so reboot soon after it.
+2. After the reboot, run `sudo ./install` again. It starts the container with the new image.
+3. Check it: `networkctl` shows `lan` as a bridge and `lan-port` in it, a LAN device gets
+   an address and reaches the internet over IPv4 and IPv6, and `m8r shell` gives you a shell
+   where `ip addr` shows `172.31.0.2` and an address of the LAN's IPv6 prefix.
+4. Remove the network that podman made for the bridge of before:
+   `sudo podman network rm m8r`.
+
+What changes with it:
+
+- **The agents have IPv6,** and a name of the LAN resolves with no domain: `nas`.
+- **What the container sends to a device comes from its own address,** `172.31.0.2`, and
+  no longer from the router's. A device that let the router's address in must let that one
+  in.
+- **The container reaches what a LAN host reaches.** So it no longer reaches a guest
+  network, or another container's bridge.
+- **The LAN reaches the container,** but for m8r's pages: a server that an agent starts
+  there is open to the LAN and to the rXg's network (see [Security](#security)).
+- **The container starts with no firewall too.** Podman no longer turns the router's routing
+  on for it, so the unit doesn't wait for `nftables.service`, `m8r firewall` is gone, and
+  `m8r restart` no longer exits with 4.
+- **`10.51.50.1` is no address of the router now.** In the container, `172.31.0.1`,
+  `hyperion.home.arpa` and `host.containers.internal` are.
+
 ### Every update
 
 As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` builds the new image.
@@ -1762,21 +1797,30 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   and clones the repos (see [Tools](#tools)). Then sign the tools in, with **Auth** on the
   Tools page. `m8r refresh` asks first, and waits for the runs as `m8r restart` does. `--yes`
   doesn't ask, and `--now` doesn't wait.
-- **The network.** The container is on a bridge of its own, `m8r0`, at `10.51.50.2`, with
-  IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
-  bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
-  full name: `nas.home.arpa`, and not `nas`.
+- **The network.** The container is a host on the LAN. The router's own interface there,
+  `lan`, is a bridge ([20-lan.netdev](../src/etc/systemd/network/20-lan.netdev)) with the
+  LAN port in it, and podman plugs the container in as one more port. Podman knows the
+  bridge as its network `lan`, from
+  [lan.json](../src/etc/containers/networks/lan.json): it takes the bridge as it is, and
+  adds no address, no rule and no resolver. The container has `172.31.0.2`, which
+  [m8r.container](../src/etc/containers/systemd/m8r.container) sets, outside the pool of
+  the LAN's DHCP. It is no DHCP client: podman's DHCP sends its request out by the bridge,
+  where a server on the router itself never gets it. Its IPv6 address is from the router's
+  advertisements (SLAAC), like any LAN device's, and ends in `6d:38ff:fe72:1`, from the MAC
+  address that the same file sets. For names it asks the router's dnsmasq, with the LAN's
+  domain: `nas` resolves, and `nas.home.arpa`.
 - **The router from the container.** The router's names are what they are everywhere, with
   no answer of the router's own in place of public DNS: `schmit.net` and
   `hyperion.schmit.net` resolve to the WAN address. That address is the router's own, so a
   connection to it arrives there, and nothing translates it. The container's `/etc/hosts`
   has nothing of the router's (see [m8r.container](../src/etc/containers/systemd/m8r.container)).
-  `10.51.50.1` and `host.containers.internal` are the router too. m8r's public key is in
+  `172.31.0.1`, `hyperion.home.arpa` and `host.containers.internal` are the router too.
+  m8r's public key is in
   `/home/gns/.ssh/authorized_keys`, so `ssh gns@schmit.net` gives an agent a shell on the
   router, with `sudo` (see [Security](#security)). `install` doesn't write that line: for a
   new key pair, or on a new box, add the SSH public key of the Settings page by hand.
 - **nginx** serves `m8r.schmit.net` with a Let's Encrypt certificate, and passes requests to
-  the container at `10.51.50.2:5150`. It keeps requests that carry a share link's token out
+  the container at `172.31.0.2:5150`. It keeps requests that carry a share link's token out
   of its log, and tells m8r the caller's address (`X-Forwarded-For`). It limits how often one
   address starts a passkey's sign-in or sends a sign-in code. It passes a WebSocket on, and
   it leaves a connection on which m8r says nothing open for a day. The name and its
@@ -1784,25 +1828,26 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   [the site's file](../src/etc/nginx/conf.d/m8r.schmit.net.conf) by themselves: after a
   change of the FQDN on the Settings page, change them there by hand, and add the name to
   public DNS.
-- **The firewall** knows the container by its bridge. The rules are in
-  [nftables.conf](../src/etc/nftables.conf), and `test/check` proves them:
+- **The firewall** knows the container by its IPv4 address and its MAC address. The rules
+  are in [nftables.conf](../src/etc/nftables.conf), and `test/check` proves them:
 
   | | |
   | :-- | :-- |
-  | From the container | Anything that the router routes to: the internet, the LAN, the guest
-  networks, the rXg's network, another container's bridge, and the router's own services (its DNS, its sites, SSH) |
-  | To the container | Only the router opens a connection to it, as nginx does: any process on
-  the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
-  | To the container's address while it's down | Nothing leaves the router, and the request
-  fails at once. nginx holds to that with no firewall loaded too: it sends from the bridge's address, which is gone with the bridge |
+  | From the container | What a LAN host reaches, over IPv4 and IPv6: the internet, the LAN, the rXg's network, and the router's own services (its DNS, its sites, SSH). Not a guest network, and not another container's bridge |
+  | To m8r's pages (TCP 5150) | Only the router opens a connection, as nginx does: any process on the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
+  | To the container's other ports | The LAN and the rXg's network, as to any LAN host. Nothing on the internet or a guest network |
+  | To the container's address if `lan` is gone | Nothing leaves the router, and the request fails at once. nginx holds to that with no firewall loaded too: it sends from the router's address on `lan`, which is gone with `lan` |
 
-  The container starts only while the firewall's unit (`nftables.service`) is up. Podman
-  turns the router's routing on when it starts a container, and the router routes nothing
-  while no firewall is loaded. A restart or a reload of the firewall leaves the container
-  alone, and a run in progress with it. While that unit is down, a container that runs goes
-  on, and reaches nothing past the router. Podman has rules of its own for the container's
-  network, in a table of its own, which a load of `nftables.conf` leaves alone. After
-  `nft flush ruleset`, `m8r restart` makes them again.
+  A LAN host reaches the container through the bridge, where the router routes nothing. So
+  the pages have two rules: one in a table for the bridge, and one for what the router
+  routes. The kernel module `br_netfilter`, which Docker loads, must stay off the router:
+  with it, what the bridge gets passes the other chains too, and they drop it.
+
+  Podman changes nothing on the router for the container: no rule, no routing and no
+  address. So the container starts with or without the firewall's unit
+  (`nftables.service`), and a restart or a reload of the firewall leaves it alone, and a
+  run in progress with it. While that unit is down, the router routes nothing, and the
+  container reaches the LAN and the router only.
 - **Copies of the database.** `m8r-backup.timer` copies the database each day to
   `/var/lib/m8r/backup`, which the container doesn't get: no agent can change a copy.
   `m8r restart`, which `install` runs, adds a copy before the container starts with a new
@@ -1826,12 +1871,12 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - `m8r shell` is a shell as the account, to see what an agent sees. `m8r shell root` is one
   as the container's root, to look at the system. What root changes outside `/data` and
   `/home` is gone at the next start.
-- **The container doesn't start.** `m8r logs` says why. "m8r starts only while the firewall
-  is up": start the firewall, with `sudo systemctl start nftables`, and m8r starts within
-  seconds. "/data isn't the account's to write": on the host, `/var/lib/m8r/data` must be uid
-  and gid 1001000's, and so must the account's home and all in it. "there's no database": an
-  m8r that had a database doesn't start without it, so that it doesn't start with nothing. Go
-  back to a copy, as below.
+- **The container doesn't start.** `m8r logs` says why. "the bridge must already exist on
+  the host": the router's `lan` isn't there as a bridge, and `networkctl status lan` says
+  more. Once `lan` is there, m8r starts within seconds. "/data isn't the account's to
+  write": on the host, `/var/lib/m8r/data` must be uid and gid 1001000's, and so must the
+  account's home and all in it. "there's no database": an m8r that had a database doesn't
+  start without it, so that it doesn't start with nothing. Go back to a copy, as below.
 - **The FQDN is wrong,** so m8r's address is a name that nginx doesn't serve. A session from
   before the change still opens Settings at the name that nginx serves: put the FQDN right
   there. With no session, run `m8r code` and type the code on the sign-in page at that name:
@@ -1893,15 +1938,18 @@ reaches the LAN and the router's own services, Redis among them.
   The line has no `from=`: the key opens the router from the internet too, for whoever has
   m8r's private key (see **m8r's SSH key is in its database** below). To take the access
   away, remove the line.
-- **The network doesn't keep the account in.** The container opens a connection to
-  anything that the router reaches: the internet, every device on the LAN and the guest
-  networks, the rXg's network, and the router's own services (SSH, Postgres, Redis, the
-  UniFi controller). What it sends to a device comes from the router's own address. So an
-  agent that an issue has turned is on your LAN, and only a service's own login keeps it
-  out. The router's Redis has none (see [redis.conf](../src/etc/redis/redis.conf)): such an
-  agent reads and changes all that is in it, and can fill the router's memory through it.
-  The container reaches nothing over IPv6: it has no IPv6 address. Nothing but the router
-  opens a connection to the container.
+- **The network doesn't keep the account in.** The container is a host on the LAN. It
+  opens a connection to anything that a LAN host reaches, over IPv4 and IPv6: the internet,
+  every device on the LAN, the rXg's network, and the router's own services (SSH, Postgres,
+  Redis, the UniFi controller). So an agent that an issue has turned is on your LAN, and
+  only a service's own login keeps it out. The router's Redis has none (see
+  [redis.conf](../src/etc/redis/redis.conf)): such an agent reads and changes all that is
+  in it, and can fill the router's memory through it.
+- **The LAN reaches the container, but for m8r's pages.** Only the router opens a
+  connection to the pages (TCP 5150). Every other port is open to the LAN and to the rXg's
+  network, as on any LAN host: what an agent serves in the container, with a dev server or
+  a debug port, any device there can use. Nothing on the internet or a guest network
+  reaches the container.
 - **The memory limit protects the router from an accident,** and is no boundary against an
   agent. At the limit, the kernel ends a process in the container, and not one of the
   router's, as long as the limit leaves the router the memory that it needs (see
@@ -1960,7 +2008,7 @@ reaches the LAN and the router's own services, Redis among them.
   is the most. The counts are in m8r's memory. A restart forgets them, and so gives 50 more
   tries at most. A wrong try ends no code. The address is the last one in `X-Forwarded-For`,
   which nginx writes: what a caller puts in that header comes before it, and counts for
-  nothing. Only the router reaches the container, so nginx's word is what m8r gets. What
+  nothing. Only the router reaches m8r's pages, so nginx's word is what m8r gets. What
   doesn't come through nginx can say any address: a program on the router, or an agent in
   the container. For those only the 50 hold.
 - **A stranger can keep the sign-in codes out.** Whoever sends wrong codes from 10 addresses
@@ -2087,9 +2135,10 @@ reaches the LAN and the router's own services, Redis among them.
   where its other sites are, is the public internet to it. The container reaches the router
   and the LAN, so nothing behind m8r's check stops such a request: m8r starts a TLS
   connection there, and sends its one `GET` if it gets a public authority's certificate for
-  the name. A device of the LAN with a public IPv6 address would be the public internet to
-  the check too, but the container has no IPv6. Only the signed-in browser sees why a read
-  failed. A client with no connection is forgotten a day after m8r last read its document.
+  the name. A device of the LAN with a public IPv6 address is the public internet to the
+  check too, and the container reaches it the same way. Only the signed-in browser sees why
+  a read failed. A client with no connection is forgotten a day after m8r last read its
+  document.
 - **The git items are text from outside.** An agent or Duet can write an item's note, and
   the note goes into the next prompts. A token or a connection for `git_items` can do that
   and no more.
