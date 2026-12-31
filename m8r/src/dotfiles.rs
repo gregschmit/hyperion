@@ -755,6 +755,13 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
     }
     errors::Model::clear(db, errors::FILE).await?;
     declare(db, &file.tasks).await?;
+    // Before the install that m8r runs by itself, the check would only say that nothing
+    // is there. The install ends with a check (see `set_up`).
+    let installed = checkout.dir.join(".git").join(INSTALLED).exists();
+    let tried = mark(settings, "install").exists();
+    if settings.managed && file.install.is_some() && !installed && !tried {
+        return Ok(());
+    }
     check(db, account, &file, all).await
 }
 
@@ -1088,7 +1095,9 @@ pub async fn set_up(
     let Some(why) = why else {
         tracing::info!(from = source, "m8r ran the install of the dotfiles repo");
         drop_mark(settings, "install");
-        return Ok(errors::Model::clear(db, errors::INSTALL).await?);
+        errors::Model::clear(db, errors::INSTALL).await?;
+        // The tools are there now, so this is the first check that can pass.
+        return check(db, account, &file, true).await;
     };
     tracing::warn!(
         from = source,
@@ -1096,6 +1105,8 @@ pub async fn set_up(
         "The install of the dotfiles repo failed"
     );
     set_mark(settings, "install", &source)?;
+    // What the install did get done may be enough for the tools.
+    check(db, account, &file, true).await?;
     let problem = format!(
         "The install command of the dotfiles repo failed: {}. m8r pulls the repo and tries \
          again in {} minutes. To run it now, open Tools, and choose Install.",

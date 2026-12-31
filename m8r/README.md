@@ -725,9 +725,10 @@ tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
   that needs it, in the account that the agents run as. Most tools print an address to open
   in another tab of your browser, and a code to type there or to paste back. m8r keeps
   nothing of a sign-in: no token and no host.
-- **`auth_check`** says whether the tools are signed in. m8r runs it every 10 minutes, and
-  after each command that a terminal of the Tools page ran. **Auth check** runs it now. It
-  gets 60 seconds. One that fails is the error `auth`, with the end of what it printed, until
+- **`auth_check`** says whether the tools are signed in. m8r runs it every 10 minutes, after
+  the `install` that it ran by itself, and after each command that a terminal of the Tools
+  page ran. Before that `install`, there's nothing to check, and m8r checks nothing.
+  **Auth check** runs it now. It gets 60 seconds. One that fails is the error `auth`, with the end of what it printed, until
   one passes. The page shows all of what the last one printed.
 - **With nobody there,** a command has no terminal and nothing to read: one that asks a
   question fails, git asks for no password, and ssh takes the key of a host that it sees for

@@ -490,6 +490,64 @@ async fn m8r_clones_the_dotfiles_repo_and_runs_its_install_once() {
 
 #[tokio::test]
 #[serial]
+async fn the_sign_ins_are_checked_after_the_install_and_not_before() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let sandbox = Sandbox::new("dotfiles-check-after-install");
+    let origin = Origin::new(&sandbox);
+    // The check needs what the install brings, as `dotfiles auth check` needs `dotfiles`.
+    origin.say(&file(
+        &sandbox,
+        "install = \"touch {at}/tools\"\n\
+         auth_check = \"echo check >> {at}/checks; test -e {at}/tools\"\n",
+    ));
+    settle(db, &origin.source(), &sandbox.path("git")).await;
+    let checkout = sandbox.path("git/dotfiles");
+    origin.clone_to(&checkout);
+    let account = account(&sandbox, &boot.app_context, true);
+
+    // A tick looks first. The install is still to come, so there's nothing to check yet,
+    // whoever asks.
+    look(db, &account, false).await;
+    look(db, &account, true).await;
+    assert_eq!(read(&sandbox, "marks/checks"), "");
+    assert_eq!(Check::read(&account.settings), None);
+    assert_eq!(open(db).await, []);
+
+    // The install ends with a check, which passes.
+    set_up(db, &account).await;
+    assert_eq!(read(&sandbox, "marks/checks"), "check\n");
+    assert!(Check::read(&account.settings).unwrap().passed());
+    assert_eq!(open(db).await, []);
+    // From then on a look checks, as often as it does.
+    look(db, &account, true).await;
+    assert_eq!(read(&sandbox, "marks/checks"), "check\ncheck\n");
+
+    // Where the account isn't m8r's, nothing is to come: a look checks at once.
+    fs::remove_file(checkout.join(".git/m8r-installed")).unwrap();
+    let unmanaged = self::account(&sandbox, &boot.app_context, false);
+    look(db, &unmanaged, true).await;
+    assert_eq!(read(&sandbox, "marks/checks").lines().count(), 3);
+
+    // An install that fails ends with a check too: what it got done may be enough.
+    origin.say(&file(
+        &sandbox,
+        "install = \"exit 3\"\nauth_check = \"echo check >> {at}/checks\"\n",
+    ));
+    fs::remove_dir_all(&checkout).unwrap();
+    set_up(db, &account).await;
+    assert_eq!(read(&sandbox, "marks/checks").lines().count(), 4);
+    assert!(message(db, errors::INSTALL)
+        .await
+        .contains("exited with status 3"));
+    assert_eq!(message(db, errors::AUTH).await, "");
+    // And a look checks from then on, while m8r waits to try the install again.
+    look(db, &account, true).await;
+    assert_eq!(read(&sandbox, "marks/checks").lines().count(), 5);
+}
+
+#[tokio::test]
+#[serial]
 async fn a_fresh_checkout_moves_to_the_repos_dir_that_its_file_says() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
@@ -986,11 +1044,13 @@ async fn m8r_runs_nothing_from_what_is_at_the_checkouts_place_and_isnt_the_check
     assert_eq!((state.dir, state.cloned), (Err(why), false));
     assert_eq!(state.file, None);
 
-    // The settings name the clone's repo again, and a look takes the error back.
+    // The settings name the clone's repo again, and a look takes the error back. Then
+    // m8r runs what the file says.
     settle(db, &source, &repos_dir).await;
     look(db, &account, true).await;
     assert_eq!(open(db).await, []);
-    assert_eq!(read(&sandbox, "marks/ran"), "check\n");
+    set_up(db, &account).await;
+    assert_eq!(read(&sandbox, "marks/ran"), "install\ncheck\n");
 
     // A directory that's no clone is the same.
     fs::remove_dir_all(checkout.join(".git")).unwrap();
@@ -998,7 +1058,7 @@ async fn m8r_runs_nothing_from_what_is_at_the_checkouts_place_and_isnt_the_check
     set_up(db, &account).await;
     let why = message(db, errors::DOTFILES).await;
     assert!(why.contains("is no clone of a repo"), "{why}");
-    assert_eq!(read(&sandbox, "marks/ran"), "check\n");
+    assert_eq!(read(&sandbox, "marks/ran"), "install\ncheck\n");
 }
 
 #[tokio::test]
