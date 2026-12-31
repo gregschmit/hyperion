@@ -407,8 +407,9 @@ body:has(.terminal-screen) main { display: flex; flex: 1; flex-direction: column
 
 /* The box that starts a session, and the one for a reply: a prompt, and its button under it,
    at the right. A phone zooms in on a field whose text is smaller than 16px, so this one's
-   isn't. */
-form.start textarea, form.reply textarea { font: 16px/1.4 system-ui, sans-serif; }
+   isn't. The box grows with its text (see agent_sessions/enter.html), up to half the window,
+   so nobody drags its corner. */
+form.start textarea, form.reply textarea { font: 16px/1.4 system-ui, sans-serif; max-height: 50vh; resize: none; }
 form.start .buttons, form.reply .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: flex-end; margin: 0.4rem 0 0; }
 form.start .buttons label { margin-right: auto; }
 form.start .buttons select { max-width: 100%; }

@@ -10,6 +10,19 @@
         event.preventDefault();
         box.form.requestSubmit();
       });
+      // The box is as tall as its text, and never shorter than its rows. The style sheet
+      // says how tall it gets at most: past that, the text scrolls.
+      const fit = () => {
+        box.style.height = 'auto';
+        // A box that isn't shown has no height to measure.
+        if (!box.scrollHeight) return;
+        const borders = box.offsetHeight - box.clientHeight;
+        box.style.height = `${box.scrollHeight + borders}px`;
+      };
+      box.addEventListener('input', fit);
+      // A browser puts the text back when someone comes back to the page.
+      window.addEventListener('pageshow', fit);
+      fit();
     }
   }
 </script>
