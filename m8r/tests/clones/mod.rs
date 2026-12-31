@@ -15,9 +15,8 @@ use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
     models::{
-        errors,
+        agent_task_runs, errors,
         repos::{self, clone_address, clone_by_hand, Params},
-        runs,
     },
     settings::Settings,
 };
@@ -165,7 +164,7 @@ async fn a_tick_clones_a_repo_that_has_no_clone_and_its_run_starts_in_it() {
     let errors = errors::Model::list(db, 100).await.unwrap();
     let of_repo = errors::repo("group/project");
     assert!(!errors.iter().any(|error| error.subject == of_repo));
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(
         (run.status.as_str(), run.output.as_str()),
         ("done", "a repo\n"),

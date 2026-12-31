@@ -4,8 +4,8 @@ use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
     models::{
-        errors, repos, runs, sessions, settings as record, sign_in_codes, task_repos, tasks,
-        watchlist_items,
+        agent_task_repos, agent_task_runs, agent_tasks, errors, git_items, repos, sessions,
+        settings as record, sign_in_codes,
     },
     settings::Settings,
 };
@@ -32,15 +32,14 @@ async fn tick(ctx: &AppContext) {
 
 /// Queue a run of a new task in the sandbox's repo: the agent's command, with `prompt`.
 /// The first one is called `triage`, and each later one has a name of its own.
-async fn queue(ctx: &AppContext, sandbox: &Sandbox, prompt: &str) -> runs::Model {
-    let made = tasks::Entity::find().count(&ctx.db).await.unwrap();
+async fn queue(ctx: &AppContext, sandbox: &Sandbox, prompt: &str) -> agent_task_runs::Model {
+    let made = agent_tasks::Entity::find().count(&ctx.db).await.unwrap();
     let name = match made {
         0 => "triage".to_string(),
         made => format!("triage {}", made + 1),
     };
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name,
-        command: Settings::from_context(ctx).unwrap().agent,
         ..task_params(&sandbox.repo(), prompt)
     };
     let task = task(ctx, &params).await;
@@ -71,7 +70,7 @@ exit "${1:-0}"
 async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-run");
-    // The forges say that everything on the watchlist is open.
+    // The forges say that each of the git items is open.
     sandbox.tool("gh", r#"echo '{"title": "An open one", "state": "open"}'"#);
     sandbox.tool(
         "glab",
@@ -91,12 +90,12 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     watch(&ctx, "https://git.example.com/g/p/-/merge_requests/3").await;
     // A review of the PRs/MRs: the task's category says which of its repo's items its
     // prompt gets.
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name: "review".to_string(),
         category: REQUESTS.to_string(),
         ..task_params(
             &sandbox.repo(),
-            "{{ m8r_prompt }}\n\nReview these:\n{{ watchlist }}",
+            "{{ m8r_prompt }}\n\nReview these:\n{{ git_items }}",
         )
     };
     let reviews = task(&ctx, &params).await;
@@ -106,7 +105,7 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
 
     tick(&ctx).await;
 
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert!(run.started_at.is_some() && run.finished_at.is_some());
     // `cat` prints its input back. A time started the run, so it has no prompt of its own.
@@ -130,7 +129,10 @@ async fn a_tick_runs_the_oldest_queued_run_with_its_compiled_prompt() {
     assert!(!printed.exists());
     // One task for each tick: the next one's run waits for the next tick.
     assert_eq!(
-        runs::Model::find(&ctx.db, later.id).await.unwrap().status,
+        agent_task_runs::Model::find(&ctx.db, later.id)
+            .await
+            .unwrap()
+            .status,
         "queued"
     );
     assert!(errors(&ctx).await.is_empty());
@@ -147,7 +149,7 @@ async fn a_run_keeps_what_its_command_printed_when_the_command_fails() {
 
     tick(&ctx).await;
 
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "failed");
     assert_eq!(run.error, "the command exited with status 3");
     // What it printed, stdout and stderr together. It ran in the repo.
@@ -155,7 +157,7 @@ async fn a_run_keeps_what_its_command_printed_when_the_command_fails() {
     assert_eq!(run.output, format!("working in {}\ndone\n", repo.display()));
 }
 
-/// An agent that keeps the watchlist as m8r's prompt says, with the prompt's own commands: it
+/// An agent that keeps the git items as m8r's prompt says, with the prompt's own commands: it
 /// takes each one from its prompt, puts in what the prompt leaves open, and runs it. Then it
 /// tries what its token doesn't cover, and leaves the token for the test.
 const KEEPER: &str = r#"
@@ -163,7 +165,7 @@ prompt=$(cat)
 # The prompt's command that has `$1` in it: a command is one line.
 given() { printf '%s\n' "$prompt" | grep -- "$1"; }
 
-echo "listed: $(eval "$(given 'api/watchlist_items?repo_id=')")"
+echo "listed: $(eval "$(given 'api/git_items?repo_id=')")"
 # The PR of item 1 merged, and the review of item 2 is done.
 eval "$(given '-X DELETE' | sed 's/NUMBER/1/')" > /dev/null
 eval "$(given '-X PATCH' | sed 's/NUMBER/2/')" > /dev/null
@@ -173,15 +175,15 @@ added() { printf '%s\n' "$add" | sed -e "s|\"URL\"|\"$1\"|"; }
 eval "$(added https://github.com/o/r/pull/9)" > /dev/null
 echo "elsewhere: $(eval "$(added https://github.com/o/unknown/pull/1)")"
 
-echo "tasks: $(curl -sS -o /dev/null -w '%{http_code}' "$M8R_URL/api/tasks" -H "Authorization: Bearer $M8R_TOKEN")"
+echo "tasks: $(curl -sS -o /dev/null -w '%{http_code}' "$M8R_URL/api/agent_tasks" -H "Authorization: Bearer $M8R_TOKEN")"
 printf '%s %s' "$M8R_URL" "$M8R_TOKEN" > left-by-the-run
 "#;
 
 #[tokio::test]
 #[serial]
-async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
+async fn a_runs_agent_keeps_the_git_items_with_the_commands_of_m8rs_prompt() {
     let boot = boot_test::<App>().await.unwrap();
-    let sandbox = Sandbox::new("tick-watchlist-api");
+    let sandbox = Sandbox::new("tick-git-items-api");
     sandbox.tool("keeper", KEEPER);
     // The pages are up, where the run's environment says.
     sandbox.serve(boot.router.clone().unwrap());
@@ -189,21 +191,21 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     // The run's repo has two PRs, and another repo has an MR.
     repo(&ctx, &sandbox.repo(), "https://github.com/o/r").await;
     let merged = watch(&ctx, "https://github.com/o/r/pull/1").await;
-    let review = watchlist_items::Params {
+    let review = git_items::Params {
         url: "https://github.com/o/r/pull/2".to_string(),
-        changes: watchlist_items::Changes {
+        changes: git_items::Changes {
             action: Some("review".to_string()),
-            ..watchlist_items::Changes::default()
+            ..git_items::Changes::default()
         },
     };
-    watchlist_items::Model::create(&ctx.db, &review)
+    git_items::Model::create(&ctx.db, &review)
         .await
         .unwrap()
         .unwrap();
     let other = watch(&ctx, "https://git.example.com/g/p/-/merge_requests/3").await;
-    let params = tasks::Params {
-        command: "keeper".into(),
-        category: tasks::Items::All.as_str().into(),
+    let params = agent_tasks::Params {
+        agent_id: support::agent_that_runs(&ctx.db, "keeper").await.id,
+        category: agent_tasks::Items::All.as_str().into(),
         ..task_params(&sandbox.repo(), "{{ m8r_prompt }}")
     };
     let keeper = task(&ctx, &params).await;
@@ -211,7 +213,7 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
 
     tick(&ctx).await;
 
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{} {}", run.error, run.output);
     // It read the list of its own repo: the pending review first, and no other repo's.
     assert!(
@@ -236,13 +238,12 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     assert!(!run.input.contains("http://127.0.0.1"), "{}", run.input);
     assert!(!run.input.contains("eyJ"), "{}", run.input);
 
-    let mut left: Vec<_> =
-        watchlist_items::Model::list(&ctx.db, watchlist_items::Filter::default())
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|(item, repo)| (item.url, item.action, item.note, repo.url))
-            .collect();
+    let mut left: Vec<_> = git_items::Model::list(&ctx.db, git_items::Filter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(item, repo)| (item.url, item.action, item.note, repo.url))
+        .collect();
     // The path of the temporary clone sorts differently on different hosts.
     left.sort();
     assert!(!left.iter().any(|item| item.0 == merged.url));
@@ -279,7 +280,7 @@ async fn a_runs_agent_keeps_the_watchlist_with_the_commands_of_m8rs_prompt() {
     // Not std's Command: the test's own thread serves the pages.
     let status = tokio::process::Command::new("curl")
         .args(["-sS", "-o", "/dev/null", "-w", "%{http_code}"])
-        .args([&format!("{url}/api/watchlist_items"), "-H"])
+        .args([&format!("{url}/api/git_items"), "-H"])
         .arg(format!("Authorization: Bearer {token}"))
         .output()
         .await
@@ -308,7 +309,7 @@ async fn the_report_of_an_agent_that_prints_a_stream_is_its_answer() {
 
     tick(&ctx).await;
 
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     // Not the lines of JSON: what `claude -p` prints alone.
     assert_eq!(run.output, "## Review\n\nLooks **good**.");
@@ -317,7 +318,7 @@ async fn the_report_of_an_agent_that_prints_a_stream_is_its_answer() {
     let ctx = sandbox.context(&boot.app_context, "streamer cut");
     let run = queue(&ctx, &sandbox, "Review it.").await;
     tick(&ctx).await;
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(
         (run.status.as_str(), run.error.as_str()),
         ("failed", "the command exited with status 3")
@@ -331,24 +332,13 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-cannot-start");
     let ctx = sandbox.context(&boot.app_context, "cat");
-    let failed = |ctx: AppContext, run: runs::Model| async move {
+    let failed = |ctx: AppContext, run: agent_task_runs::Model| async move {
         tick(&ctx).await;
-        let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+        let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
         assert_eq!(run.status, "failed");
         assert!(run.started_at.is_none());
         run.error
     };
-
-    // The run waits with no task: "Remove" takes a task's queued runs with it, so the task's
-    // row went another way.
-    let run = queue(&ctx, &sandbox, "Triage.").await;
-    let mut alone = run.clone().into_active_model();
-    alone.task_id = Set(None);
-    alone.update(&ctx.db).await.unwrap();
-    assert_eq!(
-        failed(ctx.clone(), run).await,
-        "The run's task was removed before the run started."
-    );
 
     // The clone is gone.
     let run = support::queue(&ctx.db, "gone clone", "/no/such/clone", "cat").await;
@@ -370,7 +360,7 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
     // The prompt doesn't compile. m8r checks one when it saves it, so this one came another
     // way.
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    let found = tasks::Model::find(&ctx.db, run.task_id.unwrap()).await;
+    let found = agent_tasks::Model::find(&ctx.db, run.agent_task_id).await;
     let mut broken = found.unwrap().0.into_active_model();
     broken.prompt = Set("{{ gone }}".to_string());
     broken.update(&ctx.db).await.unwrap();
@@ -380,8 +370,8 @@ async fn a_run_fails_at_once_when_it_cannot_start() {
     // The task left the repo at the moment when the run was queued, so the change to the task
     // found no run to drop. The task's command doesn't start in a repo that isn't its own.
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    task_repos::Entity::delete_many()
-        .filter(task_repos::Column::TaskId.eq(run.task_id.unwrap()))
+    agent_task_repos::Entity::delete_many()
+        .filter(agent_task_repos::Column::AgentTaskId.eq(run.agent_task_id))
         .exec(&ctx.db)
         .await
         .unwrap();
@@ -404,7 +394,7 @@ async fn a_tick_queues_the_tasks_that_are_due() {
         ("review", "on 2001-01-01 at 00:00"),
         ("deploy", ""),
     ] {
-        let params = tasks::Params {
+        let params = agent_tasks::Params {
             name: name.to_string(),
             schedule: when.into(),
             ..task_params(&sandbox.repo(), "Go.")
@@ -413,7 +403,7 @@ async fn a_tick_queues_the_tasks_that_are_due() {
     }
 
     tick(&ctx).await;
-    let queued = runs::Model::recent(&ctx.db, 10).await.unwrap();
+    let queued = agent_task_runs::Model::recent(&ctx.db, 10).await.unwrap();
     assert_eq!(queued.len(), 1);
     assert_eq!(
         (queued[0].name.as_str(), queued[0].status.as_str()),
@@ -428,7 +418,7 @@ async fn a_task_that_is_not_enabled_runs_only_when_asked() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-not-enabled");
     let ctx = sandbox.context(&boot.app_context, "cat");
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         schedule: "every minute".into(),
         enabled: false,
         ..task_params(&sandbox.repo(), "Go.")
@@ -438,13 +428,16 @@ async fn a_task_that_is_not_enabled_runs_only_when_asked() {
     // Its time comes every minute, and nothing starts. m8r has a task, so nothing is
     // wrong either.
     tick(&ctx).await;
-    assert!(runs::Model::recent(&ctx.db, 10).await.unwrap().is_empty());
+    assert!(agent_task_runs::Model::recent(&ctx.db, 10)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(errors(&ctx).await.is_empty());
 
     // "Run" queues its run all the same, and a tick starts it.
     queue_one(&ctx.db, &off).await;
     tick(&ctx).await;
-    let ran = runs::Model::recent(&ctx.db, 10).await.unwrap();
+    let ran = agent_task_runs::Model::recent(&ctx.db, 10).await.unwrap();
     assert_eq!(ran.len(), 1);
     assert_eq!(
         (ran[0].status.as_str(), ran[0].output.as_str()),
@@ -457,17 +450,18 @@ async fn a_task_that_is_not_enabled_runs_only_when_asked() {
 async fn a_tasks_error_lasts_until_its_next_run_goes_well() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-task-error");
-    // The command isn't there yet: the developer still has to install it.
-    let ctx = sandbox.context(&boot.app_context, "claude -p");
+    // The agent's tool isn't there yet: the developer still has to install it.
+    let ctx = sandbox.context(&boot.app_context, "cat");
+    sandbox.remove_tool("claude");
     let run = queue(&ctx, &sandbox, "Triage.").await;
-    let (task, _) = tasks::Model::find(&ctx.db, run.task_id.unwrap())
+    let (task, _) = agent_tasks::Model::find(&ctx.db, run.agent_task_id)
         .await
         .unwrap();
     let repo = sandbox.repo();
     let open = |ctx: AppContext| async move { errors::Model::open(&ctx.db).await.unwrap() };
 
     tick(&ctx).await;
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "failed");
     assert_eq!(run.error, "the command wasn't found (exit status 127)");
     // The run that failed raised the error of its task in its repo, which leads to the run.
@@ -484,7 +478,7 @@ async fn a_tasks_error_lasts_until_its_next_run_goes_well() {
             run.id
         )
     );
-    assert_eq!(raised[0].run_id, Some(run.id));
+    assert_eq!(raised[0].agent_task_run_id, Some(run.id));
 
     // It fails again: still one error, which says what the latest run did.
     let again = queue_one(&ctx.db, &task).await;
@@ -492,10 +486,10 @@ async fn a_tasks_error_lasts_until_its_next_run_goes_well() {
     let still = open(ctx.clone()).await;
     assert_eq!(still.len(), 1);
     assert_eq!(still[0].id, raised[0].id);
-    assert_eq!(still[0].run_id, Some(again.id));
+    assert_eq!(still[0].agent_task_run_id, Some(again.id));
     assert!(still[0].message.starts_with(&format!("Run {} ", again.id)));
 
-    // The developer installs the command. The next run goes well, and that clears the error.
+    // The developer installs the tool. The next run goes well, and that clears the error.
     sandbox.tool("claude", "cat");
     queue_all(&ctx.db, &task).await;
     tick(&ctx).await;
@@ -523,7 +517,7 @@ async fn a_tick_says_what_m8r_needs_before_anything_runs() {
     assert!(errors(&ctx).await.is_empty());
 
     // And it's back when that goes.
-    tasks::Model::remove(&ctx.db, only.id)
+    agent_tasks::Model::remove(&ctx.db, only.id)
         .await
         .unwrap()
         .unwrap();
@@ -540,28 +534,31 @@ echo "api: ${M8R_URL:+there} ${M8R_TOKEN:+there}"
 
 #[tokio::test]
 #[serial]
-async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
+async fn a_run_is_its_tasks_agent_with_its_prompt_on_stdin() {
     let boot = boot_test::<App>().await.unwrap();
     let sandbox = Sandbox::new("tick-other");
     sandbox.tool("other-tool", OTHER);
-    // The agent's command is another one: a run uses its task's.
+    // The default agent is another one: a run starts its task's.
     let ctx = sandbox.context(&boot.app_context, "false");
     let command = r#"other-tool "Update the changelog.""#;
-    let params = |prompt: &str| tasks::Params {
+    let agent = support::agent_that_runs(&ctx.db, command).await;
+    let agent_id = agent.id;
+    let params = |prompt: &str| agent_tasks::Params {
         name: "other".to_string(),
         schedule: "every minute".into(),
-        command: command.to_string(),
+        agent_id,
         ..task_params(&sandbox.repo(), prompt)
     };
-    // A command that says what to do itself needs no prompt.
+    // An agent needs no prompt of its task's.
     let blank = task(&ctx, &params("")).await;
 
     tick(&ctx).await;
 
-    let ran = runs::Model::recent(&ctx.db, 10).await.unwrap();
+    let ran = agent_task_runs::Model::recent(&ctx.db, 10).await.unwrap();
     assert_eq!(ran.len(), 1);
     assert_eq!(ran[0].status, "done", "{}", ran[0].error);
-    assert_eq!(ran[0].command, command);
+    // The run keeps the line that m8r started the agent with.
+    assert_eq!(ran[0].command, agent.line(None).unwrap());
     assert_eq!(ran[0].input, "");
     assert_eq!(
         ran[0].output,
@@ -569,12 +566,12 @@ async fn a_run_is_its_tasks_command_with_its_prompt_on_stdin() {
     );
 
     // And one with a prompt gets it. Its task has no category, so it gets no items,
-    // whatever is on the watchlist.
+    // whatever is on the git items.
     blank.delete(&ctx.db).await.unwrap();
     watch(&ctx, "https://github.com/o/r/issues/1").await;
-    task(&ctx, &params("For [{{ category }}]: {{ watchlist }}")).await;
+    task(&ctx, &params("For [{{ category }}]: {{ git_items }}")).await;
     tick(&ctx).await;
-    let ran = runs::Model::recent(&ctx.db, 1).await.unwrap();
+    let ran = agent_task_runs::Model::recent(&ctx.db, 1).await.unwrap();
     assert_eq!(
         ran[0].output,
         "arguments: Update the changelog.\nstdin: For []: (nothing)\napi: there there\n"
@@ -595,17 +592,17 @@ async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
     sandbox.tool("agent", AGENT);
     let ctx = sandbox.context(&boot.app_context, "agent");
     // A task with no times, for work that someone asks for. It takes its repo's issues, and
-    // the watchlist has none.
+    // m8r has no git items.
     repo(&ctx, &sandbox.repo(), "https://github.com/o/r").await;
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name: "ad hoc".to_string(),
         schedule: "".into(),
         category: ISSUES.to_string(),
-        command: "agent".to_string(),
+        agent_id: support::agent_that_runs(&ctx.db, "agent").await.id,
         ..task_params(
             &sandbox.repo(),
-            "{{ m8r_prompt }}\n\nThis time:\n{{ run_prompt }}\n\nThe watchlist now:\n\
-             {{ watchlist }}",
+            "{{ m8r_prompt }}\n\nThis time:\n{{ run_prompt }}\n\nThe git items now:\n\
+             {{ git_items }}",
         )
     };
     let ad_hoc = task(&ctx, &params).await;
@@ -613,16 +610,21 @@ async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
 
     // Nobody asked, so a tick starts nothing.
     tick(&ctx).await;
-    assert!(runs::Model::recent(&ctx.db, 10).await.unwrap().is_empty());
+    assert!(agent_task_runs::Model::recent(&ctx.db, 10)
+        .await
+        .unwrap()
+        .is_empty());
 
     // Someone asks, and says what to do this time.
     let asked = ask(&ctx.db, &ad_hoc, "Fix the flaky test.\nIt's the one in CI.").await;
     tick(&ctx).await;
-    let run = runs::Model::find(&ctx.db, asked.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, asked.id)
+        .await
+        .unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(run.output, "I did what the prompt said.\n");
     // The run keeps its own prompt. Its input is what its agent got: the task's prompt, with
-    // the run's where that names it. Nothing is on the watchlist, and the run started all
+    // the run's where that names it. Nothing is on the git items, and the run started all
     // the same.
     assert_eq!(run.prompt, "Fix the flaky test.\nIt's the one in CI.");
     assert_eq!(run.input, got());
@@ -634,7 +636,7 @@ async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
     assert!(
         run.input.ends_with(
             "\n\nThis time:\nFix the flaky test.\nIt's the one in CI.\n\n\
-             The watchlist now:\n(nothing)"
+             The git items now:\n(nothing)"
         ),
         "{}",
         run.input
@@ -645,12 +647,14 @@ async fn a_run_gets_its_own_prompt_where_its_tasks_prompt_names_it() {
     // A run with no prompt of its own gets nothing there.
     let unprompted = queue_one(&ctx.db, &ad_hoc).await;
     tick(&ctx).await;
-    let run = runs::Model::find(&ctx.db, unprompted.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, unprompted.id)
+        .await
+        .unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!((run.prompt.as_str(), run.input.as_str()), ("", &*got()));
     assert!(
         run.input
-            .ends_with("\n\nThis time:\n\n\nThe watchlist now:\n(nothing)"),
+            .ends_with("\n\nThis time:\n\n\nThe git items now:\n(nothing)"),
         "{}",
         run.input
     );
@@ -665,9 +669,9 @@ async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it(
     sandbox.tool("agent", AGENT);
     let ctx = sandbox.context(&boot.app_context, "agent");
     // A task with times, whose prompt says nothing of a run's own.
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         schedule: "every minute".into(),
-        command: "agent".to_string(),
+        agent_id: support::agent_that_runs(&ctx.db, "agent").await.id,
         ..task_params(
             &sandbox.repo(),
             "{{ m8r_prompt }}\n\nUpdate the changelog.\n",
@@ -682,7 +686,9 @@ async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it(
 
     // The run that was asked for went first, and its agent got its prompt after the task's,
     // with a blank line between them.
-    let run = runs::Model::find(&ctx.db, asked.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, asked.id)
+        .await
+        .unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(run.prompt, "Only the entries since v2.");
     assert_eq!(run.input, got());
@@ -694,7 +700,7 @@ async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it(
     );
     // The time's run is another one, which waited behind it: one run of a task at a time
     // works in a clone.
-    let all = runs::Model::recent(&ctx.db, 10).await.unwrap();
+    let all = agent_task_runs::Model::recent(&ctx.db, 10).await.unwrap();
     assert_eq!(all.len(), 2);
     let timed = &all[0];
     assert_eq!(
@@ -704,7 +710,9 @@ async fn a_run_gets_its_own_prompt_at_the_end_of_a_prompt_that_does_not_name_it(
 
     // The next tick starts it. It gets the task's prompt, and no more.
     tick(&ctx).await;
-    let timed = runs::Model::find(&ctx.db, timed.id).await.unwrap();
+    let timed = agent_task_runs::Model::find(&ctx.db, timed.id)
+        .await
+        .unwrap();
     assert_eq!(timed.status, "done", "{}", timed.error);
     assert_eq!(timed.input, got());
     assert!(
@@ -722,16 +730,16 @@ async fn runs_that_were_asked_for_start_in_the_order_asked() {
     let sandbox = Sandbox::new("tick-run-order");
     let ctx = sandbox.context(&boot.app_context, "cat");
     // The task's own prompt is blank, so `cat` gets a run's own prompt and prints it back.
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name: "ad hoc".to_string(),
         schedule: "".into(),
         ..task_params(&sandbox.repo(), "")
     };
     let ad_hoc = task(&ctx, &params).await;
     let statuses = || async {
-        let mut all = runs::Model::recent(&ctx.db, 10).await.unwrap();
+        let mut all = agent_task_runs::Model::recent(&ctx.db, 10).await.unwrap();
         all.reverse();
-        let status = |run: runs::Model| (run.prompt, run.status, run.output);
+        let status = |run: agent_task_runs::Model| (run.prompt, run.status, run.output);
         all.into_iter().map(status).collect::<Vec<_>>()
     };
     let state = |prompt: &str, status: &str, output: &str| {
@@ -748,7 +756,9 @@ async fn runs_that_were_asked_for_start_in_the_order_asked() {
     );
     assert!(first.id < wrong.id && wrong.id < last.id);
     // The second one was a mistake: it's taken back while it waits.
-    assert!(runs::Model::remove(&ctx.db, wrong.id).await.unwrap());
+    assert!(agent_task_runs::Model::remove(&ctx.db, wrong.id)
+        .await
+        .unwrap());
 
     // Each tick starts the one that has waited the longest, and the others wait.
     tick(&ctx).await;
@@ -799,31 +809,33 @@ async fn a_run_that_was_asked_by_a_path_from_the_repos_dir_starts_in_that_clone(
         let made = repos::Model::create(&ctx.db, &sandbox.shell(), &params).await;
         assert_eq!(made.unwrap().unwrap().path, path);
     }
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name: "ad hoc".to_string(),
         repos: "o/r\no/s".into(),
         schedule: "".into(),
-        command: "agent".to_string(),
+        agent_id: support::agent_that_runs(&ctx.db, "agent").await.id,
         prompt: "The task's prompt, in {{ repo }}.".to_string(),
-        ..tasks::Params::default()
+        ..agent_tasks::Params::default()
     };
-    let (ad_hoc, _) = tasks::Model::create(&ctx.db, &params)
+    let (ad_hoc, _) = agent_tasks::Model::create(&ctx.db, &params)
         .await
         .unwrap()
         .unwrap();
 
     // Someone asks for a run in one of the two, by that path.
-    let asked = runs::Params {
+    let asked = agent_task_runs::Params {
         prompt: "Say hello.".to_string(),
         repos: Some("o/r".into()),
     };
-    let queued = tasks::Model::run(&ctx.db, ad_hoc.id, &asked).await;
+    let queued = agent_tasks::Model::run(&ctx.db, ad_hoc.id, &asked).await;
     let queued = queued.unwrap().unwrap();
     assert_eq!(queued.len(), 1);
     tick(&ctx).await;
 
     // The run worked in that repo's clone, with the task's prompt and its own.
-    let run = runs::Model::find(&ctx.db, queued[0].id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, queued[0].id)
+        .await
+        .unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     let clone = fs::canonicalize(clones.join("o/r")).unwrap();
     assert_eq!(run.output, format!("I work in {}.\n", clone.display()));
@@ -832,15 +844,21 @@ async fn a_run_that_was_asked_by_a_path_from_the_repos_dir_starts_in_that_clone(
     assert_eq!(fs::read_to_string(clone.join("got")).unwrap(), run.input);
     // Nothing ran in the other repo.
     assert!(!clones.join("o/s/got").exists());
-    assert_eq!(runs::Entity::find().count(&ctx.db).await.unwrap(), 1);
+    assert_eq!(
+        agent_task_runs::Entity::find()
+            .count(&ctx.db)
+            .await
+            .unwrap(),
+        1
+    );
     assert!(errors(&ctx).await.is_empty());
 }
 
 #[tokio::test]
 #[serial]
-async fn a_tick_asks_the_forges_about_the_watchlist() {
+async fn a_tick_asks_the_forges_about_the_git_items() {
     let boot = boot_test::<App>().await.unwrap();
-    let sandbox = Sandbox::new("tick-watchlist");
+    let sandbox = Sandbox::new("tick-git_items");
     let ctx = sandbox.context(&boot.app_context, "cat");
     for url in [
         "https://github.com/o/r/issues/1",
@@ -849,8 +867,8 @@ async fn a_tick_asks_the_forges_about_the_watchlist() {
         watch(&ctx, url).await;
     }
     let listed = |ctx: AppContext| async move {
-        let all = watchlist_items::Filter::default();
-        let listed = watchlist_items::Model::list(&ctx.db, all).await.unwrap();
+        let all = git_items::Filter::default();
+        let listed = git_items::Model::list(&ctx.db, all).await.unwrap();
         listed.into_iter().map(|(item, _)| item).collect::<Vec<_>>()
     };
 
@@ -859,7 +877,7 @@ async fn a_tick_asks_the_forges_about_the_watchlist() {
     assert!(errors(&ctx).await.contains(&"gh".to_string()));
     assert_eq!(listed(ctx.clone()).await.len(), 2);
 
-    // It shows up: the open issue gets its title, and the closed one leaves the watchlist.
+    // It shows up: the open issue gets its title, and the closed one leaves the git items.
     sandbox.tool("gh", GH);
     tick(&ctx).await;
     assert!(!errors(&ctx).await.contains(&"gh".to_string()));
@@ -885,7 +903,7 @@ async fn a_tick_says_when_a_run_could_not_reach_the_api() {
     assert!(
         said[0].message.starts_with(&format!(
             "A run can't reach m8r's API at http://127.0.0.1:{}, so its agent can't change \
-             the watchlist:",
+             the git items:",
             down.config.server.port
         )),
         "{}",
@@ -910,7 +928,7 @@ async fn a_run_reaches_pages_that_listen_on_every_address() {
     tick(&ctx).await;
 
     // The run gets an address that it can connect to, and the tick finds the pages there.
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(
         run.output,
@@ -932,6 +950,7 @@ async fn the_pages_say_when_the_scheduler_does_not_tick() {
     let page = |ctx: AppContext, engine: TeraView| async move {
         let caller = m8r::initializers::access::Caller::Holder {
             run_id: None,
+            agent: false,
             name: "session".to_string(),
             scope: "all".to_string(),
         };
@@ -939,9 +958,9 @@ async fn the_pages_say_when_the_scheduler_does_not_tick() {
             &engine,
             &ctx,
             &caller,
-            "runs/index.html",
-            "runs",
-            serde_json::json!({ "runs": [], "setup": false }),
+            "agents/index.html",
+            "agents",
+            serde_json::json!({ "agents": [] }),
         )
         .await
         .unwrap();
@@ -984,11 +1003,14 @@ async fn one_run_at_a_time() {
 
     tick(&ctx).await;
     assert_eq!(
-        runs::Model::find(&ctx.db, waiting.id).await.unwrap().status,
+        agent_task_runs::Model::find(&ctx.db, waiting.id)
+            .await
+            .unwrap()
+            .status,
         "queued"
     );
     assert_eq!(
-        runs::Model::find(&ctx.db, in_progress.id)
+        agent_task_runs::Model::find(&ctx.db, in_progress.id)
             .await
             .unwrap()
             .status,
@@ -998,11 +1020,16 @@ async fn one_run_at_a_time() {
     // That tick dies, and the lock goes with it. The next tick fails its run, and moves on.
     drop(other);
     tick(&ctx).await;
-    let cut_off = runs::Model::find(&ctx.db, in_progress.id).await.unwrap();
+    let cut_off = agent_task_runs::Model::find(&ctx.db, in_progress.id)
+        .await
+        .unwrap();
     assert_eq!(cut_off.status, "failed");
     assert_eq!(cut_off.error, "m8r stopped while the run was in progress");
     assert_eq!(
-        runs::Model::find(&ctx.db, waiting.id).await.unwrap().status,
+        agent_task_runs::Model::find(&ctx.db, waiting.id)
+            .await
+            .unwrap()
+            .status,
         "done"
     );
 }
@@ -1035,9 +1062,9 @@ async fn a_tasks_runs_start_together_one_in_each_of_its_repos() {
         sandbox.another_repo("third"),
     ];
     let repos: Vec<_> = clones.iter().map(|clone| clone.to_string_lossy()).collect();
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         repos: repos.join("\n").as_str().into(),
-        command: "meet 3".to_string(),
+        agent_id: support::agent_that_runs(&ctx.db, "meet 3").await.id,
         ..task_params(&clones[0], "")
     };
     let everywhere = task(&ctx, &params).await;
@@ -1050,7 +1077,7 @@ async fn a_tasks_runs_start_together_one_in_each_of_its_repos() {
 
     // Each command ended well, and it could only because the others ran at the same time.
     for (run, repo) in queued.iter().zip(&repos) {
-        let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+        let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
         assert_eq!(run.status, "done", "{} {}", run.error, run.output);
         assert_eq!(&run.repo, repo);
         let clone = std::path::Path::new(&run.repo).file_name().unwrap();
@@ -1058,7 +1085,10 @@ async fn a_tasks_runs_start_together_one_in_each_of_its_repos() {
     }
     // The tasks take turns: another one's run waits for the next tick.
     assert_eq!(
-        runs::Model::find(&ctx.db, later.id).await.unwrap().status,
+        agent_task_runs::Model::find(&ctx.db, later.id)
+            .await
+            .unwrap()
+            .status,
         "queued"
     );
     assert!(errors(&ctx).await.is_empty());
@@ -1079,18 +1109,18 @@ async fn each_of_a_tasks_repos_has_an_error_of_its_own() {
     let ctx = sandbox.context(&boot.app_context, "cat");
     let (good, bad) = (sandbox.repo(), sandbox.another_repo("second"));
     fs::write(bad.join("broken"), "").unwrap();
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         repos: format!("{}\n{}", good.display(), bad.display())
             .as_str()
             .into(),
-        command: "picky".to_string(),
+        agent_id: support::agent_that_runs(&ctx.db, "picky").await.id,
         ..task_params(&good, "")
     };
     let both = task(&ctx, &params).await;
-    let statuses = |ctx: AppContext, runs: Vec<runs::Model>| async move {
+    let statuses = |ctx: AppContext, runs: Vec<agent_task_runs::Model>| async move {
         let mut statuses = Vec::new();
         for run in runs {
-            let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+            let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
             statuses.push(run.status);
         }
         statuses
@@ -1110,7 +1140,7 @@ async fn each_of_a_tasks_repos_has_an_error_of_its_own() {
         open[0].subject,
         format!("task {} in {}", both.id, bad.display())
     );
-    assert_eq!(open[0].run_id, Some(queued[1].id));
+    assert_eq!(open[0].agent_task_run_id, Some(queued[1].id));
     assert_eq!(
         open[0].message,
         format!(
@@ -1147,19 +1177,19 @@ async fn each_run_gets_the_items_of_its_own_repo() {
             "",
         ),
     ] {
-        let params = watchlist_items::Params {
+        let params = git_items::Params {
             url: url.to_string(),
-            changes: watchlist_items::Changes {
+            changes: git_items::Changes {
                 priority: Some(priority.to_string()),
                 action: Some(action.to_string()),
-                ..watchlist_items::Changes::default()
+                ..git_items::Changes::default()
             },
         };
-        let listed = watchlist_items::Model::create(&ctx.db, &params).await;
+        let listed = git_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
     }
     // Only reviews go to this task, even when a repo has no matches.
-    let params = tasks::Params {
+    let params = agent_tasks::Params {
         name: "review".to_string(),
         category: "pull/merge requests".to_string(),
         action: "review".to_string(),
@@ -1169,7 +1199,7 @@ async fn each_run_gets_the_items_of_its_own_repo() {
             .into(),
         ..task_params(
             &one,
-            "{{ repo_url }}\n{{ action }}, {{ max_items }} at most:\n{{ watchlist }}",
+            "{{ repo_url }}\n{{ action }}, {{ max_items }} at most:\n{{ git_items }}",
         )
     };
     let both = task(&ctx, &params).await;
@@ -1177,13 +1207,17 @@ async fn each_run_gets_the_items_of_its_own_repo() {
 
     tick(&ctx).await;
 
-    let in_one = runs::Model::find(&ctx.db, queued[0].id).await.unwrap();
+    let in_one = agent_task_runs::Model::find(&ctx.db, queued[0].id)
+        .await
+        .unwrap();
     assert_eq!(
         in_one.output,
         "https://github.com/o/r\nreview, 2 at most:\n\
          - item 2 (medium, review): https://github.com/o/r/pull/2"
     );
-    let in_two = runs::Model::find(&ctx.db, queued[1].id).await.unwrap();
+    let in_two = agent_task_runs::Model::find(&ctx.db, queued[1].id)
+        .await
+        .unwrap();
     assert_eq!(
         in_two.output,
         "https://git.example.com/g/p\nreview, 2 at most:\n(nothing)"

@@ -10,7 +10,7 @@ use loco_rs::prelude::*;
 use m8r::{
     app::App,
     follow::{Change, Follower, Watch},
-    models::runs::Status,
+    models::agent_task_runs::Status,
     settings::Settings,
 };
 use serial_test::serial;
@@ -174,13 +174,13 @@ fn a_follower_tells_text_as_it_is_printed() {
     printed.write_all(other).unwrap();
     assert_eq!(follower.poll(), [raw("…\n"), said(0, "Working…\n", true)]);
 
-    // JSON that isn't Claude Code's stream is text too, once its first line is whole.
+    // JSON that's no tool's stream is text too, once its first line is whole.
     let other = sandbox.path("other.out");
     let mut follower = Follower::new(other.clone());
-    print(&other, "{\"type\":\"thread.started\"}");
+    print(&other, "{\"type\":\"greeting\"}");
     assert_eq!(follower.poll(), []);
     print(&other, "\n");
-    let line = "{\"type\":\"thread.started\"}\n";
+    let line = "{\"type\":\"greeting\"}\n";
     assert_eq!(follower.poll(), [raw(line), said(0, line, true)]);
 }
 
@@ -300,7 +300,9 @@ async fn a_watch_follows_a_run_from_its_start_until_it_is_over() {
     assert_eq!(watch.next().await, None);
 
     // A watch of a run that's over says so at once.
-    let run = m8r::models::runs::Model::find(db, 1).await.unwrap();
+    let run = m8r::models::agent_task_runs::Model::find(db, 1)
+        .await
+        .unwrap();
     let mut watch = Watch::new(&ctx, &run).unwrap();
     assert_eq!(watch.next().await, Some(Change::Start));
     assert_eq!(watch.next().await, Some(Change::Over));

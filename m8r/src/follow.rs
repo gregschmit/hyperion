@@ -18,7 +18,7 @@ use std::{
 use loco_rs::prelude::*;
 
 use crate::{
-    models::runs,
+    models::{agent_session_turns, agent_task_runs, agents::Tool},
     settings::Settings,
     stream::{self, Reader, Step, Stream, EARLIER},
 };
@@ -165,7 +165,7 @@ impl Follower {
             return;
         }
         let start = stream::text(file, stream::START_BYTES);
-        let is_stream = start.lines().next().is_some_and(stream::starts_stream);
+        let tool = start.lines().next().and_then(stream::starts_stream);
         if file
             .seek(SeekFrom::Start(size - stream::END_BYTES))
             .is_err()
@@ -173,10 +173,9 @@ impl Follower {
             return;
         }
         self.skip = true;
-        self.printed = Some(if is_stream {
-            Printed::stream(true)
-        } else {
-            Printed::text()
+        self.printed = Some(match tool {
+            Some(tool) => Printed::stream(tool, true),
+            None => Printed::text(),
         });
     }
 
@@ -224,11 +223,11 @@ impl Follower {
             let text = self.rest.first().is_some_and(|byte| *byte != b'{');
             return text.then(Printed::text);
         };
-        if !stream::starts_stream(&String::from_utf8_lossy(&self.rest[..end])) {
+        let Some(tool) = stream::starts_stream(&String::from_utf8_lossy(&self.rest[..end])) else {
             return Some(Printed::text());
-        }
+        };
         self.rest.drain(..=end);
-        Some(Printed::stream(false))
+        Some(Printed::stream(tool, false))
     }
 }
 
@@ -240,10 +239,10 @@ impl Printed {
         }
     }
 
-    /// A stream, of which nothing is told yet. `cut`: its start was left out.
-    fn stream(cut: bool) -> Self {
+    /// A stream of `tool`'s, of which nothing is told yet. `cut`: its start was left out.
+    fn stream(tool: Tool, cut: bool) -> Self {
         Self::Stream {
-            reader: Reader::new(cut),
+            reader: Reader::new(tool, cut),
             told: Vec::new(),
             open: None,
         }
@@ -320,11 +319,18 @@ fn steps(
     Some(changes)
 }
 
-/// Follows one run until it's over.
+/// What a watch follows: a run, or a turn of a session. Each by its id.
+#[derive(Debug, Clone, Copy)]
+enum Subject {
+    Run(i64),
+    Turn(i64),
+}
+
+/// Follows one run, or one turn of a session, until it's over.
 #[derive(Debug)]
 pub struct Watch {
     db: DatabaseConnection,
-    run_id: i64,
+    subject: Subject,
     follower: Follower,
     /// The changes to hand out next.
     ready: VecDeque<Change>,
@@ -340,7 +346,7 @@ pub struct Watch {
 impl Watch {
     /// # Errors
     /// When m8r's settings are missing.
-    pub fn new(ctx: &AppContext, run: &runs::Model) -> Result<Self> {
+    pub fn new(ctx: &AppContext, run: &agent_task_runs::Model) -> Result<Self> {
         let file = Settings::from_context(ctx)?.output_file(run.id);
         // A run that's over has its report in its row. Its file, if a tick left one, says
         // nothing more.
@@ -351,11 +357,35 @@ impl Watch {
         };
         Ok(Self {
             db: ctx.db.clone(),
-            run_id: run.id,
+            subject: Subject::Run(run.id),
             follower: Follower::new(file),
             ready,
             started: false,
             over: run.is_over(),
+            wait: POLL,
+            looked: None,
+        })
+    }
+
+    /// A watch of a session's turn, which is in progress from its first moment.
+    ///
+    /// # Errors
+    /// When m8r's settings are missing.
+    pub fn of_turn(ctx: &AppContext, turn: &agent_session_turns::Model) -> Result<Self> {
+        let file = Settings::from_context(ctx)?.turn_file(turn.id);
+        // A turn that's over has its answer in its row.
+        let ready = if turn.is_over() {
+            VecDeque::from([Change::Start, Change::Over])
+        } else {
+            VecDeque::new()
+        };
+        Ok(Self {
+            db: ctx.db.clone(),
+            subject: Subject::Turn(turn.id),
+            follower: Follower::new(file),
+            ready,
+            started: false,
+            over: turn.is_over(),
             wait: POLL,
             looked: None,
         })
@@ -388,17 +418,31 @@ impl Watch {
         }
     }
 
-    /// Look at the run's row: whether the run has started, and whether it's over.
+    /// Look at the row of the run or the turn: whether it has started, and whether it's
+    /// over.
     async fn look(&mut self) {
-        match runs::Model::find(&self.db, self.run_id).await {
-            Ok(run) if !run.is_over() => {
-                if !self.started && run.status == runs::Status::Running.as_str() {
+        // Whether it's in progress. None: it's over.
+        let running = match self.subject {
+            Subject::Run(id) => match agent_task_runs::Model::find(&self.db, id).await {
+                Ok(run) if !run.is_over() => {
+                    Some(run.status == agent_task_runs::Status::Running.as_str())
+                }
+                _ => None,
+            },
+            Subject::Turn(id) => match agent_session_turns::Model::find(&self.db, id).await {
+                Ok(turn) if !turn.is_over() => Some(true),
+                _ => None,
+            },
+        };
+        match running {
+            Some(running) => {
+                if !self.started && running {
                     self.started = true;
                     self.ready.push_back(Change::Started);
                 }
             }
-            // Over. Or the run is gone, or the database doesn't say: nothing more comes.
-            _ => {
+            // Over. Or it's gone, or the database doesn't say: nothing more comes.
+            None => {
                 // The command may have printed more since the last look at the file.
                 self.ready.extend(self.follower.poll());
                 self.ready.push_back(Change::Over);

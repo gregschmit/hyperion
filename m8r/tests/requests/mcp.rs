@@ -55,7 +55,7 @@ async fn call(
 #[serial]
 async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
     request::<App, _, _>(|request, ctx| async move {
-        let duet = token(&ctx, "duet", "watchlist_items").await;
+        let duet = token(&ctx, "duet", "git_items").await;
         let hello = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -76,7 +76,7 @@ async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
         assert_eq!(result["capabilities"], json!({ "tools": {} }));
         assert_eq!(result["serverInfo"]["name"], json!("m8r"));
         // What m8r is, and when its tools are of use. It gives the client no work of its own:
-        // a client that has nothing for the watchlist leaves the tools alone.
+        // a client that has nothing for the git items leaves the tools alone.
         let description = result["serverInfo"]["description"].as_str().unwrap();
         assert!(
             description.starts_with("The developer's maintainer automation tool. Use it to"),
@@ -89,8 +89,8 @@ async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
         );
         assert!(
             instructions.contains(
-                "Use these tools when you need to change that watchlist, or to see what's on \
-                 it.\n\nA watchlist item is"
+                "Use these tools when you need to change those git items, or to see what they \
+                 are.\n\nA git item is"
             ),
             "{instructions}"
         );
@@ -135,9 +135,9 @@ async fn a_client_starts_with_no_session_and_reads_what_m8r_is() {
 #[serial]
 async fn a_token_sees_the_tools_of_what_it_covers() {
     request::<App, _, _>(|request, ctx| async move {
-        let duet = token(&ctx, "duet", "watchlist_items").await;
-        let brief = token(&ctx, "brief", "runs,repos").await;
-        let planner = token(&ctx, "planner", "tasks").await;
+        let duet = token(&ctx, "duet", "git_items").await;
+        let brief = token(&ctx, "brief", "agent_task_runs,repos").await;
+        let planner = token(&ctx, "planner", "agent_tasks").await;
         let mac = token(&ctx, "mac", "all").await;
         let names = |tools: &[Value]| {
             let names = tools
@@ -146,21 +146,21 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
             names.collect::<Vec<_>>()
         };
 
-        // The watchlist is the endpoint's work.
+        // The git items are the endpoint's work.
         let for_duet = tools(&request, &duet).await;
         assert_eq!(
             names(&for_duet),
             [
-                "list_watchlist_items",
-                "add_watchlist_item",
-                "update_watchlist_item",
-                "remove_watchlist_item",
+                "list_git_items",
+                "add_git_item",
+                "update_git_item",
+                "remove_git_item",
             ]
         );
         // The repos and the runs are there to read, and the tasks aren't there at all.
         assert_eq!(
             names(&tools(&request, &brief).await),
-            ["list_repos", "list_runs", "get_run"]
+            ["list_repos", "list_agent_task_runs", "get_agent_task_run"]
         );
         assert!(tools(&request, &planner).await.is_empty());
         let all = tools(&request, &mac).await;
@@ -179,8 +179,8 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
             let hints = &tool["annotations"];
             let reads = name.starts_with("list_") || name.starts_with("get_");
             assert_eq!(hints["readOnlyHint"], json!(reads), "{name}");
-            // Only the watchlist changes.
-            assert!(reads || name.ends_with("_watchlist_item"), "{name}");
+            // Only the git items change.
+            assert!(reads || name.ends_with("_git_item"), "{name}");
             if !reads {
                 let removes = name.starts_with("remove_");
                 assert_eq!(hints["destructiveHint"], json!(removes), "{name}");
@@ -218,18 +218,16 @@ async fn a_token_sees_the_tools_of_what_it_covers() {
 
 #[tokio::test]
 #[serial]
-async fn duet_keeps_the_watchlist_with_its_tools() {
+async fn duet_keeps_the_git_items_with_its_tools() {
     request::<App, _, _>(|request, ctx| async move {
-        let duet = token(&ctx, "duet", "watchlist_items").await;
+        let duet = token(&ctx, "duet", "git_items").await;
         watch(&ctx, "https://github.com/o/r/issues/1").await;
         let repo = support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
         let mr = "https://git.example.com/g/p/-/merge_requests/9";
 
         // Someone asks for a review in a chat. The URL says the repo and the category.
         let asked = json!({ "url": mr, "action": "review", "note": "Bob asked in chat" });
-        let added = call(&request, &duet, "add_watchlist_item", asked)
-            .await
-            .unwrap();
+        let added = call(&request, &duet, "add_git_item", asked).await.unwrap();
         assert_eq!(
             added,
             json!({
@@ -248,10 +246,10 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         // It matters more, and then it can't wait.
         for priority in ["high", "urgent"] {
             let raised = json!({ "id": 2, "priority": priority });
-            let changed = call(&request, &duet, "update_watchlist_item", raised).await;
+            let changed = call(&request, &duet, "update_git_item", raised).await;
             assert_eq!(changed.unwrap()["priority"], json!(priority));
         }
-        let changed = call(&request, &duet, "update_watchlist_item", json!({ "id": 2 }))
+        let changed = call(&request, &duet, "update_git_item", json!({ "id": 2 }))
             .await
             .unwrap();
         assert_eq!(
@@ -264,7 +262,7 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         );
         // Flag the issue for triage.
         let asked = json!({ "id": 1, "action": "triage" });
-        let issue = call(&request, &duet, "update_watchlist_item", asked)
+        let issue = call(&request, &duet, "update_git_item", asked)
             .await
             .unwrap();
         assert_eq!(
@@ -272,7 +270,7 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
             (&json!("triage"), &json!(ISSUES))
         );
 
-        let listed = call(&request, &duet, "list_watchlist_items", json!({}))
+        let listed = call(&request, &duet, "list_git_items", json!({}))
             .await
             .unwrap();
         assert_eq!(listed.as_array().unwrap().len(), 2);
@@ -282,14 +280,14 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
             json!({ "repo_id": repo.id }),
             json!({ "action": "review", "priority": "urgent", "q": "BOB" }),
         ] {
-            let listed = call(&request, &duet, "list_watchlist_items", filter.clone()).await;
+            let listed = call(&request, &duet, "list_git_items", filter.clone()).await;
             assert_eq!(listed, Ok(json!([changed])), "{filter}");
         }
 
         let work = call(
             &request,
             &duet,
-            "add_watchlist_item",
+            "add_git_item",
             json!({"url": mr, "action": "work"}),
         )
         .await
@@ -299,66 +297,60 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         let done = call(
             &request,
             &duet,
-            "update_watchlist_item",
+            "update_git_item",
             json!({"id": 2, "action": ""}),
         )
         .await
         .unwrap();
         assert_eq!(done["action"], "");
-        let filtered = call(
-            &request,
-            &duet,
-            "list_watchlist_items",
-            json!({"action": ""}),
-        )
-        .await;
+        let filtered = call(&request, &duet, "list_git_items", json!({"action": ""})).await;
         assert_eq!(filtered, Ok(json!([done])));
 
         // What the model got wrong, it can read and put right.
         for (name, arguments, why) in [
             (
-                "list_watchlist_items",
+                "list_git_items",
                 json!({ "category": "Epic" }),
                 "There's no category \"Epic\". The categories are: issues, pull/merge requests.",
             ),
             (
-                "add_watchlist_item",
+                "add_git_item",
                 json!({ "url": "https://example.com/" }),
                 "That isn't the URL of an issue or a PR/MR on GitHub or GitLab.",
             ),
             (
-                "add_watchlist_item",
+                "add_git_item",
                 json!({ "url": "https://git.example.com/g/other/-/issues/1" }),
                 "m8r has no repo for https://git.example.com/g/other. Add that repo first: an \
                  item is in one.",
             ),
             (
-                "add_watchlist_item",
+                "add_git_item",
                 json!({ "url": mr, "action": "triage" }),
                 "Only issues can be triaged.",
             ),
             (
-                "update_watchlist_item",
+                "update_git_item",
                 json!({ "id": 1, "action": "review" }),
                 "Only PRs/MRs can be reviewed.",
             ),
             (
-                "update_watchlist_item",
+                "update_git_item",
                 json!({ "id": 2, "action": "plan" }),
                 "The action must be triage, review, work or blank.",
             ),
             (
-                "update_watchlist_item",
+                "update_git_item",
                 json!({ "id": 2, "priority": "low" }),
                 "The priority is medium, high or urgent.",
             ),
             (
-                "remove_watchlist_item",
+                "remove_git_item",
                 json!({ "id": 99 }),
                 "m8r has nothing with that id.",
             ),
             (
-                "remove_watchlist_item",
+                "remove_git_item",
                 json!({}),
                 "m8r can't read the arguments: missing field `id`.",
             ),
@@ -368,15 +360,15 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
         }
 
         // The work is done.
-        let removed = call(&request, &duet, "remove_watchlist_item", json!({ "id": 2 })).await;
+        let removed = call(&request, &duet, "remove_git_item", json!({ "id": 2 })).await;
         assert_eq!(removed, Ok(json!({ "removed": 2 })));
-        let listed = call(&request, &duet, "list_watchlist_items", json!({}))
+        let listed = call(&request, &duet, "list_git_items", json!({}))
             .await
             .unwrap();
         assert_eq!(listed.as_array().unwrap().len(), 1);
 
         // A tool that its token doesn't cover is no tool at all.
-        for name in ["list_repos", "get_run", "no_such_tool"] {
+        for name in ["list_repos", "get_agent_task_run", "no_such_tool"] {
             let params = json!({ "name": name, "arguments": {} });
             let answer = rpc(&request, &duet, "tools/call", params).await;
             assert_eq!(
@@ -393,7 +385,7 @@ async fn duet_keeps_the_watchlist_with_its_tools() {
 #[serial]
 async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
     request::<App, _, _>(|request, ctx| async move {
-        let duet = token(&ctx, "duet", "watchlist_items,repos,runs").await;
+        let duet = token(&ctx, "duet", "git_items,repos,agent_task_runs").await;
         let mac = token(&ctx, "mac", "all").await;
         assert_eq!(tools(&request, &duet).await.len(), 7);
 
@@ -414,7 +406,9 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
         let first = support::ask(&ctx.db, &review, "Start with MR 7.").await;
         start(&ctx.db, first, "The input.").await;
         queue(&ctx.db, "triage", "~/git/g/p", "claude -p").await;
-        let listed = call(&request, &duet, "list_runs", json!({})).await.unwrap();
+        let listed = call(&request, &duet, "list_agent_task_runs", json!({}))
+            .await
+            .unwrap();
         let listed = listed.as_array().unwrap();
         assert_eq!(
             listed
@@ -435,9 +429,15 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
             (listed[1].get("input"), listed[1].get("output")),
             (None, None)
         );
-        let latest = call(&request, &duet, "list_runs", json!({ "limit": 1 })).await;
+        let latest = call(
+            &request,
+            &duet,
+            "list_agent_task_runs",
+            json!({ "limit": 1 }),
+        )
+        .await;
         assert_eq!(latest.unwrap().as_array().unwrap().len(), 1);
-        let whole = call(&request, &duet, "get_run", json!({ "id": 1 }))
+        let whole = call(&request, &duet, "get_agent_task_run", json!({ "id": 1 }))
             .await
             .unwrap();
         assert_eq!(
@@ -454,7 +454,7 @@ async fn it_reads_the_repos_and_the_runs_and_changes_neither() {
                 &json!("~/git/g/p")
             )
         );
-        let missing = call(&request, &duet, "get_run", json!({ "id": 9 })).await;
+        let missing = call(&request, &duet, "get_agent_task_run", json!({ "id": 9 })).await;
         assert_eq!(missing, Err("m8r has nothing with that id.".to_string()));
 
         // Nothing here changes a repo, a task or a run: not even for a token that covers

@@ -18,37 +18,45 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::runs::Entity")]
-    Runs,
-    #[sea_orm(has_many = "super::task_repos::Entity")]
-    TaskRepos,
-    #[sea_orm(has_many = "super::watchlist_items::Entity")]
-    WatchlistItems,
+    #[sea_orm(has_many = "super::agent_sessions::Entity")]
+    AgentSessions,
+    #[sea_orm(has_many = "super::agent_task_repos::Entity")]
+    AgentTaskRepos,
+    #[sea_orm(has_many = "super::agent_task_runs::Entity")]
+    AgentTaskRuns,
+    #[sea_orm(has_many = "super::git_items::Entity")]
+    GitItems,
 }
 
-impl Related<super::runs::Entity> for Entity {
+impl Related<super::agent_sessions::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Runs.def()
+        Relation::AgentSessions.def()
     }
 }
 
-impl Related<super::task_repos::Entity> for Entity {
+impl Related<super::agent_task_repos::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::TaskRepos.def()
+        Relation::AgentTaskRepos.def()
     }
 }
 
-impl Related<super::watchlist_items::Entity> for Entity {
+impl Related<super::agent_task_runs::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::WatchlistItems.def()
+        Relation::AgentTaskRuns.def()
     }
 }
 
-impl Related<super::tasks::Entity> for Entity {
+impl Related<super::git_items::Entity> for Entity {
     fn to() -> RelationDef {
-        super::task_repos::Relation::Tasks.def()
+        Relation::GitItems.def()
+    }
+}
+
+impl Related<super::agent_tasks::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::agent_task_repos::Relation::AgentTasks.def()
     }
     fn via() -> Option<RelationDef> {
-        Some(super::task_repos::Relation::Repos.def().rev())
+        Some(super::agent_task_repos::Relation::Repos.def().rev())
     }
 }

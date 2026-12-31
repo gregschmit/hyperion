@@ -214,7 +214,7 @@ async fn a_client_that_knows_nothing_of_m8r_signs_in_and_calls_a_tool() {
     assert_eq!(site.connections(), 1);
 
     // The owner approves two of the three scopes that the client asked for.
-    let back = approve(&browser, &address, &["watchlist_items", "repos"]).await;
+    let back = approve(&browser, &address, &["git_items", "repos"]).await;
     // The client checks that the answer is for its own request, and that m8r gave it. Then
     // it takes its tokens.
     oauth.handle_callback_url(&back).await.unwrap();
@@ -226,7 +226,7 @@ async fn a_client_that_knows_nothing_of_m8r_signs_in_and_calls_a_tool() {
     assert_eq!(clients[0].client_id, client_id);
     let connection = connections::Entity::find().one(&m8r.ctx.db).await.unwrap();
     let connection = connection.unwrap();
-    assert_eq!(connection.scope, "watchlist_items,repos");
+    assert_eq!(connection.scope, "git_items,repos");
     assert_eq!(connection.resource, mcp);
 
     // It calls the tools of those scopes.
@@ -234,10 +234,10 @@ async fn a_client_that_knows_nothing_of_m8r_signs_in_and_calls_a_tool() {
     assert_eq!(
         tools(&client).await,
         [
-            "list_watchlist_items",
-            "add_watchlist_item",
-            "update_watchlist_item",
-            "remove_watchlist_item",
+            "list_git_items",
+            "add_git_item",
+            "update_git_item",
+            "remove_git_item",
             "list_repos",
         ]
     );

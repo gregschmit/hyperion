@@ -6,7 +6,7 @@ use chrono::{Duration, Utc};
 use loco_rs::prelude::*;
 use sea_orm::SqlErr;
 
-use super::tasks;
+use super::agent_tasks;
 
 pub type Errors = Entity;
 
@@ -30,9 +30,6 @@ pub const DOTFILES: &str = "dotfiles";
 /// The dotfiles repo's `m8r.toml` can't be read, or m8r can't take what it says. Whatever
 /// reads the file raises and clears it.
 pub const FILE: &str = "m8r.toml";
-/// m8r can't keep a task as the dotfiles repo's `m8r.toml` declares it. Whatever reads the
-/// file raises and clears it (see `tasks::Model::declare`).
-pub const FILE_TASKS: &str = "m8r.toml tasks";
 /// The file's `install` command failed, and one that goes well clears it.
 pub const INSTALL: &str = "install";
 /// The file's `update` command failed before runs started, and one that goes well clears
@@ -134,10 +131,10 @@ impl Model {
             .one(db)
             .await?;
         if let Some(error) = open {
-            if error.message != message || error.run_id != run_id {
+            if error.message != message || error.agent_task_run_id != run_id {
                 let mut error = error.into_active_model();
                 error.message = Set(message.to_string());
-                error.run_id = Set(run_id);
+                error.agent_task_run_id = Set(run_id);
                 error.update(db).await?;
             }
             return Ok(());
@@ -145,7 +142,7 @@ impl Model {
         let mut error = ActiveModel::new();
         error.subject = Set(subject.to_string());
         error.message = Set(message.to_string());
-        error.run_id = Set(run_id);
+        error.agent_task_run_id = Set(run_id);
         match error.insert(db).await {
             Ok(_) => Ok(()),
             // Another process raised it in the same moment: a subject has one open error.
@@ -243,7 +240,7 @@ impl Model {
     /// # Errors
     /// When a query fails.
     pub async fn check_setup(db: &DatabaseConnection) -> ModelResult<()> {
-        let has_one = tasks::Entity::find().count(db).await? > 0;
+        let has_one = agent_tasks::Entity::find().count(db).await? > 0;
         let problem = "There's no task, so nothing runs. Add one.";
         Self::set(db, TASKS, (!has_one).then_some(problem)).await
     }

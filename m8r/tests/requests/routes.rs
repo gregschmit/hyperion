@@ -12,7 +12,7 @@ use loco_rs::{app::Hooks, prelude::*, testing::request::request_with_config, Tes
 use m8r::{
     app::App,
     initializers::access,
-    models::{runs::Status, sessions, tokens},
+    models::{agent_task_runs::Status, sessions, tokens},
     terminals::{Terminals, MAX},
 };
 use serde_json::json;
@@ -35,7 +35,7 @@ use crate::{
 ///   a token for everything covers one that no scope names, as `settings`. `+run` after
 ///   them: a run's own token too. `+share`: a share link of the run too.
 ///
-/// A run's own token also gets in where a token for the watchlist does.
+/// A run's own token also gets in where a token for the git items does.
 const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/mcp", "token"),
     ("GET", "/", "dashboards"),
@@ -53,26 +53,53 @@ const ROUTES: &[(&str, &str, &str)] = &[
         "/dashboards/{dashboard_id}/artifacts/{id}/remove",
         "dashboards",
     ),
-    ("GET", "/runs", "runs"),
-    ("GET", "/runs/{id}", "runs +share"),
+    ("GET", "/agents", "agents"),
+    ("POST", "/agents", "agents"),
+    ("GET", "/agents/new", "agents"),
+    ("GET", "/agents/{id}", "agents"),
+    ("POST", "/agents/{id}", "agents"),
+    ("POST", "/agents/{id}/remove", "agents"),
+    // The list of an agent's sessions is a page of the agent.
+    ("GET", "/agents/{id}/sessions", "agents"),
+    // The walk sends no prompt, so a caller who gets in starts no agent.
+    ("POST", "/agent_sessions", "agent_sessions"),
+    ("GET", "/agent_sessions/{id}", "agent_sessions"),
+    ("POST", "/agent_sessions/{id}/turns", "agent_sessions"),
+    ("POST", "/agent_sessions/{id}/stop", "agent_sessions"),
+    ("POST", "/agent_sessions/{id}/remove", "agent_sessions"),
+    ("GET", "/agent_task_runs/{id}", "agent_task_runs +share"),
     // What takes a run back undoes a task's "Run".
-    ("POST", "/runs/{id}/remove", "runs tasks"),
-    ("GET", "/runs/{run_id}/artifacts/{id}", "runs +share"),
-    ("POST", "/runs/{run_id}/artifacts/{id}/remove", "runs"),
-    ("GET", "/watchlist", "watchlist_items"),
-    ("POST", "/watchlist", "watchlist_items"),
-    ("POST", "/watchlist/{id}", "watchlist_items"),
-    ("POST", "/watchlist/{id}/remove", "watchlist_items"),
-    ("GET", "/tasks", "tasks"),
-    ("POST", "/tasks", "tasks"),
-    ("GET", "/tasks/new", "tasks"),
-    ("GET", "/tasks/{id}", "tasks"),
-    ("POST", "/tasks/{id}", "tasks"),
-    ("POST", "/tasks/{id}/enable", "tasks"),
-    ("POST", "/tasks/{id}/disable", "tasks"),
-    ("POST", "/tasks/{id}/remove", "tasks"),
-    ("GET", "/tasks/{id}/run", "tasks"),
-    ("POST", "/tasks/{id}/run", "tasks"),
+    (
+        "POST",
+        "/agent_task_runs/{id}/remove",
+        "agent_task_runs agent_tasks",
+    ),
+    (
+        "GET",
+        "/agent_task_runs/{run_id}/artifacts/{id}",
+        "agent_task_runs +share",
+    ),
+    (
+        "POST",
+        "/agent_task_runs/{run_id}/artifacts/{id}/remove",
+        "agent_task_runs",
+    ),
+    ("GET", "/git_items", "git_items"),
+    ("POST", "/git_items", "git_items"),
+    ("POST", "/git_items/{id}", "git_items"),
+    ("POST", "/git_items/{id}/remove", "git_items"),
+    ("GET", "/agent_tasks", "agent_tasks"),
+    ("POST", "/agent_tasks", "agent_tasks"),
+    ("GET", "/agent_tasks/new", "agent_tasks"),
+    ("GET", "/agent_tasks/{id}", "agent_tasks"),
+    ("POST", "/agent_tasks/{id}", "agent_tasks"),
+    ("POST", "/agent_tasks/{id}/enable", "agent_tasks"),
+    ("POST", "/agent_tasks/{id}/disable", "agent_tasks"),
+    ("POST", "/agent_tasks/{id}/remove", "agent_tasks"),
+    ("GET", "/agent_tasks/{id}/run", "agent_tasks"),
+    ("POST", "/agent_tasks/{id}/run", "agent_tasks"),
+    // The list of a task's runs is a page of the task.
+    ("GET", "/agent_tasks/{id}/runs", "agent_tasks"),
     ("GET", "/repos", "repos"),
     ("POST", "/repos", "repos"),
     ("POST", "/repos/{id}", "repos"),
@@ -112,25 +139,45 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/.well-known/oauth-protected-resource", "anyone"),
     ("GET", "/.well-known/oauth-protected-resource/mcp", "anyone"),
     ("GET", "/.well-known/oauth-authorization-server", "anyone"),
-    ("GET", "/api/watchlist_items", "watchlist_items"),
-    ("POST", "/api/watchlist_items", "watchlist_items"),
-    ("GET", "/api/watchlist_items/{id}", "watchlist_items"),
-    ("PATCH", "/api/watchlist_items/{id}", "watchlist_items"),
-    ("DELETE", "/api/watchlist_items/{id}", "watchlist_items"),
+    ("GET", "/api/git_items", "git_items"),
+    ("POST", "/api/git_items", "git_items"),
+    ("GET", "/api/git_items/{id}", "git_items"),
+    ("PATCH", "/api/git_items/{id}", "git_items"),
+    ("DELETE", "/api/git_items/{id}", "git_items"),
     ("GET", "/api/repos", "repos"),
     ("POST", "/api/repos", "repos"),
     ("GET", "/api/repos/{id}", "repos"),
     ("PATCH", "/api/repos/{id}", "repos"),
     ("DELETE", "/api/repos/{id}", "repos"),
-    ("GET", "/api/tasks", "tasks"),
-    ("POST", "/api/tasks", "tasks"),
-    ("GET", "/api/tasks/{id}", "tasks"),
-    ("PATCH", "/api/tasks/{id}", "tasks"),
-    ("DELETE", "/api/tasks/{id}", "tasks"),
-    ("POST", "/api/tasks/{id}/run", "tasks"),
-    ("GET", "/api/runs", "runs"),
-    ("GET", "/api/runs/{id}", "runs +share"),
-    ("GET", "/api/runs/{id}/output", "runs +share"),
+    ("GET", "/api/agents", "agents"),
+    ("POST", "/api/agents", "agents"),
+    ("GET", "/api/agents/{id}", "agents"),
+    ("PATCH", "/api/agents/{id}", "agents"),
+    ("DELETE", "/api/agents/{id}", "agents"),
+    ("GET", "/api/agent_sessions", "agent_sessions"),
+    ("POST", "/api/agent_sessions", "agent_sessions"),
+    ("GET", "/api/agent_sessions/{id}", "agent_sessions"),
+    ("DELETE", "/api/agent_sessions/{id}", "agent_sessions"),
+    ("POST", "/api/agent_sessions/{id}/turns", "agent_sessions"),
+    ("POST", "/api/agent_sessions/{id}/stop", "agent_sessions"),
+    (
+        "GET",
+        "/api/agent_sessions/{id}/turns/{turn_id}/output",
+        "agent_sessions",
+    ),
+    ("GET", "/api/agent_tasks", "agent_tasks"),
+    ("POST", "/api/agent_tasks", "agent_tasks"),
+    ("GET", "/api/agent_tasks/{id}", "agent_tasks"),
+    ("PATCH", "/api/agent_tasks/{id}", "agent_tasks"),
+    ("DELETE", "/api/agent_tasks/{id}", "agent_tasks"),
+    ("POST", "/api/agent_tasks/{id}/run", "agent_tasks"),
+    ("GET", "/api/agent_task_runs", "agent_task_runs"),
+    ("GET", "/api/agent_task_runs/{id}", "agent_task_runs +share"),
+    (
+        "GET",
+        "/api/agent_task_runs/{id}/output",
+        "agent_task_runs +share",
+    ),
     // A run attaches what it made.
     ("POST", "/api/artifacts", "artifacts +run"),
     ("GET", "/api/settings", "settings"),
@@ -170,7 +217,7 @@ impl Caller {
             Self::Stranger => matches!(resources, "anyone" | "no token"),
             Self::CodeSession | Self::PasskeySession => resources != "token",
             Self::Token(scope, _) => covered(scope),
-            Self::RunToken(_) => covered("watchlist_items") || also == "run",
+            Self::RunToken(_) => covered("git_items") || also == "run",
             Self::Connection(_) => matches!(resources, "anyone" | "token"),
             Self::Share(_) => matches!(resources, "anyone" | "no token") || also == "share",
         }
@@ -230,7 +277,7 @@ async fn every_route_lets_in_the_callers_that_its_line_names_and_no_other() {
         sign_in(&request, &ctx).await;
         request.add_header("sec-fetch-site", "same-origin");
         let site = site(&ctx).await;
-        let connected = connect(&request, &site, "/client.json", &["runs"]).await;
+        let connected = connect(&request, &site, "/client.json", &["agent_task_runs"]).await;
         request.clear_cookies();
         request.clear_headers();
 
@@ -291,7 +338,7 @@ async fn every_route_lets_in_the_callers_that_its_line_names_and_no_other() {
         for (method, uri, who) in &asked {
             // A part of a path that names a row gets the run, or a row that isn't there.
             let parts = uri.split('/').map(|part| match part {
-                "{id}" | "{run_id}" if uri.contains("/runs/") => run.id.to_string(),
+                "{id}" | "{run_id}" if uri.contains("/agent_task_runs/") => run.id.to_string(),
                 part if part.starts_with('{') => "999".to_string(),
                 part => part.to_string(),
             });

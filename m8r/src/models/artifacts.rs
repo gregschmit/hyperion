@@ -31,7 +31,7 @@ impl Owner {
     fn column(self) -> Column {
         match self {
             Self::Dashboard(_) => Column::DashboardId,
-            Self::Run(_) => Column::RunId,
+            Self::Run(_) => Column::AgentTaskRunId,
         }
     }
 
@@ -45,7 +45,7 @@ impl Owner {
     pub fn path(self) -> String {
         match self {
             Self::Dashboard(id) => format!("/dashboards/{id}"),
-            Self::Run(id) => format!("/runs/{id}"),
+            Self::Run(id) => format!("/agent_task_runs/{id}"),
         }
     }
 }
@@ -101,7 +101,7 @@ impl Model {
         let mut row = ActiveModel::new();
         match owner {
             Owner::Dashboard(id) => row.dashboard_id = Set(Some(id)),
-            Owner::Run(id) => row.run_id = Set(Some(id)),
+            Owner::Run(id) => row.agent_task_run_id = Set(Some(id)),
         }
         row.name = Set(name);
         row.url = Set(url);

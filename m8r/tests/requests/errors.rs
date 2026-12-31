@@ -1,5 +1,5 @@
 use loco_rs::prelude::*;
-use m8r::models::{errors, runs::Status, tasks};
+use m8r::models::{agent_task_runs::Status, agent_tasks, errors};
 use serial_test::serial;
 
 use crate::support::{queue, queue_one, signed_in, start};
@@ -10,7 +10,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
     signed_in(|request, ctx| async move {
         let db = &ctx.db;
         // A new m8r: no tick came yet, and it has no task.
-        let page = request.get("/watchlist").await.text();
+        let page = request.get("/git_items").await.text();
         assert!(
             page.contains(r#"<a class="count" href="/errors">2 errors</a>"#),
             "{page}"
@@ -22,7 +22,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         );
         assert!(
             page.contains(
-                r#"<li hidden><strong><a href="/tasks/new">tasks</a>:</strong> There&#39;s no task"#
+                r#"<li hidden><strong><a href="/agent_tasks/new">tasks</a>:</strong> There&#39;s no task"#
             ),
             "{page}"
         );
@@ -34,9 +34,9 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             page.contains("<th>Created at</th><th>Subject</th><th>Message</th><th>Cleared at</th>"),
             "{page}"
         );
-        assert!(page.contains(r#"<a href="/tasks/new">tasks</a>"#), "{page}");
+        assert!(page.contains(r#"<a href="/agent_tasks/new">tasks</a>"#), "{page}");
         // A subject can be as long as a repo's path, so it's a value that wraps when it's long.
-        for subject in ["scheduler", r#"<a href="/tasks/new">tasks</a>"#] {
+        for subject in ["scheduler", r#"<a href="/agent_tasks/new">tasks</a>"#] {
             let cell = format!(r#"<td><span class="one-line">{subject}</span></td>"#);
             assert!(page.contains(&cell), "{page}");
         }
@@ -58,7 +58,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             "{page}"
         );
         assert!(!page.contains("tasks</a>:</strong>"), "{page}");
-        assert!(page.contains(r#"<a href="/tasks/new">tasks</a>"#), "{page}");
+        assert!(page.contains(r#"<a href="/agent_tasks/new">tasks</a>"#), "{page}");
         assert_eq!(page.matches(open).count(), 1, "{page}");
         assert!(!page.contains("setInterval"), "{page}");
 
@@ -73,7 +73,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         let page = request.get("/errors").await.text();
         assert!(
             page.contains(&format!(
-                r#"<a href="/runs/{}">task 1 in ~/git/rxg</a>"#,
+                r#"<a href="/agent_task_runs/{}">task 1 in ~/git/rxg</a>"#,
                 failed.id
             )),
             "{page}"
@@ -88,14 +88,14 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
         // The alert has the first line.
         assert!(
             page.contains(
-                "<strong><a href=\"/runs/1\">task 1 in ~/git/rxg</a>:</strong> Run 1 (review) \
+                "<strong><a href=\"/agent_task_runs/1\">task 1 in ~/git/rxg</a>:</strong> Run 1 (review) \
                  failed: the command exited with status 1</li>"
             ),
             "{page}"
         );
 
         // The task's next run goes well, and its error is over.
-        let (task, _) = tasks::Model::find(db, 1).await.unwrap();
+        let (task, _) = agent_tasks::Model::find(db, 1).await.unwrap();
         let next = queue_one(db, &task).await;
         let next = start(db, next, "p").await.into_active_model();
         next.finished(db, Status::Done, String::new(), String::new())
@@ -107,7 +107,7 @@ async fn every_page_shows_the_open_errors_and_one_page_lists_them_all() {
             "{page}"
         );
         assert!(
-            page.contains(r#"<a href="/runs/1">task 1 in ~/git/rxg</a>"#),
+            page.contains(r#"<a href="/agent_task_runs/1">task 1 in ~/git/rxg</a>"#),
             "{page}"
         );
         assert_eq!(page.matches(open).count(), 1, "{page}");

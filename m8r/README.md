@@ -5,11 +5,12 @@ environment.
 
 m8r has one account, in its container, and sets it up the way you set up any computer of
 yours: from your dotfiles repo, which says how to install the dotfiles and which tools there
-are. m8r keeps those tools up to date, and its pages sign them in and clone your repos. It
-runs your commands and prompts there on a schedule, in the repos that you name: to triage
-issues, to review PRs/MRs, to develop, or for anything else. It keeps a watchlist of the
-issues and PRs/MRs that you follow, which you, your agents and Claude Duet all keep current,
-and gives each run the items of its own repo. Each run has a report. Agents can also attach
+are. m8r keeps those tools up to date, and its pages sign them in and clone your repos. An
+agent is one of those tools with a model, an effort and a prompt. m8r runs your agents there
+on a schedule, in the repos that you name: to triage issues, to review PRs/MRs, to develop, or
+for anything else. You can also talk with an agent, in a session. m8r keeps the git items: the
+issues and PRs/MRs that you follow, which you, your agents and Claude Duet all keep current.
+It gives each run the items of its own repo. Each run has a report. Agents can also attach
 designs to a run or refresh reports on a dashboard.
 
 It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion at
@@ -30,25 +31,29 @@ It's a [Loco](https://loco.rs) app (Rust) with a SQLite database, up on hyperion
       │         the API and the MCP endpoint, and
       │         every minute, m8r-cli task tick
       ▼
- the command    $SHELL -lc 'claude -p …', in a clone, with the compiled prompt on stdin
+ an agent       $SHELL -lc 'claude -p …', in a clone, with the compiled prompt on stdin
       │         and a token of its own, for the API
       ▼
- its report     what it prints, which the run's page shows
+ its answer     a run's report, or a session's next turn, which the pages show as it comes
 ```
 
 m8r and its agents run in one container, as one account: it has your username there, and it's
 nobody on the host.
 
-- **Small.** m8r schedules agent runs, keeps your watchlist, and shows what the agents report.
-  The agents do everything else.
-- **Your environment.** A run is a command of yours, as a rule your agent CLI. It starts as the
-  account, with the tools, logins and skills of the account's home. Your dotfiles repo says
-  which tools those are, and how to install each, update it and sign it in. m8r has no list of
-  its own: it installs and updates what the repo declares (see [Tools](#tools)).
+- **Small.** m8r starts your agents, keeps your git items, and shows what the agents say. The
+  agents do everything else.
+- **Your environment.** An agent is one of your agent CLIs. It starts as the account, with the
+  tools, logins and skills of the account's home. Your dotfiles repo says which tools those
+  are, and how to install them, update them and sign them in. m8r installs and updates
+  nothing of its own: it runs the repo's commands (see [Tools](#tools)).
+- **Runs and sessions.** A task starts its agent at its times, with nobody there, and each
+  start is a run with a report. A session is a talk with an agent that you start, and reply
+  in.
 - **A terminal in the browser.** The pages open a shell as the account, to look after its
   home. A sign-in, a clone and an update that you start each run in one.
-- **Your prompts.** A task's prompt is yours. m8r's own part, the watchlist and what you ask
-  of one run go where the prompt says, and the pages show exactly what an agent gets.
+- **Your prompts.** An agent's prompt and a task's prompt are yours. m8r's own part, the git
+  items and what you ask of one run go where the prompts say, and the pages show exactly what
+  an agent gets.
 - **m8r knows where, and the prompt says what.** m8r knows the repos, which items are in
   which, and which run gets which, so an agent starts in one repo with that repo's items.
   What to do with them is the prompt's to say.
@@ -62,8 +67,8 @@ nobody on the host.
   to a guest.
 - **Errors clear themselves.** What's wrong is in one list, on every page. Nobody dismisses an
   error: what raises one clears it too, when its cause is gone.
-- **Idle until it has a task.** m8r installs up, like any other service. It starts no run
-  until you add a task.
+- **Idle until you give it work.** m8r installs up, like any other service. It starts no agent
+  until you add a task or start a session.
 
 ## Deploying
 
@@ -79,7 +84,7 @@ On hyperion, [install](../install) does m8r's part, as root (`sudo ./install`). 
 
 As it starts, the container makes the account that m8r and its agents run as, with your
 username and a home, makes m8r's secret, and migrates the database. m8r is then up, with
-nothing to do: it starts no run until it has a task. Your part, in this order:
+nothing to do: it starts no agent until you give it work. Your part, in this order:
 
 1. Add `m8r.schmit.net` to public DNS.
 2. Load the new site, and the firewall's rules for the container's bridge. The container
@@ -102,7 +107,7 @@ nothing to do: it starts no run until it has a task. Your part, in this order:
    passkey**, and follow the browser prompt. The passkey signs the device in from then on:
    the code is spent, and its session ends after 8 hours.
 
-4. Set up the account, in the pages. Each step is under **Settings**, but the last:
+4. Set up the account, in the pages. Each step is under **Settings**, but the last two:
 
    1. **The username.** The Settings page shows the account's name. It's `M8R_USERNAME` of
       `/etc/default/m8r`, until you save another on that page. The save restarts m8r at
@@ -120,6 +125,8 @@ nothing to do: it starts no run until it has a task. Your part, in this order:
       tool's own login in the terminal that opens.
    5. **The repos.** On the Repos page, give each repo its project's URL. m8r clones it at
       the next tick (see [Repos](#repos)).
+   6. **An agent.** On the Agents page, add an agent: a tool with its model, its effort and
+      a prompt (see [Agents](#agents)). The first agent is the default one.
 
    The account has no `sudo`, and only its home stays from one start of the container to the
    next. So a tool installs into the home. For a Debian package, name it in `M8R_PACKAGES`
@@ -133,11 +140,11 @@ nothing to do: it starts no run until it has a task. Your part, in this order:
    ```
 
 5. In the pages: add a task, and press "Run", then "Start". Until there's a task, every page
-   says that it's missing.
+   says that it's missing. For a first try with no task, type a prompt in the box on the Home
+   page: that starts a [session](#sessions) with the default agent.
 
-The agent's command starts as `claude -p --dangerously-skip-permissions`: nobody is there to
-approve a tool call. Each task has a command of its own. To start every new task with another
-one, set `M8R_AGENT` in `/etc/default/m8r`, and run `m8r restart`.
+m8r writes each agent's command line itself. The line always tells the tool to ask nobody
+before it uses a tool: nobody is there to approve a tool call.
 
 `M8R_MANAGED` says whether the account that m8r runs as is m8r's own to manage. m8r's image
 sets it to `true`: the account there is for m8r alone. m8r then sees to the account's name and
@@ -151,35 +158,41 @@ nothing.
 
 ## Using it
 
-The menu has **Dashboards**, **Runs**, **Watchlist** and **Tasks**, and then **Advanced**,
-which opens a list with what few need every day: **Settings**, **Repos**, **Terminals** and
-**Errors**.
+The m8r mark at the top of each page goes to **Home**. The menu has **Agent**, which opens a
+list with **Agents** and **Tasks**, then **Git items**, and then **Advanced**, which opens a
+list with what few need every day: **Settings**, **Repos**, **Terminals** and **Errors**.
+
+### Home
+
+Home has two parts. At the top is a small box: type a prompt and select **Start**, and m8r
+starts a [session](#sessions) with the default agent and opens its page. Until m8r has an
+agent, a link to add one is in the box's place. Below it are the dashboards.
 
 ### Dashboards and artifacts
 
-The home page opens the first dashboard you created. Pick a tab to see another, or bookmark
-its address. **Manage dashboards** lets you create a dashboard or remove the selected one
-and its artifacts. Creating one with an existing name opens it.
+Home opens the first dashboard you created. Pick a tab to see another, or bookmark its
+address. **Manage dashboards** lets you create a dashboard or remove the selected one and
+its artifacts. Creating one with an existing name opens it.
 
 A run can leave an artifact on its own page, such as a design for an issue. For a
 report you want to see every morning, ask the agent to publish to a named dashboard. For
 example, use this prompt in a task with the pull/merge requests category and `review` action.
 
 ```
-{{ m8r_prompt }}
-
 Summarize these PRs and MRs in a static HTML table grouped by priority.
 Publish it as "Open reviews" on the "Daily" dashboard. Include the repo in the
 artifact name if the task runs in more than one repo.
 
-{{ watchlist }}
+{{ git_items }}
 ```
 
-The agent gets a [helper](bin/artifact) in `M8R_ARTIFACT`. A dashboard can have several
-artifacts. The helper creates a missing dashboard by name. Reusing an artifact name within
-one dashboard or run replaces the content in place. Different runs keep separate copies.
-m8r keeps up to 64 dashboards and 32 artifacts per dashboard or run. At the limit you can
-still refresh an existing artifact.
+The agent learns how to publish from m8r's own part of the prompt, which the task's agent
+has in its prompt (see [Prompts](#prompts)). It gets a [helper](bin/artifact) in
+`M8R_ARTIFACT`. A dashboard can have several artifacts. The helper creates a missing dashboard
+by name. Reusing an artifact name within one dashboard or run replaces the content in place.
+Different runs keep separate copies. An agent in a session has no run, so it publishes only
+to a dashboard. m8r keeps up to 64 dashboards and 32 artifacts per dashboard or run. At the
+limit you can still refresh an existing artifact.
 
 ```sh
 "$M8R_ARTIFACT" 'Design' design.html
@@ -205,7 +218,7 @@ still refresh an existing artifact.
 ### Repos
 
 A repo is a clone, and the project on its forge. m8r works in the repos that it has: a task
-runs in some of them, and a watchlist item is in one.
+runs in some of them, a session can work in one, and a git item is in one.
 
 - **The path** is where the clone is, from the repos dir, which the dotfiles repo says (see
   [Tools](#tools)): with `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that starts with
@@ -254,20 +267,113 @@ runs in some of them, and a watchlist item is in one.
 - **The URL** is the project's, on GitHub or GitLab: `https://git.example.com/group/project`.
   Leave it blank, and m8r reads it from the clone's `origin`. Write it yourself when the
   clone's origin isn't the project that you follow, as with a fork.
-- **A repo with no URL** takes no watchlist items. A task can still run in it.
-- **A repo that's in use stays:** take its items off the watchlist and its tasks off it
-  before you remove it. Its runs stay in the history.
+- **A repo with no URL** takes no git items. A task can still run in it.
+- **A repo that's in use stays:** remove its git items and take its tasks off it before you
+  remove it. Its runs and its sessions stay.
+
+### Agents
+
+An agent is a tool with a model, an effort and a prompt. A task runs with one, and a session
+is a talk with one. The Agents page lists them, the default one first, each with the tasks
+that have it.
+
+- **The name** is what you call the agent: `claude opus high`. No two agents have the same
+  name.
+- **Tool** is the program that the agent is: `claude`, `codex`, `agy` or `opencode`. The form
+  offers the ones of these that your dotfiles repo's `m8r.toml` names in `tools` (see
+  [Tools](#tools)). If the file names none of them, or m8r can't read it, the form offers all
+  four.
+- **Model** is the model, as the tool names it: `opus` for `claude`. It's one word. Blank is
+  the tool's own choice.
+- **Effort** says how hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. A tool
+  may not know each of these. Blank is the tool's own choice.
+- **Default** marks the one agent that the box on Home starts, and that a new task gets. The
+  first agent is the default. Check **Default** on another agent to move it there. When you
+  remove the default agent, the oldest of the others becomes the default.
+- **Prompt** is a template for what the agent gets first: before its task's prompt in a run,
+  and before what you type in a session (see [Prompts](#prompts)). A new agent's prompt
+  starts as `{{ m8r_prompt }}`.
+- **The command** is m8r's to write, from the tool, the model and the effort: you type no
+  command line. Each line tells the tool to ask for no permission, because nobody is there to
+  approve a tool call. It also asks for a stream of JSON, so the pages show what the agent
+  says and does as it comes. The line starts through the login shell of the account that m8r
+  runs as, with the prompt on stdin. An agent's page shows its line under **Command**. These
+  are the lines, each on one line, with a model and an effort:
+
+  ```sh
+  claude -p --dangerously-skip-permissions --model opus --effort high \
+    --output-format stream-json --verbose --include-partial-messages
+  codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --json \
+    -m <model> --effort <effort> -
+  agy --dangerously-skip-permissions --output-format stream-json --model <model> \
+    --effort <effort> -p "$(cat)"
+  opencode run --auto --format json -m <model>#<effort>
+  ```
+
+  A blank model or effort leaves its option out. opencode has no option for the effort, so
+  the effort goes after the model, as the model's variant, and an effort with no model does
+  nothing there. The line for opencode is written from opencode's documentation, and nobody
+  has tried it yet.
+- **A removed agent** takes its sessions with it. m8r refuses to remove an agent that a task
+  has: give that task another agent first. It also refuses while the agent answers in a
+  session.
+
+### Sessions
+
+A session is a talk with an agent, in turns: each prompt of yours with the agent's answer. A
+task's runs start with nobody there. A session is for work that you're there for.
+
+- **To start one,** type a prompt and select **Start**, or press Enter. Shift+Enter starts a
+  new line. The box on Home starts a session with the default agent. The box on an agent's
+  page, and the one on the list of its sessions, start one with that agent. Your browser goes
+  to the session's page.
+- **The place.** The agent works in the directory of the repos, which the dotfiles repo's
+  `m8r.toml` says (`repos_dir`), so it can go into any clone. The box of an agent can name one
+  repo in place of that: the agent then works in that repo's clone. The box on Home names
+  none.
+- **The first turn** gets the agent's prompt, compiled for a session, and then what you typed
+  (see [Prompts](#prompts)). A later turn gets only what you typed: m8r has the tool take up
+  its own conversation again, by the name that the tool gave it in the first turn.
+- **The answer shows as it comes:** what the agent says, and each tool that it uses in one
+  line, as on a run's page (see [Runs](#runs)). When the agent is done, the page has a box
+  for your reply. Below each turn, a fold has the turn's time, duration and status, the
+  command that m8r started, and the input that the agent got.
+- **One turn at a time.** While the agent answers, the page has **Stop** in place of the reply
+  box. **Stop** ends the agent, and what it said so far stays. A turn is `running`, and then
+  `done`, `failed` or `stopped`.
+- **m8r starts a turn at once.** The process that serves the pages starts the agent, so a
+  turn waits for no tick, and no run waits for it. A turn has a run's time limit, two hours:
+  m8r then ends the agent, and the turn failed.
+- **A session keeps its tool.** The model and the effort are the agent's at each turn, so a
+  change to them applies from your next reply. If you give the agent another tool, its
+  sessions take no more replies: start a new one.
+- **The agent's environment** has `M8R_URL`, `M8R_ARTIFACT` and `M8R_TOKEN`, as a run's has.
+  The token works while the agent answers. With it the agent changes the git items, and
+  publishes artifacts to a dashboard (see [Access](#access)).
+- **The list** of an agent's sessions is behind **Sessions**, on the Agents page and on the
+  agent's page: the latest 200, newest first, each with its name, its repo and the status of
+  its last turn. A session's name is the first line of its first prompt. No page lists the
+  sessions of every agent.
+- **Sessions stay.** Nothing prunes them, or the runs. **Remove**, on a session's page, takes
+  the session with all that it says. m8r refuses that while the agent answers.
+- **A restart ends an answer,** because the agent is a child of the process that serves the
+  pages. So m8r's own restart refuses while an agent answers, and `m8r restart` on the host
+  waits (see [Settings](#settings)). If m8r stops anyway, the turn failed, and its error says
+  that m8r stopped.
 
 ### Tasks
 
-A task is a unit of work: a command, the repos that it runs in, and its prompt. It runs at
-its times, or when asked: "Run" queues its runs at once.
+A task is a unit of work: an agent, the repos that it runs in, and a prompt. It runs at its
+times, or when asked: "Run" queues its runs at once.
 
 - **The name** says what the task is for, in your words: `nightly review`. It names the
   task's runs.
-- **The repos** are the ones that the command starts in. Each time the task runs, a run
+- **The agent** is the one that a run starts (see [Agents](#agents)). A new task has the
+  default agent. The tool, the model, the effort and the permissions are the agent's: to
+  change one for a task, give the task another agent.
+- **The repos** are the ones that the agent starts in. Each time the task runs, a run
   starts in each of them, side by side.
-- **The category** says which watchlist items a run gets: `all` the items of the run's repo,
+- **The category** says which git items a run gets: `all` the items of the run's repo,
   its `issues`, its `pull/merge requests`, or `none` (blank). A run never gets another repo's
   items.
 - **Action** narrows the category to `triage` (issues), `review` (PRs/MRs), `work` (either)
@@ -285,7 +391,7 @@ its times, or when asked: "Run" queues its runs at once.
   Hover over a cron expression to see it in words. The next run appears below the times.
   Leave it blank for a task that runs only when asked: the list then says "only when asked".
 - **A task with no schedule** is for one-off work. Keep one or more, such as `ad hoc` or
-  `investigate`, each with its own command, repos and standing prompt, and say what to do
+  `investigate`, each with its own agent, repos and standing prompt, and say what to do
   each time that you run one. The list has the tasks with no schedule first.
 - **"Run"** is on the list and on a task's page. It asks before it queues anything: for a
   prompt of the run's own, and for the repos to run in when the task has several (all of
@@ -296,34 +402,43 @@ its times, or when asked: "Run" queues its runs at once.
 - **Enabled** says whether the task runs at its times. Turn it off to stop a task for
   a while: it then starts nothing by itself, and its runs that wait are dropped, whoever
   asked for them. A run in progress goes on, and "Run" still works.
-- **The command** is the exact line that a run starts, through the login shell of the account
-  that m8r runs as: the model, the effort and the permissions go there. It starts as the
-  agent's command. Any command that reads a prompt on stdin fits, so codex or gemini can take
-  claude's place, and so does one that needs no prompt, such as `make release-notes`.
-- **The prompt** is a template for what the command gets on stdin, which is the run's input
-  (see below). It can be blank, for a command that says what to do itself.
-- **A task that's removed** takes its runs that wait with it. Its other runs stay in the
-  history.
-- **A builtin task** is one that m8r keeps by its name, and not by its ID. So it comes back
-  the same on a new machine. You can't rename it or remove it. Of a builtin task, the pages
-  and the API change only the schedule and whether it's enabled. The list marks each one.
-  The builtin tasks are the ones that your dotfiles repo's `m8r.toml` declares (see
-  [Tools](#tools)). The file says a task's name and all the rest. Where the file gives no
-  `schedule` or no `enabled`, that one is yours to change in the pages, and where it gives
-  one, the file wins and the form shows that field closed. m8r reads the file again at each
-  tick. A task that the file no longer declares stays, as an ordinary task that you can
-  change and remove. So commit your tasks to your dotfiles, and a new m8r has them when it
-  has cloned the repo.
+- **The prompt** is a template for what the agent gets on stdin after its own prompt (see
+  below). It can be blank, for an agent whose own prompt says what to do.
+- **"Runs"** is on the list and on a task's page. It opens the task's runs (see
+  [Runs](#runs)).
+- **A task that's removed** takes its runs with it: the ones that wait, and the ones that are
+  over, with their reports and their artifacts. m8r refuses to remove a task while a run of
+  it is in progress.
 
 ### Prompts
 
-A task's prompt is a [Tera](https://keats.github.io/tera/) template, which m8r compiles
-when the run starts. It can use these, and the task's page lists them:
+An agent's prompt and a task's prompt are [Tera](https://keats.github.io/tera/) templates.
+What an agent gets on stdin is its input, and it has up to three parts, with a blank line
+between them:
 
-- Start agent prompts with `{{ m8r_prompt }}`, then describe the task. m8r tells the agent
-  it runs unattended and explains reports and artifacts. If you select a watchlist category,
-  it includes the watchlist commands even when there are no matching items.
-- `{{ watchlist }}`: the watchlist items that the run gets, one to a line, such as
+1. the agent's prompt;
+2. in a run, the task's prompt;
+3. the run's own prompt, which is what "Run" asked for. In a session, what you typed.
+
+m8r compiles a run's input when the run starts, and a session's when the session starts. A
+part that says nothing leaves no blank line.
+
+**An agent's prompt** can use these, and the agent's page lists them:
+
+- `{{ m8r_prompt }}`: m8r's own part. A new agent's prompt starts with it, and it belongs
+  there: each task of the agent then has it. For a run, it tells the agent that it runs
+  unattended, that its answer is its report, and how it publishes artifacts. If the task has
+  a category, it also says how to change the git items, even when no item matches. For a
+  session, it tells the agent that you read the answer and can reply, how to change the git
+  items, and how to publish to a dashboard. A task's prompt can say it too, for a task whose
+  agent's prompt doesn't.
+- `{{ repo }}` and `{{ repo_url }}`: the repo that the run or the session works in, as its
+  path (see [Repos](#repos)) and as the URL of its project. The path is blank for a session
+  with no repo, and the URL is blank if m8r doesn't know it.
+
+**A task's prompt** can use those, and these, and the task's page lists them:
+
+- `{{ git_items }}`: the git items that the run gets, one to a line, such as
   `- item 12 (high, review): https://… Ship by Friday`. They're the items of the run's
   repo that match both filters, in the order above, up to the item limit. An
   item's number is what the API's commands take. With no items, it's `(nothing)`.
@@ -332,45 +447,44 @@ when the run starts. It can use these, and the task's page lists them:
   the two kinds of run apart: `{% if run_prompt %}Do only this: {{ run_prompt }}{% else %}Triage
   the new issues.{% endif %}`. m8r puts it in as text: it's no template. If the task's prompt
   doesn't write the run's prompt whole, as it is, m8r adds it at the end, after a blank line.
-  So what you ask of a run always gets to its command, and no task needs a change to take
+  So what you ask of a run always gets to its agent, and no task needs a change to take
   it. That's the case when the task's prompt doesn't name it, names it in a part that doesn't
   apply this time, or only tests it (`{% if run_prompt %}`). It's also the case when the
   task's prompt changes it with a filter, or writes it after a test of the whole of it or of
-  its end (`run_prompt == "…"`): the command then gets it both ways.
+  its end (`run_prompt == "…"`): the agent then gets it both ways.
 - `{{ action }}` gives the task's action filter. A blank value selects done items.
-- `{{ repo }}` and `{{ repo_url }}`: the run's repo, as its path (see [Repos](#repos)) and as
-  the URL of its project. The URL is blank if m8r doesn't know it.
 - `{{ category }}`: the task's category: `all`, `issues` or `pull/merge requests`. Blank
   with none.
 - `{{ max_items }}`: the task's max items. It's 0 when a run gets all of them, so a prompt
   can say `{% if max_items %}Do no more than {{ max_items }} of them.{% endif %}`.
-- `{% for item in watchlist_items %}` loops over the same filtered list so you can
+- `{% for item in git_item_rows %}` loops over the same filtered list so you can
   format each line yourself. Each item has `id`, `url`, `category`,
   `priority`, `note` and `action`.
 
 A new task's prompt starts as this, and then you say what to do:
 
 ```
-{{ m8r_prompt }}
-
-The watchlist now:
-{{ watchlist }}
+The git items now:
+{{ git_items }}
 
 ```
 
-A task's page shows its prompt compiled as a run in the first of its repos would get it,
-with the watchlist as it is now. `{{ run_prompt }}` stands there for a run's own prompt, so
-the text shows where one goes. A run's page shows the run's own prompt, and its input: the
-compiled text that its command got. m8r refuses to save a prompt that doesn't compile, with a
-run's prompt or with none, and shows Tera's error.
+An agent's page shows its prompt compiled as a session with no repo would get it, with a
+line that stands for what you type. A task's page shows the input as a run in the first of
+its repos would get it: its agent's prompt and its own, with the git items as they are now.
+`{{ run_prompt }}` stands there for a run's own prompt, so the text shows where one goes. A
+run's page shows the run's own prompt, and its input: the compiled text that its agent got.
+A session's page shows each turn's input. m8r refuses to save a prompt that doesn't compile,
+with a run's prompt or with none, and shows Tera's error.
 
-### The watchlist
+### Git items
 
-The watchlist tracks issues and PRs/MRs by URL. Pick **All**, **Issues** or **PRs/MRs**,
-then combine the repo, priority and action filters with a search for text in a title, URL,
-label or note. The address keeps your filters. The page, API and MCP list urgent items
-first, then high and medium. Within each priority, items with an action come first. The
-rest of the order is by repo, then issues before PRs/MRs, then by number.
+The git items are the issues and PRs/MRs that you follow, each by its URL. On the Git items
+page, pick **All**, **Issues** or **PRs/MRs**, then combine the repo, priority and action
+filters with a search for text in a title, URL, label or note. The address keeps your
+filters. The page, API and MCP list urgent items first, then high and medium. Within each
+priority, items with an action come first. The rest of the order is by repo, then issues
+before PRs/MRs, then by number.
 
 - **The URL says where and what.** An item is in the repo whose project its URL names, and
   it's an issue or a pull/merge request. You say neither. m8r takes an item only for a repo
@@ -380,31 +494,36 @@ rest of the order is by repo, then issues before PRs/MRs, then by number.
 - **Action** tells an automation what to do next. Use `triage` to assess an issue, `review`
   to review a PR/MR, or `work` to make changes for either. **Done** is the empty string
   (`""`), the default. Clear the action when it is complete. At midnight on the
-  server's clock, m8r removes done items from the watchlist. The issues and PRs/MRs stay
-  on the forge. Setting an action starts no run.
+  server's clock, m8r removes done items. The issues and PRs/MRs stay on the forge. Setting
+  an action starts no run.
 - **The note** says why you follow the item. The table shows the full text. You can enter
   a note when adding an item and edit it later through the API or MCP. m8r joins lines
   so each item takes one line in a prompt.
 - **m8r asks the forge** for each item's title and state every ten minutes: `gh` answers for
   github.com, and `glab` for any other host. An item whose issue or PR/MR closed or merged
   leaves the list by itself.
-- **Everyone keeps it.** You do in the pages. An agent does while it runs, as `m8r_prompt`
-  tells it to: an agent that sees a merged MR takes it off the list. Duet does through the MCP
-  endpoint.
+- **Everyone keeps them.** You do in the pages. An agent does while it runs or answers, as
+  `m8r_prompt` tells it to: an agent that sees a merged MR takes it off the list. Duet does
+  through the MCP endpoint.
 
 ### Runs
 
+A run is one start of a task's agent, in one repo. No page lists the runs of every task:
+"Runs", on the list of tasks and on a task's page, opens that task's runs, at
+`/agent_tasks/<id>/runs`. A run always has its task.
+
 The scheduler runs the **tick** every minute in its own process.
 
-1. The tick clears the scheduler's error, removes done watchlist items at local midnight,
+1. The tick clears the scheduler's error, removes done git items at local midnight,
    checks setup and looks at the repos (see [Errors](#errors)).
 2. It queues a run per repo for each task due in this minute. These runs have no prompt of
    their own. It skips repos where such a run of that task is already waiting.
-3. It asks the forges about the watchlist, checks whether a run can reach m8r's API, and
+3. It asks the forges about the git items, checks whether a run can reach m8r's API, and
    looks at the dotfiles repo and asks the tools how they are (see [Tools](#tools)).
 4. It takes the run lock. If another tick holds it, runs are in progress and this tick stops.
 5. It marks any runs still listed as running as failed because the previous tick died.
-6. It updates the tools, if their time has come.
+6. If runs wait, it runs the dotfiles repo's update command, which updates the tools (see
+   [Tools](#tools)). It leaves that out while an agent answers in a session.
 7. It starts the oldest queued run and the other queued runs of its task, one in each repo,
    then waits for them to end.
 
@@ -413,18 +532,18 @@ its account (see [Repos](#repos)).
 
 A run:
 
-1. takes its task and its repo as they are now, and compiles the task's prompt with that
-   repo's items and the run's own prompt. That text is the run's input. It fails here if its
-   repo is gone or is no longer one of the task's, if its clone isn't there, or if the prompt
-   doesn't compile;
-2. starts the command through the login shell, in its clone, with the input on stdin. The
-   login shell gives it the `PATH` and environment that you get in `m8r shell`. It
-   gets nothing of m8r's own environment: not its secret, and not a setting such as
+1. takes its task, the task's agent and its repo as they are now, and compiles the agent's
+   prompt and the task's prompt with that repo's items and the run's own prompt. That text
+   is the run's input. It fails here if its repo is gone or is no longer one of the task's,
+   if its clone isn't there, or if a prompt doesn't compile;
+2. starts the agent's command through the login shell, in its clone, with the input on
+   stdin. The login shell gives it the `PATH` and environment that you get in `m8r shell`.
+   It gets nothing of m8r's own environment: not its secret, and not a setting such as
    `DATABASE_URL`, which a tool in a repo would take for its own;
-3. ends when the command does. m8r kills a run that passes two hours, and whatever the run
+3. ends when the agent does. m8r kills a run that passes two hours, and whatever the run
    started goes with it;
-4. keeps what the command printed. It's `done` if the command exited with 0, and `failed`
-   if not. `done` says that the command ended well, and not that its work is good.
+4. keeps what the agent printed. It's `done` if the command exited with 0, and `failed`
+   if not. `done` says that the agent ended well, and not that its work is good.
 
 - **One task at a time,** in the order they were queued. A task's runs go together,
   one in each of its repos, so a task with ten repos starts ten agents at once. Two
@@ -442,58 +561,53 @@ A run:
   and that it starts within a minute, or after the runs that are ahead of it. You can close
   the browser. The same address shows the run later: what it prints as it comes, its report
   and its artifacts. When one "Run" made several runs, a list of them says the same, at an
-  address of its own: `/runs?id=12,13`.
+  address of its own: `/agent_tasks/<id>/runs?id=12,13`.
 - **A run that waits can be taken back.** "Remove" on its page drops it, and it never starts:
-  a prompt with a mistake in it doesn't have to run. A token needs `tasks` beside `runs` for
-  that. A run that has started stays, and its page says so.
-- **The API is at hand.** The command gets `M8R_URL`, the address on this host, and
-  `M8R_TOKEN`, a token that lasts for the run. It can update watchlist items and publish
+  a prompt with a mistake in it doesn't have to run. A token needs `agent_tasks` beside
+  `agent_task_runs` for that. A run that has started stays, and its page says so.
+- **The API is at hand.** The agent gets `M8R_URL`, the address on this host, and
+  `M8R_TOKEN`, a token that lasts for the run. It can update git items and publish
   artifacts for this run or a dashboard. `M8R_ARTIFACT` points to the publishing helper.
-- **What a run prints is its report.** Include links to public work such as a PR/MR in the
-  report. Attach designs or diagrams as artifacts. m8r collects no other files.
-- **A stream is read.** With `--output-format stream-json --verbose` in a task's command,
-  `claude -p` prints a stream: a line of JSON for each thing that the agent says and does, as
-  it does it, and at the end its answer. m8r knows that stream by its first line. The run's
-  report is then the answer, as `claude -p` prints it alone, and not the lines of JSON. A run
-  that ends with no answer, such as one that m8r killed, leaves the steps that it got to. Any
-  other output is text: m8r reads no other tool's stream. With `--include-partial-messages`
-  too, the stream has what the agent says a few words at a time, as it writes them, and the
-  run's page shows the agent writing:
-
-  ```
-  claude -p --dangerously-skip-permissions --output-format stream-json --verbose
-  --include-partial-messages
-  ```
+- **The agent's answer is the run's report.** Include links to public work such as a PR/MR in
+  the report. Attach designs or diagrams as artifacts. m8r collects no other files.
+- **A stream is read.** Each agent's command asks its tool for a stream: a line of JSON for
+  each thing that the agent says and does, as it does it. Each tool has a stream of its own
+  kind, and m8r knows the kind by the stream's first line. The run's report is the agent's
+  answer, and not the lines of JSON. A run that ends with no answer, such as one that m8r
+  killed, leaves the steps that it got to. What isn't a stream is text: a tool that fails
+  before it begins says why in words. The streams of `claude` and `agy` have what the agent
+  says a few words at a time, as it writes them, so the page shows the agent writing. The
+  streams of `codex` and `opencode` have each thing that the agent says whole.
 - **The list says when, and for how long:** `2026-11-23 06:00 – 06:14 (14 min)`, with the day
   once unless the run ended on another day. It says when a run was created only if the run
   then waited two minutes or more: a tick starts a run within a minute, so that one waited
-  for other runs. Under a run's name is the first line of its own prompt, so the runs of one
-  task can be told apart.
+  for other runs. The list is the task's: its latest 200 runs, newest first. Each has the
+  first line of its own prompt, so the runs of one task can be told apart.
 - **The history keeps what ran:** a run's page shows its task's name, its command, its own
-  prompt if it has one, its input, and what the command printed. That last shows as markdown
-  of GitHub's kind (tables, task lists, footnotes, notes such as `> [!WARNING]`, and a bare
-  web address as a link), and a tab away as it was printed, to copy. A link in it opens in a
-  new window, so the run's page stays open. A part of it can fold, as on GitHub: `<details>` with a
-  `<summary>`, each at the start of a line. Its first line shows, and a click opens the
-  rest. `<details open>` starts open. To look closer, get a shell (`m8r shell`), go to the
-  clone, and resume the agent's session: `claude --resume <id>`. Claude Code leaves a `-p`
-  session out of the list that `claude --resume` shows, so take the id from the name of the
-  session's file in `~/.claude/projects/`.
-- **A run in progress can be watched.** What its command prints goes to a file as it comes,
+  prompt if it has one, its input, and its report. A run's command is the line of its task's
+  agent as the run started. Nothing prunes the runs: a run stays until its task is removed.
+  The report shows as markdown of GitHub's kind (tables, task lists, footnotes, notes such as
+  `> [!WARNING]`, and a bare web address as a link), and a tab away as text, to copy. A link
+  in it opens in a new window, so the run's page stays open. A part of it can fold, as on
+  GitHub: `<details>` with a `<summary>`, each at the start of a line. Its first line shows,
+  and a click opens the rest. `<details open>` starts open. To look closer at a run of
+  `claude`, get a shell (`m8r shell`), go to the clone, and resume the agent's own
+  conversation: `claude --resume <id>`. Claude Code leaves a `-p` conversation out of the
+  list that `claude --resume` shows, so take the id from the name of the conversation's file
+  in `~/.claude/projects/`.
+- **A run in progress can be watched.** What its agent prints goes to a file as it comes,
   and into the run's row when the run ends. While the run is in progress, m8r sends its page
   what's new in the file some ten times a second, over one connection that stays open
-  (`GET /api/runs/<id>/output`, server-sent events). The page has two tabs for it, and m8r
-  sends each on its own. "Raw" is the text as it was written: of a stream, what the agent
-  says, and a line for each tool that it uses. "Markdown" is the same as the agent's steps,
-  which m8r renders: what it said, and each tool that it used, in one line. Not what a tool
-  gave it, and not the steps of the agents that it started. The page adds to what it shows
-  and never loads again, so it stays where you scrolled to. A part that folds is open while
-  the agent writes its step. When the run ends, its report takes the steps' place and the
-  page refreshes the attachments. A share link shows the same. In a terminal, `m8r task runs` lists
-  the runs that aren't over, and `m8r task output id:12` prints what run 12 has printed, as
-  it was printed, and goes on until the run ends. The page and the terminal show only what
-  the command prints: `claude -p` prints its answer, when it's done, unless its command
-  asks for a stream.
+  (`GET /api/agent_task_runs/<id>/output`, server-sent events). The page has two tabs for it,
+  and m8r sends each on its own. "Raw" is the text as it was written: of a stream, what the
+  agent says, and a line for each tool that it uses. "Markdown" is the same as the agent's
+  steps, which m8r renders: what it said, and each tool that it used, in one line. Not what a
+  tool gave it, and not the steps of the agents that it started. The page adds to what it
+  shows and never loads again, so it stays where you scrolled to. A part that folds is open
+  while the agent writes its step. When the run ends, its report takes the steps' place and
+  the page refreshes the attachments. A share link shows the same. In a terminal,
+  `m8r task runs` lists the runs that aren't over, and `m8r task output id:12` prints what
+  run 12 has printed, as it was printed, and goes on until the run ends.
 - **A run can be shared.** Choose **Share** to copy a link to the run and its artifacts.
   Anyone with the link can read them for 72 hours (see [Access](#access)).
 
@@ -538,8 +652,8 @@ to look after it: install a tool, log it in, clone a repo, or see what an agent 
   closed it, a new terminal took its place, or m8r started again."
 - **A terminal's environment is a run's:** what the login shell makes of who the user is, and
   nothing of m8r's own settings (see [Runs](#runs)). `TERM` is `xterm-256color`.
-- **Only a session opens a terminal,** or a token of scope `all` (see [Access](#access) and
-  [Security](#security)).
+- **Only a signed-in browser opens a terminal,** or a token of scope `all` (see
+  [Access](#access) and [Security](#security)).
 
 ### Settings
 
@@ -561,10 +675,11 @@ page (see [Tools](#tools) and [Access](#access)).
   connections belong to a name. So after a change, sign in with a sign-in code from
   `m8r code`, and add a passkey again. The proxy in front of m8r and its certificate must
   answer for the name: m8r changes neither.
-- **Memory limit GB** is the most memory that m8r and its runs get: a whole number of GB from 1
-  to 99999, where 1 GB is 1024³ bytes. With no value, the limit is 62.5% of the system's
-  memory. Where m8r can read the limit that's in force (`/sys/fs/cgroup/memory.max`), the page
-  shows it, with "set" for a limit of whole GB and "automatic" for any other.
+- **Memory limit GB** is the most memory that m8r and its agents get: a whole number of GB
+  from 1 to 99999, where 1 GB is 1024³ bytes. With no value, the limit is 62.5% of the
+  system's memory. Where m8r can read the limit that's in force
+  (`/sys/fs/cgroup/memory.max`), the page shows it, with "set" for a limit of whole GB and
+  "automatic" for any other.
 - **The SSH public key** is the one that m8r's account shows to a forge. Copy it from the
   page, and add it to your account on each forge that m8r clones from or pushes to. Where
   m8r doesn't manage its account, it makes no key and leaves the account's key files alone:
@@ -596,10 +711,12 @@ account, and each start of the pages sees to it:
   when nothing is in progress.
 - **Restart m8r** ends the pages cleanly, with exit status 0. What keeps m8r up must start
   it again after such an end, and not only after a failure. m8r refuses while a restart would
-  end something: a run, or what a tick does before one (see [Tools](#tools)). From the
-  request until the process is gone, no tick starts a run. A request in progress gets its answer, and a connection that stays open is cut after
-  five seconds. The pages get the same five seconds when the system tells them to stop, and
-  from then on no tick starts a run either.
+  end something: a run, what a tick does before one (see [Tools](#tools)), or an agent that
+  answers in a session. From the request until the process is gone, no tick starts a run. A
+  request in progress gets its answer, and a connection that stays open is cut after five
+  seconds. The pages get the same five seconds when the system tells them to stop, and from
+  then on no tick starts a run either. An agent that answers in a session then ends with the
+  pages.
 - **The key pair.** A record with no key pair takes the key in `~/.ssh/id_ed25519`, if the
   home has one: the forges may know that key. Its public key is the one that `ssh-keygen`
   reads from it, whatever the `.pub` beside it holds, so m8r takes no key that has a
@@ -618,8 +735,7 @@ own: it installs them, updates them and signs them in. m8r knows no tool. It kno
 repo's commands, and when to run each. **Tools** is a tab under Settings.
 
 The repo is the dotfiles repo of the [settings](#settings). A file at its root, `m8r.toml`,
-says what m8r needs to know of it. This is the file of the dotfiles that m8r is built for,
-with a task of the kind that the file can declare:
+says what m8r needs to know of it. This is the file of the dotfiles that m8r is built for:
 
 ```toml
 # What m8r needs to know of these dotfiles: see "Tools" in m8r's README.
@@ -635,23 +751,10 @@ auth_check = "dotfiles auth check"
 
 # The tools that an agent can be.
 tools = ["agy", "claude", "codex", "opencode"]
-
-# A task that m8r keeps by its name. With no `enabled` here, you turn it on and off in the
-# pages.
-[[tasks]]
-name = "nightly review"
-category = "pull/merge requests"
-action = "review"
-max_items = 5
-repos = ["gregschmit/hyperion"]
-schedule = ["every weekday at 06:00", "every saturday at 10:00"]
-command = "claude -p --permission-mode acceptEdits"
-prompt = """
-Review each of these, and post what you find.
-"""
 ```
 
-Only `repos_dir` is required, and the `name` of a task.
+Only `repos_dir` is required. The file declares no agents and no tasks: those are rows that
+you keep in the pages.
 
 | Key | What it says |
 | :-- | :-- |
@@ -660,26 +763,18 @@ Only `repos_dir` is required, and the `name` of a task.
 | `update` | The command that updates the environment. m8r runs it in the home before runs start, and the command decides itself whether there's something to do. |
 | `auth` | The command that signs the tools in. It needs a person, so it runs only in a terminal. |
 | `auth_check` | The command that succeeds when every tool is signed in. m8r keeps what it prints. |
-| `tools` | The names of the tools that an agent can be: letters, digits, `-`, `_` and `.`, 64 characters at most. The page shows them, and nothing more reads them yet. |
-| `[[tasks]]` | A builtin task (see [Tasks](#tasks)). |
-| `name` | The task's name. A name is one task: a task of yours that has it becomes this one. |
-| `category`, `action`, `max_items`, `command`, `prompt` | What the task's form takes for each. Left out: no items, every action, no limit, and blank. |
-| `repos` | The paths of the task's repos, as the Repos page has them. Each must be one of m8r's repos. |
-| `schedule` | The task's times: one, or a list. Left out, the schedule is yours to say in the pages. |
-| `enabled` | Whether the task runs at its times. Left out, that's yours to say in the pages, and a new task starts enabled. |
+| `tools` | The names of the tools that an agent can be: letters, digits, `-`, `_` and `.`, 64 characters at most. The page shows them, and an agent's form offers the ones that m8r can start (see [Agents](#agents)). |
 
-A command is a line for the account's login shell, as a task's command is. Each one gets a
+A command is a line for the account's login shell, as an agent's command is. Each one gets a
 login shell of its own, because an install changes what the next command finds on `PATH`.
 `install` starts in the checkout, and the others start in the home. A command gets nothing
 of m8r's own environment (see [Runs](#runs)).
 
 m8r refuses a file that it can't use, and says why: a key that it doesn't know, no
-`repos_dir` or one that says no whole place, a tool's name that's no name, a task with no
-name, two with one name, or a `schedule` that names no time. A misspelled key would else do
-nothing, and nobody would know. A checkout with no `m8r.toml` is an error too: a file that
-went away by mistake doesn't read as one that says nothing. A task that the file declares
-well, and that m8r can't keep, is an error of its own (`m8r.toml tasks`), and the other
-tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
+`repos_dir` or one that says no whole place, a tool's name that's no name, or a tool that
+`tools` names two times. A misspelled key would else do nothing, and nobody would know. A
+`[[tasks]]` table is such a key: the file declares no tasks. A checkout with no `m8r.toml` is
+an error too: a file that went away by mistake doesn't read as one that says nothing.
 
 - **The repos dir** is what the file says, and no page sets it. A repo's path is from it (see
   [Repos](#repos)). m8r reads the file at each tick, and its record takes the file's value.
@@ -716,11 +811,13 @@ tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
   again. **Install**, on the Tools page, runs it now, in a terminal.
 - **`update`** runs by itself before runs start: when a tick has runs to start and none is in
   progress, it runs the command first, and then starts them. So the environment changes
-  under no run. A run's command is a login shell with nobody at a prompt, so nothing else
-  would start the update there. m8r keeps no time for it: the command says itself when
-  there's something to do, as `dotfiles update auto` does, which checks at most every 30
-  minutes. One that fails is the error `update`, until one goes well, and the runs start all
-  the same. **Update**, on the Tools page, runs it in a terminal.
+  under no run. Nor does it change under an agent that answers in a session: the tick then
+  leaves the update to a later tick, and starts the runs. A run's command is a login shell
+  with nobody at a prompt, so nothing else would start the update there. m8r keeps no time
+  for it: the command says itself when there's something to do, as `dotfiles update auto`
+  does, which checks at most every 30 minutes. One that fails is the error `update`, until
+  one goes well, and the runs start all the same. **Update**, on the Tools page, runs it in a
+  terminal.
 - **`auth`** runs only in a terminal, with **Auth** on the Tools page. It signs in each tool
   that needs it, in the account that the agents run as. Most tools print an address to open
   in another tab of your browser, and a code to type there or to paste back. m8r keeps
@@ -728,8 +825,9 @@ tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
 - **`auth_check`** says whether the tools are signed in. m8r runs it every 10 minutes, after
   the `install` that it ran by itself, and after each command that a terminal of the Tools
   page ran. Before that `install`, there's nothing to check, and m8r checks nothing.
-  **Auth check** runs it now. It gets 60 seconds. One that fails is the error `auth`, with the end of what it printed, until
-  one passes. The page shows all of what the last one printed.
+  **Auth check** runs it now. It gets 60 seconds. One that fails is the error `auth`, with
+  the end of what it printed, until one passes. The page shows all of what the last one
+  printed.
 - **With nobody there,** a command has no terminal and nothing to read: one that asks a
   question fails, git asks for no password, and ssh takes the key of a host that it sees for
   the first time (it still refuses a host whose key changed). A clone, a pull, an `install`
@@ -739,14 +837,15 @@ tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
 - **In a terminal, nothing has a time limit:** you're there. A command there waits for no
   run, and no run waits for it. When it ends, m8r checks the sign-ins, and an **Install** or
   an **Update** that went well ends its error.
-- **A file that m8r can't use** is the error `m8r.toml`. Until it's right, the tasks are as
-  they were, and m8r runs none of the file's commands. So the repo's own `update` doesn't
-  run either, and m8r pulls the checkout itself every 10 minutes, with
-  `git pull --ff-only origin`: push the fix, and it gets there.
+- **A file that m8r can't use** is the error `m8r.toml`. Until it's right, m8r runs none of
+  the file's commands. So the repo's own `update` doesn't run either, and m8r pulls the
+  checkout itself every 10 minutes, with `git pull --ff-only origin`: push the fix, and it
+  gets there. The agents, the tasks and their runs go on.
 - **A restart waits** for what a tick does before a run, as it waits for a run: the clone of
   the dotfiles repo, its `install`, a clone of a repo, and the `update`. On the host,
   `m8r restart` waits too, and `m8r restart --now` doesn't: it ends what's in progress, and
-  the next tick starts it again. For **Restart m8r** in the pages, see
+  the next tick starts it again. Both treat an agent that answers in a session as they treat
+  a run, but nothing starts that answer again. For **Restart m8r** in the pages, see
   [Settings](#settings).
 - **The Tools page** shows the dotfiles repo, its checkout and the commit that it's at, each
   thing that the file says by the name of its key, the last check of the sign-ins, and what
@@ -756,10 +855,11 @@ tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
   an `update` that failed, and an `auth_check` that fails.
 - **Where m8r doesn't manage its account** (`M8R_MANAGED` is `false`), it clones nothing and
   runs neither `install` nor `update`, and the page has no button for a command. If the
-  dotfiles repo is cloned at its place, m8r reads its file, keeps its tasks, and checks the
-  sign-ins with `auth_check`.
-- **With no dotfiles repo** in the settings, m8r reads no file, keeps no task of one, and
-  runs no command. The repos dir is the one that the record has.
+  dotfiles repo is cloned at its place, m8r reads its file, and checks the sign-ins with
+  `auth_check`.
+- **With no dotfiles repo** in the settings, m8r reads no file and runs no command. The repos
+  dir is the one that the record has, and an agent's form offers every tool that m8r can
+  start.
 
 In m8r's container, only the home stays from one start to the next (see
 [On hyperion](#on-hyperion)), and the account has no `sudo`. So the `install` must put the
@@ -790,7 +890,7 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`tasks`:** there's no task, so no agent runs. It clears when there's one.
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
 - **`API`:** a tick couldn't reach m8r's pages as a run would, so an agent can't change the
-  watchlist. A tick that can clears it.
+  git items. A tick that can clears it.
 - **`account`:** where m8r manages its account, a start of the pages couldn't write a file for
   what starts m8r, or couldn't read or write its SSH key (see [Settings](#settings)). A start
   that can clears it.
@@ -798,7 +898,7 @@ Nobody clears an error by hand. Whatever raises one clears it too:
   other passkeys work. A passkey prompt that starts raises it, and it clears when you remove
   the passkey on the Passkeys page.
 - **`gh`, `glab`:** the tool is missing, or it failed for a host, when m8r asked a forge about
-  the watchlist. It clears when the tool works, or when no item needs it.
+  the git items. It clears when the tool works, or when no item needs it.
 - **`dotfiles`:** the address of the dotfiles repo gives its checkout no name, or something
   else is at the checkout's place. Or, where m8r manages its account: m8r couldn't clone the
   repo, or couldn't move the checkout that it cloned (see [Tools](#tools)). A repo that
@@ -807,12 +907,8 @@ Nobody clears an error by hand. Whatever raises one clears it too:
   `m8r.toml`, `install`, `update` and `auth`.
 - **`m8r.toml`:** m8r can't use the file of the dotfiles repo, and the error says why. A tick
   reads the file again each minute, and clears the error when the file is right. While the
-  error is open, the tasks are as they were, and m8r runs none of the file's commands. Push
-  the fix: m8r pulls the checkout every 10 minutes until it can use the file.
-- **`m8r.toml tasks`:** the file declares a task that m8r can't keep, and the error says
-  which and why: a repo that m8r doesn't have, a prompt that doesn't compile, or a name that
-  two would have. The task stays as it was. Whatever reads the file clears the error when
-  each task is right.
+  error is open, m8r runs none of the file's commands. Push the fix: m8r pulls the checkout
+  every 10 minutes until it can use the file.
 - **`install`:** the file's `install` failed when m8r ran it by itself. It clears when one
   goes well: m8r's next try, 60 minutes later, or **Install** on the Tools page.
 - **`update`:** the file's `update` failed when m8r ran it before the runs started. It
@@ -830,6 +926,7 @@ Each kind of caller has one way in:
 | Your device | a passkey, which starts a session | The passkey: until you remove it. Its session: 7 days after its last use, 30 days at most |
 | A device with no passkey yet | a sign-in code, which starts a session to add its passkey in | The code: 10 minutes, one use. Its session: 8 hours |
 | An agent in a run | the run's own token | Until the run is over |
+| An agent in a session | the turn's own token | Until its answer is over |
 | An MCP client, such as Claude | a connection, which you approve | Until you revoke it, or the client stays away for 90 days |
 | Another program | a token that you make for it | Until you revoke it |
 | A guest | a share link, for one run | 72 hours |
@@ -849,14 +946,16 @@ logo and web manifest, and what an OAuth client needs before it has a token (see
   or use your device's screen lock. Check **Passkeys** under **Settings** to confirm that
   registration succeeded. A password manager can save its copy before m8r accepts the
   registration.
-- **A session** covers everything: the pages, and the API. One that a passkey started ends 7
-  days after its last use, and 30 days after its start at the latest. Sign in again then. A
-  use is a request of yours that m8r lets through, or what you type in a terminal. A page
-  that's only open is none, whatever it shows: a terminal that nobody types in, or what a run
-  prints. Such a page makes a request, and so a use, only when it lost its connection and
-  connects again. What another site's page loads from m8r is none either. m8r writes a use
-  down once a minute at most, so the 7 days can be a minute short. A session that a sign-in
-  code started ends 8 hours after its start.
+- **A session** covers everything: the pages, and the API. This session is a signed-in
+  browser's, and not a talk with an agent, which is a session of another kind (see
+  [Sessions](#sessions)). One that a passkey started ends 7 days after its last use, and 30
+  days after its start at the latest. Sign in again then. A use is a request of yours that
+  m8r lets through, or what you type in a terminal. A page that's only open is none, whatever
+  it shows: a terminal that nobody types in, or what a run prints. Such a page makes a
+  request, and so a use, only when it lost its connection and connects again. What another
+  site's page loads from m8r is none either. m8r writes a use down once a minute at most, so
+  the 7 days can be a minute short. A session that a sign-in code started ends 8 hours after
+  its start.
 - **The Passkeys page lists the sessions** that are live, this browser's among them: each
   with its passkey, and when it was created, when it was last used, and when it expires at
   the latest. A session's passkey is the one that started it, or the first one that it
@@ -893,8 +992,10 @@ logo and web manifest, and what an OAuth client needs before it has a token (see
   browser. m8r then opens in a window of its own, with its icon and its colors. Sign in there
   with a passkey, or type a sign-in code.
 - **A run's own token** is the agents' way in. m8r gives each run one, with the API's
-  address: `$M8R_TOKEN` and `$M8R_URL`. It covers the watchlist (scope `watchlist_items`),
-  lets the run publish artifacts, and works while the run is in progress.
+  address: `$M8R_TOKEN` and `$M8R_URL`. It covers the git items (scope `git_items`), lets the
+  run publish artifacts, and works while the run is in progress. An agent that answers in a
+  session gets such a token for its turn. That one works while the agent answers, and it
+  publishes artifacts only to a dashboard.
 - **A connection** is what you approve for an OAuth client, such as Claude (see below). Its
   token covers the connection's scope at the MCP endpoint, and nothing else: the pages and the
   API refuse it. **Connections**, a tab under **Settings** (`/connections`), lists each
@@ -903,8 +1004,8 @@ logo and web manifest, and what an OAuth client needs before it has a token (see
 - **A token** is for another program (see below). You make it on purpose, for a scope, and it
   works until you revoke it. A program that speaks MCP uses a connection, so nothing needs a
   token until you write a program of your own. A token covers its scope: the API's part of
-  each resource that the scope names, and that resource's pages too. `/tasks` and
-  `/api/tasks` are both `tasks`. Only `all` covers the errors, which tell of every
+  each resource that the scope names, and that resource's pages too. `/agent_tasks` and
+  `/api/agent_tasks` are both `agent_tasks`. Only `all` covers the errors, which tell of every
   part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
   scope names them. A run's own token and a share link never open them. Only `all` covers
   the terminals as well: a terminal is a shell of the account that m8r runs as. The same
@@ -943,78 +1044,103 @@ endpoint takes a token and nothing else: one that you made, or one that a client
 signed in with OAuth.
 
 ```sh
-m8r task token name:duet scope:watchlist_items,repos,runs   # prints the token, this one time
-m8r task tokens                                             # lists them
-m8r task revoke name:duet                                   # ends one
+m8r task token name:duet scope:git_items,repos,agent_task_runs   # prints the token, one time
+m8r task tokens                                                  # lists them
+m8r task revoke name:duet                                        # ends one
 ```
 
-- **A scope** says what a token covers: `all`, or one or more of `watchlist_items`, `repos`,
-  `tasks`, `runs`, `dashboards` and `artifacts`, with commas between them. A token for
-  `tasks` can write a command that runs as the account. Give each token the least it needs.
-  No scope names the errors, the settings, the tools, the connections or the terminals: only
-  `all` covers them. m8r keeps a SHA-256 digest of each token.
+- **A scope** says what a token covers: `all`, or one or more of `git_items`, `repos`,
+  `agents`, `agent_sessions`, `agent_tasks`, `agent_task_runs`, `dashboards` and `artifacts`,
+  with commas between them. A token for `agents`, `agent_sessions` or `agent_tasks` can have
+  an agent do anything as the account: it writes a prompt, or starts an agent with one. Give
+  each token the least it needs. No scope names the errors, the settings, the tools, the
+  connections or the terminals: only `all` covers them. m8r keeps a SHA-256 digest of each
+  token.
 - **The API** takes and gives JSON:
 
   ```sh
-  curl https://m8r.schmit.net/api/watchlist_items -H "Authorization: Bearer $TOKEN"
-  curl https://m8r.schmit.net/api/watchlist_items -H "Authorization: Bearer $TOKEN" \
+  curl https://m8r.schmit.net/api/git_items -H "Authorization: Bearer $TOKEN"
+  curl https://m8r.schmit.net/api/git_items -H "Authorization: Bearer $TOKEN" \
     --json '{"url": "https://github.com/o/r/pull/7", "action": "review"}'
-  curl -X PATCH https://m8r.schmit.net/api/watchlist_items/1 -H "Authorization: Bearer $TOKEN" \
+  curl -X PATCH https://m8r.schmit.net/api/git_items/1 -H "Authorization: Bearer $TOKEN" \
     --json '{"priority": "high"}'
-  curl -X DELETE https://m8r.schmit.net/api/watchlist_items/1 -H "Authorization: Bearer $TOKEN"
+  curl -X DELETE https://m8r.schmit.net/api/git_items/1 -H "Authorization: Bearer $TOKEN"
   ```
 
-  `repos` and `tasks` work the same way. A column goes by its own name. A `POST` of a
-  watchlist item whose URL is already there and a `PATCH` by id both update only the fields
-  supplied. Set `"action": ""` to clear an action. The URL determines `repo` and `category`.
-  Combine list filters as in `?category=issues&repo_id=1&priority=high&action=work&q=login`.
-  Omit `action` for all actions or send `action=` for done items. The MCP tools accept the
-  same fields and filters. A repo has a `path` and a `url`. Where m8r manages its account, a
-  `POST` of a repo needs only the `url`, and m8r clones it (see [Repos](#repos)). A task's
-  `repos` and `schedule` are arrays. Identify repos by their paths. A task with no `schedule`
-  runs only
-  when asked, and the list has the tasks with no `schedule` first, as the page has. A task's
-  `builtin` is true for one that m8r keeps by its name (see [Tasks](#tasks)): a `PATCH` of
-  it changes only `schedule` and `enabled`, and a `DELETE` is refused, each with a 400 that
-  says so. Set a task's
-  `action` to `"all"` (default), `"triage"`, `"review"`, `"work"` or `""` (done). With a
-  blank `category` the prompt gets no items and `action` must be `"all"`.
-  A task's `enabled` is true or false. Its `next` is null while it's false, and when it has
-  no times. `POST /api/tasks/<id>/run` queues the task's runs and answers with them. It takes
-  a `prompt`, the runs' own, and `repos`, the ones of the task's repos to run in. Both are
-  optional. With `repos` left out, or null, a run starts in each of the task's repos. With no
-  body, each of those runs has no prompt of its own either. m8r refuses a body that isn't an
-  object, or that has any other field, so a misspelled `repos` doesn't start a run in each
-  repo.
+  `repos`, `agents` and `agent_tasks` work the same way. A column goes by its own name. A
+  `POST` of a git item whose URL is already there and a `PATCH` by id both update only the
+  fields supplied. Set `"action": ""` to clear an action. The URL determines `repo` and
+  `category`. Combine list filters as in
+  `?category=issues&repo_id=1&priority=high&action=work&q=login`. Omit `action` for all
+  actions or send `action=` for done items. The MCP tools accept the same fields and filters.
+  A repo has a `path` and a `url`. Where m8r manages its account, a `POST` of a repo needs
+  only the `url`, and m8r clones it (see [Repos](#repos)). What can't be saved comes back as
+  a 400 with the reason in `description`.
+- **An agent** has a `name`, a `tool`, a `model`, an `effort`, a `prompt` and `default`, which
+  is true for one agent (see [Agents](#agents)). A `PATCH` with `"default": true` moves the
+  default to that agent. A `DELETE` is refused, with a 400 that says why, for an agent that a
+  task has, and for one that answers in a session.
+- **A task** has its agent as `agent_id`. A `POST` with none gives the task the default
+  agent. A task's `repos` and `schedule` are arrays. Identify repos by their paths. A task
+  with no `schedule` runs only when asked, and the list has the tasks with no `schedule`
+  first, as the page has. Set a task's `action` to `"all"` (default), `"triage"`, `"review"`,
+  `"work"` or `""` (done). With a blank `category` the prompt gets no items and `action` must
+  be `"all"`. A task's `enabled` is true or false. Its `next` is null while it's false, and
+  when it has no times. `POST /api/agent_tasks/<id>/run` queues the task's runs and answers
+  with them. It takes a `prompt`, the runs' own, and `repos`, the ones of the task's repos to
+  run in. Both are optional. With `repos` left out, or null, a run starts in each of the
+  task's repos. With no body, each of those runs has no prompt of its own either. m8r refuses
+  a body that isn't an object, or that has any other field, so a misspelled `repos` doesn't
+  start a run in each repo.
 
   ```sh
-  curl https://m8r.schmit.net/api/tasks/3/run -H "Authorization: Bearer $TOKEN" \
+  curl https://m8r.schmit.net/api/agent_tasks/3/run -H "Authorization: Bearer $TOKEN" \
     --json '{"prompt": "Find out why the login test is flaky.", "repos": ["o/r"]}'
   ```
 
-  `/api/runs` can be read. A run has its own `prompt`, blank when it has none. One run, by
-  its id, also has its `input`, which is what its command got on stdin, and its `output`.
-  `GET /api/runs/<id>/output` sends what a run prints as it comes, as server-sent events,
-  until the run is over: `start`, then `raw` (more of the text) and
+- **The runs** can be read, at `/api/agent_task_runs`: the latest 50, or fewer with `?limit=`.
+  A run has its task as `agent_task_id`, and its own `prompt`, blank when it has none. One
+  run, by its id, also has its `input`, which is what its agent got on stdin, and its
+  `output`. `GET /api/agent_task_runs/<id>/output` sends what a run prints as it comes, as
+  server-sent events, until the run is over: `start`, then `raw` (more of the text) and
   `step` (a step as HTML, with its `id`, and `open` while the agent writes it), `started`
   once, when the run is in progress (at the start of a run that waited, or after the first
   events of a run that had started before), and `over`. The stream ends with no `over` when
-  the session that opened it ends, or its token is revoked: m8r asks again every 5 seconds. A
-  guest's stream lasts as long as its run. What can't be saved comes back as a 400 with the
-  reason in `description`.
+  the browser's session that opened it ends, or its token is revoked: m8r asks again every 5
+  seconds. A guest's stream lasts as long as its run.
+- **A session** starts with `POST /api/agent_sessions` (see [Sessions](#sessions)). The body
+  has the `prompt`, and can have `agent_id` (left out: the default agent) and `repo_id` (left
+  out: the directory of the repos). The agent starts at once, and the answer is the session
+  with its `turns`, of which the first is `running`. m8r refuses a field that it doesn't
+  know.
+
+  ```sh
+  curl https://m8r.schmit.net/api/agent_sessions -H "Authorization: Bearer $TOKEN" \
+    --json '{"prompt": "Which of my PRs wait for a review?"}'
+  ```
+
+  A session has `id`, `agent_id`, `repo_id`, `name`, `tool`, `status` (its last turn's),
+  `created_at` and `updated_at`. A turn has `id`, `agent_session_id`, `status`, `command`,
+  `prompt`, `input`, `output`, `error`, `created_at` and `finished_at`. Its `output` is what
+  the agent said and did, as markdown, when the turn is over.
+  `GET /api/agent_sessions?agent_id=<id>` lists an agent's latest 50 sessions, and
+  `GET /api/agent_sessions/<id>` gives one with its turns.
+  `POST /api/agent_sessions/<id>/turns` takes a `prompt` and replies: the answer is the new
+  turn. `POST /api/agent_sessions/<id>/stop` stops the agent, and `DELETE` removes the
+  session. `GET /api/agent_sessions/<id>/turns/<turn_id>/output` sends what the agent says
+  and does as it comes, as a run's stream does.
 - **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
   gives `username`, `dotfiles_repo`, `repos_dir`, `ssh_public_key`, `fqdn`, `memory_limit_gb`
   and `restart`. `PATCH` changes `username`, `dotfiles_repo`, `fqdn` and `memory_limit_gb`,
   only the fields supplied, and answers the same way. Nobody sets `repos_dir` here: the
-  dotfiles repo's `m8r.toml` says it (see [Tools](#tools)). `memory_limit_gb` is a whole number, or `null`
-  for no value. The body is an object, and
-  m8r refuses a field that it doesn't know, by its name (422): a misspelled one, or a key. It
-  refuses a `memory_limit_gb` that is text, such as `"16"`, the same way. Nothing gives or
-  takes the private key.
+  dotfiles repo's `m8r.toml` says it (see [Tools](#tools)). `memory_limit_gb` is a whole
+  number, or `null` for no value. The body is an object, and m8r refuses a field that it
+  doesn't know, by its name (422): a misspelled one, or a key. It refuses a `memory_limit_gb`
+  that is text, such as `"16"`, the same way. Nothing gives or takes the private key.
 
   ```sh
   curl -X PATCH https://m8r.schmit.net/api/settings -H "Authorization: Bearer $TOKEN" \
-    --json '{"repos_dir": "~/git", "memory_limit_gb": null}'
+    --json '{"memory_limit_gb": null}'
   ```
 
   `restart` says what the record means for m8r, where m8r manages its account (see
@@ -1025,17 +1151,19 @@ m8r task revoke name:duet                                   # ends one
 - **Publishing** takes `POST /api/artifacts` with a `name` and either `html` (a self-contained
   page) or `url` (HTTPS). A run token identifies the run automatically. Supply `dashboard` to
   publish to that dashboard instead. A token with scope `artifacts` can publish to dashboards
-  by name. A dashboard name is required outside a run. The response gives the artifact
-  `id`, `name`, `dashboard_id` and `run_id`, with one of those last two null.
+  by name. A dashboard name is required outside a run, so the token of a session's turn
+  needs one too. The response gives the artifact `id`, `name`, `dashboard_id` and
+  `agent_task_run_id`, with one of those last two null.
 
   ```sh
   curl https://m8r.schmit.net/api/artifacts -H "Authorization: Bearer $TOKEN" \
     --json '{"name":"Open reviews","dashboard":"Daily","html":"<h1>All clear</h1>"}'
   ```
 
-  The `dashboards` scope opens the home page and manages dashboards and their contents.
-  A bearer token needs both `runs` and `artifacts` to view or remove a run's artifacts or
-  get a share link. The run JSON and MCP reports omit artifacts.
+  The `dashboards` scope opens Home and manages dashboards and their contents. The box on
+  Home that starts a session needs `agent_sessions`. A bearer token needs both
+  `agent_task_runs` and `artifacts` to view or remove a run's artifacts or get a share link.
+  The run JSON and MCP reports omit artifacts.
 - **A terminal** has a WebSocket, which its page opens: `GET /api/terminals/<id>/socket`. m8r
   sends what the terminal prints as binary messages, and two events as text. `{"event":
   "start", "at": 0}` comes first, and again to a page that fell behind by more than m8r
@@ -1052,14 +1180,14 @@ m8r task revoke name:duet                                   # ends one
   ends the socket when it doesn't. When a session ends, m8r ends its sockets at once, and
   its cookie opens no new one. The terminals themselves have no API: the pages open and close
   them.
-- **The MCP endpoint** keeps the watchlist, as tools: `list_watchlist_items`,
-  `add_watchlist_item`, `update_watchlist_item` and `remove_watchlist_item`. Three more tools
-  only read: `list_repos` shows the repos that m8r works in, and `list_runs` and `get_run`
-  show the runs: each with its own `prompt`, and one run with its `input` and `output` too.
-  No tool changes a repo, a task or a run, and none starts a run: the pages
-  and the API do that. It speaks streamable HTTP with no sessions. A client sees the tools of
-  its token's resources, and no others. Each tool says whether it only reads and whether it
-  removes something, which a client's approval step goes by.
+- **The MCP endpoint** keeps the git items, as tools: `list_git_items`, `add_git_item`,
+  `update_git_item` and `remove_git_item`. Three more tools only read: `list_repos` shows the
+  repos that m8r works in, and `list_agent_task_runs` and `get_agent_task_run` show the runs:
+  each with its own `prompt`, and one run with its `input` and `output` too. No tool changes
+  a repo, an agent, a task or a run, and none starts a run or a session: the pages and the
+  API do that. It speaks streamable HTTP with no sessions of its own. A client sees the tools
+  of its token's resources, and no others. Each tool says whether it only reads and whether
+  it removes something, which a client's approval step goes by.
 - **A client signs in with OAuth,** as the Model Context Protocol's authorization
   specification has it (revision 2026-07-28). m8r takes a client that names itself by a
   Client ID Metadata Document: the client's `client_id` is the HTTPS address of a document
@@ -1077,24 +1205,24 @@ m8r task revoke name:duet                                   # ends one
   3. m8r reads the client's document. The page says who asks: the host of the document in
      its headline, then the client's name as the document gives it, and the redirect URI
      that your browser goes back to. Check them, and approve only what you started yourself.
-  4. The page lists the scopes that the client asked for, of `watchlist_items`, `repos` and
-     `runs`. Clear the ones that it doesn't need, and select **Approve**. **Deny** sends your
-     browser back with a no.
+  4. The page lists the scopes that the client asked for, of `git_items`, `repos` and
+     `agent_task_runs`. Clear the ones that it doesn't need, and select **Approve**. **Deny**
+     sends your browser back with a no.
 
   The client then has a connection. It works until you revoke it on the **Connections** page,
   or until the client stays away for 90 days.
 - **A connection** covers the MCP tools of its scope, and nothing else of m8r. With
-  `watchlist_items` a client keeps the watchlist, with `repos` it reads the repos, and with
-  `runs` it reads the runs: each one's own prompt, its input (what its command got) and its
-  output (what its command printed). A connection has no other scope. Its token
+  `git_items` a client keeps the git items, with `repos` it reads the repos, and with
+  `agent_task_runs` it reads the runs: each one's own prompt, its input (what its agent got)
+  and its output (its report). A connection has no other scope. Its token
   doesn't open the API, where a token of your own with scope `repos` also changes the repos.
   A tool outside the scope is no tool to that client, and m8r doesn't tell a client to come
   back for more scope (it sends no `insufficient_scope`). To change the scope, revoke the
   connection and connect the client again.
 - **Claude Duet** connects with OAuth. In Claude's settings, add a custom connector with the
   URL `https://m8r.schmit.net/mcp`, and approve it on m8r's consent page. With all three
-  scopes it keeps the watchlist, and reads the repos and the runs. With `watchlist_items`
-  alone, it sees the watchlist's four tools and nothing else of m8r.
+  scopes it keeps the git items, and reads the repos and the runs. With `git_items` alone, it
+  sees the four tools of the git items and nothing else of m8r.
 - **Claude Code** on another computer connects the same way. Add the endpoint, then start
   the sign-in with `/mcp` in Claude Code:
 
@@ -1106,10 +1234,10 @@ m8r task revoke name:duet                                   # ends one
 - **A token of your own works too,** and it's the way in for a client that has no document
   of its own. The client sends a fixed header: `Authorization: Bearer <token>`, or
   `--header "Authorization: Bearer $TOKEN"` for Claude Code. Make it a token for
-  `watchlist_items,repos,runs`, or for less.
+  `git_items,repos,agent_task_runs`, or for less.
 
-- **A run needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`
-  (see [Access](#access)).
+- **An agent needs no token of yours.** m8r gives each run one of its own, in `M8R_TOKEN`,
+  and each turn of a session too (see [Access](#access)).
 
 ## Updating
 
@@ -1458,6 +1586,80 @@ them in, and its `m8r.toml` names the commands for that (see [Tools](#tools)).
 - **`m8r refresh`** is new on the host: it gives the account a new home, and keeps the
   database (see [On hyperion](#on-hyperion)).
 
+### Agents, sessions and git items
+
+A task has an agent now, in place of a command, and a session is a talk with an agent (see
+[Agents](#agents) and [Sessions](#sessions)). The watchlist's items are the git items. The
+update gives the tables, the pages, the API and the MCP tools those names, and nothing
+answers to the old ones. One migration does it, in one transaction, and you do nothing by
+hand in the database. Update when no run is in progress, as for every update.
+
+- **What the migration keeps:** the tasks with their repos, the runs of those tasks, the git
+  items, the dashboards, the artifacts, the errors, the tokens and the connections. Each row
+  keeps its id.
+- **Each task gets an agent.** The migration makes one agent for each model and effort that
+  the tasks' commands name, after `--model` and `--effort`. The agent's name says them, as
+  `claude opus high`, and its tool is `claude`. The agent of the most tasks is the default.
+  On hyperion, the five tasks all get one agent, `claude opus high`.
+- **`{{ m8r_prompt }}` moves to the agent.** A task whose prompt started with it gets an agent
+  whose prompt is `{{ m8r_prompt }}`, and the task's own prompt loses that start. A task
+  whose prompt didn't start with it gets an agent with no prompt, whose name ends with
+  `(no m8r prompt)`. So each run gets the input that it got before.
+- **Only the model and the effort of a command are carried.** m8r writes the command line
+  now, so the rest of a task's command is gone: other options, and a command that wasn't
+  Claude Code's. Every task has a `claude` agent after the update, which runs with
+  `--dangerously-skip-permissions`, whatever the command said. For another tool, change the
+  agent's tool, or add an agent and give it to the task. A run that's over keeps the command
+  that it ran.
+- **Runs with no task are dropped,** with their artifacts: a run goes with its task now.
+  Those were the runs of tasks that you removed. An error of such a run stays, with no link
+  to it. The copy of the database from before the update has them.
+- **A task that's removed takes all its runs with it** from now on, and m8r refuses to remove
+  one while a run of it is in progress.
+- **Prompts:** `{{ watchlist }}` is `{{ git_items }}`, and the `watchlist_items` of a loop is
+  `git_item_rows`. The migration renames both in the tasks' prompts.
+- **`m8r.toml` declares no tasks.** A `[[tasks]]` table is a key that m8r doesn't know now, so
+  the file is the error `m8r.toml` until you take the table out: do that before the update,
+  or after it. The tasks that the file declared stay, as tasks of the pages, and nothing of
+  one is closed to the form any more. The error `m8r.toml tasks` is gone, and the migration
+  clears an open one.
+- **`M8R_AGENT` does nothing.** Take its line out of `/etc/default/m8r`. A new task starts
+  with the default agent.
+- **Tokens and connections:** the scopes `watchlist_items`, `tasks` and `runs` are
+  `git_items`, `agent_tasks` and `agent_task_runs`. The migration renames them in the tokens
+  and the connections that you have, so they cover what they did. Two scopes are new:
+  `agents` and `agent_sessions`.
+- **The pages** are at `/agents`, `/agent_tasks` and `/git_items`, and a run's page is at
+  `/agent_task_runs/<id>`. Nothing is at `/tasks`, `/runs` or `/watchlist` any more, so an
+  old bookmark finds nothing. No page lists the runs of every task: "Runs" on a task opens
+  that task's (`/agent_tasks/<id>/runs`). The menu has no **Dashboards** entry: the m8r mark
+  goes to Home, which shows them under the box that starts a session.
+- **A share link from before the update opens nothing:** it has the run's old address in
+  it. Share the run again.
+- **The API** is at `/api/git_items`, `/api/agent_tasks` and `/api/agent_task_runs`, and
+  nothing is at the old paths. `/api/agents` and `/api/agent_sessions` are new. A task's JSON
+  has `agent_id`, and no `command` and no `builtin`: m8r takes no notice of a `command` that
+  a script still sends. A run's JSON has `agent_task_id` where it had `task_id`, and an
+  artifact's has `agent_task_run_id` where it had `run_id`. Change your scripts.
+- **The MCP tools** of the git items and of the runs have new names: `list_git_items`,
+  `add_git_item`, `update_git_item`, `remove_git_item`, `list_agent_task_runs` and
+  `get_agent_task_run`. A client that's connected keeps its connection. It calls the tools
+  by their old names until it reads the list of tools again: start the client anew, or
+  connect it again, if it says that a tool is unknown.
+- **A run's output is always a stream now** (see [Runs](#runs)), so a run's page shows the
+  agent's steps as they come, for each task.
+- **The database:** `tasks`, `task_repos` and `runs` are `agent_tasks`, `agent_task_repos`
+  and `agent_task_runs`, and `watchlist_items` is `git_items`. A task has `agent_id`, and no
+  `command` and no `builtin`. A run has `agent_task_id`, which is never null. `agents`,
+  `agent_sessions` and `agent_session_turns` are new (see [Development](#development)).
+
+Rolling the migration back gives the tables, the scopes and the prompts' names their old
+form. Each task gets a command again, which the migration writes from its agent: the tool's
+line with the agent's model and effort. A task whose agent's prompt starts with
+`{{ m8r_prompt }}` gets that at the start of its own prompt again. The rest of an agent's
+prompt is lost, and so are the agents and every session. The runs that the update dropped
+don't come back.
+
 ### Every update
 
 As `gns`, in `/srv/hyperion`: `git pull && sudo ./install`. `install` builds the new image.
@@ -1466,7 +1668,7 @@ starts the container again with the new image. The new m8r migrates the database
 starts, so an older m8r never serves a newer database. If a run is in progress, `install`
 says so, and the container keeps the image that it has, over a reboot too, until you give it
 the new one. A command of the dotfiles repo that m8r runs by itself counts as a run here
-(see [Tools](#tools)):
+(see [Tools](#tools)), and so does an agent that answers in a session:
 
 ```sh
 m8r restart          # waits for the runs to end, and then does the same
@@ -1487,8 +1689,9 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   root's container: podman makes the unit from
   [m8r.container](../src/etc/containers/systemd/m8r.container). In it, one
   `m8r-cli start --scheduler` serves the pages and runs the ticks. The agents are its
-  children, and so are the terminals' shells: a restart ends the terminals. systemd starts
-  the container at boot, and again whenever it ends.
+  children: a tick starts the agents of the runs, and the pages start the agent of a
+  session. The terminals' shells are its children too, so a restart ends the terminals.
+  systemd starts the container at boot, and again whenever it ends.
 - **The account.** The container starts in its [entrypoint](container/entrypoint), as its
   root. The entrypoint makes the account, with uid 1000 and bash as its login shell, and then
   becomes it for good: from then on nothing in the container is root, and nothing can become
@@ -1499,7 +1702,7 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - **On the host, the account is nobody.** The container has ids of its own. Its root is uid
   1000000 on the host, and the account is 1001000: no user of the host.
 - **What stays** is two directories of the host: `/var/lib/m8r/data`, which is `/data` in the
-  container (the database, the locks, the secret, and what a run prints while it's in
+  container (the database, the locks, the secret, and what an agent prints while it's in
   progress), and `/var/lib/m8r/home`, which is `/home`. All else in the container comes from
   the image, new at each start.
 - **The image** is a Debian with git, a C compiler, Python and the like (see the
@@ -1507,16 +1710,16 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   settings adds Debian packages. `install` asks for Debian's newest base image each time,
   and builds on it: that is how the packages in the image get their updates.
 - **The settings** are in `/etc/default/m8r`, which `install` writes once and then leaves to
-  you: where m8r is reached (`HOST`), the account's name (`M8R_USERNAME`), the agent's
-  command (`M8R_AGENT`), and the packages (`M8R_PACKAGES`). They are the container's
-  environment. After a change, run `m8r restart`. `HOST` and `M8R_USERNAME` are the first
-  start's values: m8r then keeps the name that it's reached at (FQDN) and the username on
-  its Settings page, and those rule. The container reads them at each start, from
-  `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`, which m8r writes. m8r takes
-  the name from a `HOST` that is `https://` and a name, and no more. A `HOST` with a port
-  or a path stays m8r's address until the Settings page has an FQDN.
-- **The secret** signs the sessions' cookies, the share links and the runs' tokens, and seals
-  the sign-in codes and the refresh tokens. The entrypoint makes it at the first start, in
+  you: where m8r is reached (`HOST`), the account's name (`M8R_USERNAME`), and the packages
+  (`M8R_PACKAGES`). They are the container's environment. After a change, run `m8r restart`.
+  `HOST` and `M8R_USERNAME` are the first start's values: m8r then keeps the name that it's
+  reached at (FQDN) and the username on its Settings page, and those rule. The container
+  reads them at each start, from `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`,
+  which m8r writes. m8r takes the name from a `HOST` that is `https://` and a name, and no
+  more. A `HOST` with a port or a path stays m8r's address until the Settings page has an
+  FQDN.
+- **The secret** signs the sessions' cookies, the share links and the agents' tokens, and
+  seals the sign-in codes and the refresh tokens. The entrypoint makes it at the first start, in
   `/var/lib/m8r/data/secret`. `M8R_SECRET` in the container's environment takes its place.
 - **Limits.** The container's memory limit is the one on m8r's Settings page (Memory limit
   GB), or else 62.5% of the router's memory. m8r writes it to
@@ -1541,11 +1744,12 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - **A new home.** `m8r refresh` deletes all that's in the account's home, and starts the
   container again. That's the clones of the repos, with the work in them that isn't pushed,
   the tools and their sign-ins, and the dotfiles. The database stays, with the settings, the
-  tasks, the watchlist and the runs. From it, m8r sets the account up again: it writes the
-  account's SSH key, clones the dotfiles repo, runs its `install`, and clones the repos (see
-  [Tools](#tools)). Then sign the tools in, with **Auth** on the Tools page. `m8r refresh`
-  asks first, and waits for the runs as `m8r restart` does. `--yes` doesn't ask, and `--now`
-  doesn't wait.
+  agents, the tasks, the git items, the runs and the sessions. A session from before can't
+  go on: its tool kept the conversation in the home. From the database, m8r sets the account
+  up again: it writes the account's SSH key, clones the dotfiles repo, runs its `install`,
+  and clones the repos (see [Tools](#tools)). Then sign the tools in, with **Auth** on the
+  Tools page. `m8r refresh` asks first, and waits for the runs as `m8r restart` does. `--yes`
+  doesn't ask, and `--now` doesn't wait.
 - **The network.** The container is on a bridge of its own, `m8r0`, at `10.51.50.2`, with
   IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
   bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
@@ -1588,14 +1792,16 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 
 - The Errors page says what m8r knows is wrong, and since when.
 - `m8r status` shows the container's unit and its processes, with the agents of the runs in
-  progress and the shells of the terminals among them, and the runs that aren't over.
+  progress, the agents that answer in a session and the shells of the terminals among them,
+  and the runs that aren't over.
 - `m8r logs` shows what the container printed: the entrypoint, the requests and the ticks. It
   takes journalctl's options: `m8r logs -f`, `m8r logs --since today`.
 - `m8r doctor` checks the config and the database.
 - `m8r task tick` does now what the scheduler does every minute.
 - `m8r task runs` lists the runs that aren't over, and `m8r task output id:12` prints what one
   prints, as it comes. A command of the dotfiles repo that m8r runs by itself has a line
-  there while it's in progress, with the ID 0.
+  there while it's in progress, with the ID 0. So has an agent that answers in a session:
+  `an answer in session 7`.
 - `m8r shell` is a shell as the account, to see what an agent sees. `m8r shell root` is one
   as the container's root, to look at the system. What root changes outside `/data` and
   `/home` is gone at the next start.
@@ -1648,7 +1854,8 @@ user of the host, no `sudo`, and a memory limit. The network isolates nothing: t
 reaches the LAN and the router's own services, Redis among them.
 
 - **An agent is the account.** It runs as the same account as m8r, with no questions asked of
-  anyone, so it can use every login in that home, change m8r's database, and read its secret.
+  anyone: m8r starts each tool so that it asks for no permission, in a run and in a session.
+  So an agent can use every login in that home, change m8r's database, and read its secret.
   m8r adds no sandbox of its own: the limits are the container's, and what the account's
   logins can do elsewhere. Use forge tokens that cover only the repos to maintain, and don't
   put your own SSH key there.
@@ -1670,7 +1877,7 @@ reaches the LAN and the router's own services, Redis among them.
 - **The memory limit protects the router from an accident,** and is no boundary against an
   agent. At the limit, the kernel ends a process in the container, and not one of the
   router's, as long as the limit leaves the router the memory that it needs (see
-  [On hyperion](#on-hyperion)). So it stops a run that takes too much. It doesn't stop an
+  [On hyperion](#on-hyperion)). So it stops an agent that takes too much. It doesn't stop an
   agent that an issue has turned: the agent runs as the account, which writes the settings
   record and the file that the host reads for the next start, and it can end m8r, which
   then starts again.
@@ -1687,16 +1894,16 @@ reaches the LAN and the router's own services, Redis among them.
   account. Give the key the least rights on each forge. m8r itself shows the private key
   nowhere: no page, API answer, MCP tool, error or log line has it. The settings are for a
   session or a token with scope `all`.
-- **A session is the keys.** Whoever holds a live session can change the prompts and the
-  tasks' commands, and so run anything as the account. So can a token whose scope has
-  `tasks`, or is `all`: a task's command is any command, so such a token is as good as a
-  shell as the account. Give
-  a token the least that its holder needs, and end a session that you don't know on the
-  Passkeys page: the sign-in codes that it made end with it. When you doubt more than one,
-  select **Sign out everywhere**, which also ends every sign-in code that's out. Then remove
-  each passkey that you don't know, and revoke each connection that you don't know: a
-  session can add a passkey and approve a connection, and neither ends with it. A share
-  link that it made stays good for its 72 hours, unless you rotate the secret.
+- **A session is the keys.** Whoever holds a live session can change the prompts and start
+  an agent with any prompt, and so run anything as the account. So can a token whose scope
+  has `agents`, `agent_tasks` or `agent_sessions`, or is `all`: an agent does what its prompt
+  says and asks nobody, so such a token is as good as a shell as the account. Give a token
+  the least that its holder needs, and end a session that you don't know on the Passkeys
+  page: the sign-in codes that it made end with it. When you doubt more than one, select
+  **Sign out everywhere**, which also ends every sign-in code that's out. Then remove each
+  passkey that you don't know, and revoke each connection that you don't know: a session can
+  add a passkey and approve a connection, and neither ends with it. A share link that it
+  made stays good for its 72 hours, unless you rotate the secret.
 - **A session is a row.** The browser's cookie has an id of 256 random bits, under m8r's
   signature, and the table `sessions` has the id's SHA-256 digest. m8r takes a cookie only
   while its row is live: the row says when the session was last used and when it expires. So
@@ -1707,8 +1914,8 @@ reaches the LAN and the router's own services, Redis among them.
   for a signed-in browser, from m8r's own pages. No request with a token makes a code, ends a
   session or adds a passkey, a token with scope `all` included. That's no wall against
   whoever runs commands as the account, who can run `m8r task code`: an agent, and the holder
-  of a token that opens a terminal (`all`) or writes a task's command (`tasks`). See the
-  first point.
+  of a token that opens a terminal (`all`) or writes an agent's prompt (`agents`,
+  `agent_tasks` or `agent_sessions`). See the first point.
   On the Passkeys page, a session that a sign-in code started makes no code until it has a
   passkey, so the page's codes make no chain of 8-hour sessions. That's no wall either: a
   code's session is a session, which adds a passkey and opens a terminal.
@@ -1788,18 +1995,18 @@ reaches the LAN and the router's own services, Redis among them.
 - **The dotfiles repo is code that runs as the account.** Its `m8r.toml` gives m8r lines for
   the shell, and m8r runs them as the account, with every login in its home: `install` after
   a clone, `update` before runs start, and `auth_check` every 10 minutes. The first two run
-  with nobody there. The repo updates itself, m8r keeps the tasks that the new file
-  declares, and a task's command runs at the task's times: nothing looks at a change between
-  your push and its run, and m8r checks no signature. So whoever can push to the dotfiles
-  repo has the account. Name a repo that only you push to. The address is in the settings,
-  which only a session or a token of scope `all` changes. m8r reads the file only from a
-  clone whose `origin` is that address, or another address of the same project: a change of
-  the setting never makes m8r run the file of the repo that was there before. That's a check
-  of the clone's own config and no proof of where its commits came from, and whoever runs as
-  the account can change the checkout, as it can change anything in the home. The same
-  callers get the Tools page and its buttons. A button runs a command that the file gives,
-  and nothing that the request says: the request names one of `install`, `update` and
-  `auth`. m8r keeps no token of a tool: a sign-in is between the tool and its terminal.
+  with nobody there. The repo updates itself, and m8r runs the commands that the new file
+  names: nothing looks at a change between your push and its run, and m8r checks no
+  signature. So whoever can push to the dotfiles repo has the account. Name a repo that only
+  you push to. The address is in the settings, which only a session or a token of scope `all`
+  changes. m8r reads the file only from a clone whose `origin` is that address, or another
+  address of the same project: a change of the setting never makes m8r run the file of the
+  repo that was there before. That's a check of the clone's own config and no proof of where
+  its commits came from, and whoever runs as the account can change the checkout, as it can
+  change anything in the home. The same callers get the Tools page and its buttons. A button
+  runs a command that the file gives, and nothing that the request says: the request names
+  one of `install`, `update` and `auth`. m8r keeps no token of a tool: a sign-in is between
+  the tool and its terminal.
 - **The tools come from the network,** as the dotfiles repo's `install` and `update` fetch
   them. m8r checks nothing of that.
   **Clone** on the Repos page is a terminal, for the callers that open one. It gives git the
@@ -1855,18 +2062,18 @@ reaches the LAN and the router's own services, Redis among them.
   the name. A device of the LAN with a public IPv6 address would be the public internet to
   the check too, but the container has no IPv6. Only the signed-in browser sees why a read
   failed. A client with no connection is forgotten a day after m8r last read its document.
-- **The watchlist is text from outside.** An agent or Duet can write an item's note, and the
-  note goes into the next prompts. A token or a connection for `watchlist_items` can do that
+- **The git items are text from outside.** An agent or Duet can write an item's note, and
+  the note goes into the next prompts. A token or a connection for `git_items` can do that
   and no more.
-- **So is what a run printed.** An agent wrote it, maybe after it read a hostile issue. Its
-  page shows it as markdown, with the HTML in it as text and each picture as a link, so
-  nothing in it runs, and the page loads nothing from another site. The one HTML that counts
-  is a part that folds, and m8r writes its tags itself: `<details>`, `<details open>` and
-  `<summary>`, with nothing of the text in them. Duet reads it too, if its
-  connection covers `runs`.
+- **So is what an agent said,** in a run's report and in a session's answer. An agent wrote
+  it, maybe after it read a hostile issue. Its page shows it as markdown, with the HTML in it
+  as text and each picture as a link, so nothing in it runs, and the page loads nothing from
+  another site. The one HTML that counts is a part that folds, and m8r writes its tags
+  itself: `<details>`, `<details open>` and `<summary>`, with nothing of the text in them.
+  Duet reads a run's report too, if its connection covers `agent_task_runs`.
 - **Check the run before sharing.** Anyone with the link can read the run's prompt and its
-  input, including watchlist notes, as well as the output, attached HTML and hosted links. A
-  hosted URL can still work after the m8r link expires.
+  input, including the notes of git items, as well as the output, attached HTML and hosted
+  links. A hosted URL can still work after the m8r link expires. No link shares a session.
 - **Artifacts come from agents.** Static pages run in a sandbox with a restrictive content
   policy, even when opened directly. Opening a hosted preview contacts the provider from your
   browser. Treat links and preview content as untrusted.
@@ -1880,14 +2087,21 @@ reaches the LAN and the router's own services, Redis among them.
 
 Know these too, before you rely on it:
 
-- **The agents decide what to report, and what to keep on the watchlist.** One that removes the
-  wrong item loses your note with it. m8r keeps no history of the watchlist.
+- **The agents decide what to report, and which git items to keep.** One that removes the
+  wrong item loses your note with it. m8r keeps no history of the git items.
 - **Prompts post and push as you.** m8r has no switch for that: a prompt that says "post"
   posts. Start with prompts that only print their results.
+- **Every agent works with no permission asked.** m8r writes that into each command line,
+  and no setting takes it out. What limits an agent is its prompt, the container and the
+  account's logins.
 - **Disk and cost.** Clones and worktrees grow on the router's root filesystem, and each run
-  is a full agent session. Set the model and the effort in each task's command.
+  is a whole conversation with a model, as is each turn of a session. Set the model and the
+  effort on each agent. Nothing prunes the runs or the sessions, so the database grows with
+  them.
 - **Subscription terms.** Check that your plan allows scheduled `claude -p` runs. An
   `ANTHROPIC_API_KEY` in the account's environment works in its place.
+- **The line for opencode is untried,** as [Agents](#agents) says. Try a session with it
+  before you give it a task.
 - **No sandbox inside the container.** A program there can't make a user namespace, so
   Chrome's own sandbox doesn't start: run a headless browser with `--no-sandbox`. For the
   same reason, an agent can't run a container of its own.
@@ -1910,13 +2124,15 @@ Open m8r at `http://localhost:5150`, as it's written here: that's m8r's address 
 development, and a passkey and a terminal's page work at no other. `http://127.0.0.1:5150`
 is another address to them.
 
-In development a new task's command is `cat`, which prints the prompt back, so a run costs
-nothing. For a real agent, write its command on the task, or start with
-`M8R_AGENT='claude -p' cargo loco start --scheduler`. For the API and the MCP endpoint,
+An agent is the real tool in development too: m8r has no stand-in for one outside the tests.
+A run or a session here starts `claude`, or the agent's other tool, as you, with your own
+login and with no permission asked. So add an agent only when you mean that, and give its
+tasks repos that it may change. With no `--scheduler`, no run starts. A session starts all
+the same: the pages start its agent. For the API and the MCP endpoint,
 `cargo loco task token name:me scope:all` prints a token. The database
 (`m8r_development.sqlite`) and the data (`data/`) are in this directory, and git ignores them.
 
-The scheduler runs your own tools here: it asks the forges about the watchlist with your `gh`
+The scheduler runs your own tools here: it asks the forges about the git items with your `gh`
 and `glab` logins. Leave `--scheduler` out to keep it from that.
 
 Leave `M8R_MANAGED` unset here too. With it, m8r takes the account for its own, your SSH key
@@ -1930,12 +2146,12 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The tests use stand-ins for the agent, `gh` and `glab`, so they need no logins and no network.
-Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They need `curl`
-7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The tests of the
-settings record need `ssh-keygen` and `id`, and write keys only under `target/`. The passkey
-tests use a software authenticator. The OAuth tests sign in with rmcp's own client, and serve
-a client's document over TLS on this host, with a certificate that they make. The
+The tests use stand-ins for the agents' tools, `gh` and `glab`, so they need no logins and no
+network. Stand-in agents run the commands of `m8r_prompt` against the API on loopback. They
+need `curl` 7.82 or newer for `--json` and Python 3.9 or newer for `bin/artifact`. The tests
+of the settings record need `ssh-keygen` and `id`, and write keys only under `target/`. The
+passkey tests use a software authenticator. The OAuth tests sign in with rmcp's own client,
+and serve a client's document over TLS on this host, with a certificate that they make. The
 terminals' tests start real pseudo-terminals, with a `/bin/sh` under them that reads no
 profile and keeps no history. The tests of the tools make a dotfiles repo with `git` in a
 directory under `target/`, with shell lines for tools, and some of them start `m8r-cli`
@@ -1947,7 +2163,8 @@ project. Building, running and testing m8r need no separate CLI installation.
 - **Loco 1.3** builds one binary, `m8r-cli`. m8r uses its models and migrations (SeaORM), views
   (Tera), tasks, scheduler, JWTs and signed cookies. Loco calls its command-line jobs tasks
   too (`src/tasks/`, `m8r-cli task tick`). They aren't m8r's tasks, which are rows. A run
-  happens inside the tick, so there are no background workers.
+  happens inside the tick, and a session's turn inside the pages' process (`src/turns.rs`),
+  so there are no background workers.
 - **SQLite**, one file: WAL, a busy timeout, and foreign keys on.
 - **A migration** runs in one transaction (`use_transaction`), so one that fails changes
   nothing. When it reads a column, it names the table too: a connection of the pool may know an
@@ -1967,7 +2184,7 @@ project. Building, running and testing m8r need no separate CLI installation.
 - **hyper and rustls** read an OAuth client's document (`src/fetch.rs`). axum and sqlx build
   on both, and tokio-rustls joins rustls to tokio. m8r uses them itself, and no HTTP client
   on top of them, so that it connects to the very address that it checked.
-- **pulldown-cmark** reads the markdown that a run printed, for its page. Before that's made
+- **pulldown-cmark** reads the markdown that an agent wrote, for its page. Before that's made
   into HTML, m8r makes text of the HTML in it and of the links that aren't web or mail
   addresses, and links of its pictures (see `views::markdown`). Of the HTML, only the tags
   of a part that folds get to the page, and m8r ends each part that the text leaves open, so
@@ -1976,17 +2193,18 @@ project. Building, running and testing m8r need no separate CLI installation.
   open in a new window, and puts `footnote-` before a footnote's name, so that it can't be
   the name of something else on the page. In a table, a line breaks between words and never
   inside one, and a table that's too wide for the page that way scrolls sideways.
-- **The pages** are Tera templates and plain forms, with no frontend build, and four small
-  scripts for errors, run pages and the dialog of "Run", plus a script for passkeys, two for
-  Settings (one copies the SSH public key, and one waits for a restart) and one for a
-  terminal's page. The dialog is a `<dialog>` that holds a plain form, which is also a page
-  of its own (`/tasks/<id>/run`): with no script, "Run" goes there. The run page shows
-  what a run prints as it comes. It reads server-sent events, which a browser's
-  `EventSource` gets over plain HTTP and connects to again by itself. m8r only sends there,
-  so it needs no WebSocket. The markdown is rendered on the server, where the rules that keep
-  it harmless are tested: the script puts each step's HTML in its place. A page asks for the
-  stylesheet at an address that changes when the stylesheet does, so a browser never uses an
-  old one for a new page.
+- **The pages** are Tera templates and plain forms, with no frontend build, and a few small
+  scripts: for the menu and the errors, for a run's page and a session's page, for the dialog
+  of "Run", for a task's form, and for Enter in a prompt's box, plus a script for passkeys,
+  two for Settings (one copies the SSH public key, and one waits for a restart) and one for
+  a terminal's page. The dialog is a `<dialog>` that holds a plain form, which is also a page
+  of its own (`/agent_tasks/<id>/run`): with no script, "Run" goes there. The run page shows
+  what a run prints as it comes, and a session's page does the same for a turn. Each reads
+  server-sent events, which a browser's `EventSource` gets over plain HTTP and connects to
+  again by itself. m8r only sends there, so it needs no WebSocket. The markdown is rendered
+  on the server, where the rules that keep it harmless are tested: the script puts each
+  step's HTML in its place. A page asks for the stylesheet at an address that changes when
+  the stylesheet does, so a browser never uses an old one for a new page.
 - **The look** is the brand's. Its colors are the palette at the top of
   `assets/static/m8r.css`: each has a value for a light page and for a dark one, and a page
   follows the system's choice. The green and the amber are too light to read on ivory, so
@@ -2018,6 +2236,11 @@ project. Building, running and testing m8r need no separate CLI installation.
   worker's queue. `terminals::open` also takes one command for the login shell to run, with a
   name for the pages to show, and `Terminal::exit_status` waits for that command's end. The
   buttons of the Tools page and a repo's "Clone" use that.
+- **An agent's command line** is in `models::agents` (`Tool::line`), one arm for each tool,
+  and `src/stream.rs` reads each tool's stream. A new tool needs both.
+  `src/turns.rs` runs a session's turns: the pages' process keeps the agents that answer in
+  its shared store, fails the turns that an earlier process left running, and stops them
+  all when it ends.
 - **The dotfiles repo** is in `src/dotfiles.rs`: the reader of `m8r.toml` (the `toml` crate,
   which Loco has already), the checkout, the look that a tick and the Tools page take
   (`look`), what a tick does before a run (`set_up` and `update`), and what follows a
@@ -2061,31 +2284,44 @@ project. Building, running and testing m8r need no separate CLI installation.
 repos            path (unique; from the settings' repos_dir, or a whole place),
                  url (blank, or one repo's)
 
-watchlist_items  url (unique), repo → repos ON DELETE RESTRICT,
+git_items        url (unique), repo → repos ON DELETE RESTRICT,
                  category (issues|pull/merge requests), priority (medium|high|urgent),
                  note, action (blank|triage|review|work), title, checked_at
 
 dashboards       name (unique)
 
 artifacts        name, url or html, unique per owner by name
-                 exactly one owner → dashboards or runs ON DELETE CASCADE
+                 exactly one owner → dashboards or agent_task_runs ON DELETE CASCADE
 
 passkeys         name, credential_id (unique), credential, last_used_at
 
-tasks            name (unique), category (blank|all|issues|pull/merge requests),
+agents           name (unique), tool, model, effort, prompt,
+                 default (one agent at most)
+
+agent_sessions   agent → agents ON DELETE CASCADE,
+                 repo → repos ON DELETE SET NULL (optional), name, tool,
+                 conversation (the tool's name for the talk, or blank)
+
+agent_session_turns
+                 agent_session → agent_sessions ON DELETE CASCADE,
+                 status (running|done|failed|stopped), command, prompt (what was typed),
+                 input, output, error, finished_at
+
+agent_tasks      name (unique), agent → agents ON DELETE RESTRICT,
+                 category (blank|all|issues|pull/merge requests),
                  action (all|blank|triage|review|work), max_items,
-                 when (a list, one to a line, or blank), enabled, command, prompt
+                 schedule (a list, one to a line, or blank), enabled, prompt
 
-task_repos       task → tasks ON DELETE CASCADE,
-                 repo → repos ON DELETE RESTRICT            unique(task, repo)
+agent_task_repos agent_task → agent_tasks ON DELETE CASCADE,
+                 repo → repos ON DELETE RESTRICT            unique(agent_task, repo)
 
-runs             task → tasks ON DELETE SET NULL (optional),
+agent_task_runs  agent_task → agent_tasks ON DELETE CASCADE,
                  repo → repos ON DELETE SET NULL (optional), name, repo (the repo's path),
                  command, status (queued|running|done|failed), input, output, error,
                  started_at, finished_at, prompt (the run's own, or blank)
 
 errors           subject (one open error at most), message,
-                 run → runs ON DELETE SET NULL (optional), cleared_at
+                 agent_task_run → agent_task_runs ON DELETE SET NULL (optional), cleared_at
 
 tokens           name (unique), digest (unique), scope
 

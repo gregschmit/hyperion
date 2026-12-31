@@ -66,7 +66,7 @@ fn shown(page: &str) -> Option<&str> {
 #[serial]
 async fn the_sign_in_page_takes_a_code_that_a_phone_types() {
     request::<App, _, _>(|request, _ctx| async move {
-        let res = request.get("/runs").await;
+        let res = request.get("/agent_tasks").await;
         assert_eq!(res.status_code(), 401);
         // Nothing keeps the page, and no other site shows it in a frame.
         assert_eq!(res.header("cache-control"), "no-store");
@@ -156,7 +156,7 @@ async fn a_right_code_starts_a_session_to_add_a_passkey_in() {
         assert!(line.contains("spent, and this session ends at"), "{line}");
         // The rest of m8r is open too.
         assert_eq!(request.get("/").await.status_code(), 200);
-        assert_eq!(request.get("/api/runs").await.status_code(), 200);
+        assert_eq!(request.get("/api/agent_task_runs").await.status_code(), 200);
     })
     .await;
 }

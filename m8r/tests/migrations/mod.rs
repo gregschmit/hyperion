@@ -9,16 +9,30 @@ use std::{
 use loco_rs::prelude::*;
 use m8r::{
     models::{
-        errors, repos, runs, settings as record, task_repos, tasks, tokens,
-        watchlist_items::{self, Filter},
+        agent_task_repos, agent_task_runs, agent_tasks, agents, errors,
+        git_items::{self, Filter},
+        repos, settings as record, tokens,
     },
-    prompts::Context,
+    prompts::{self, Context},
 };
 use migration::{schema, Migrator, MigratorTrait};
 use sea_orm::{
     sea_query::{Alias, Query},
     Database, DbBackend, Statement,
 };
+
+/// How many migrations the release before the agents has. A test that is about that
+/// release, or about the step from it, counts from here.
+const BEFORE_AGENTS: u32 = 14;
+
+/// The command that the step back from the agents writes for a task: Claude Code's, with
+/// the `options` that name its agent's model and effort.
+fn claude(options: &str) -> String {
+    format!(
+        "claude -p --dangerously-skip-permissions{options} --output-format stream-json \
+         --verbose --include-partial-messages"
+    )
+}
 
 /// A database of its own, with no migration run yet.
 async fn empty(name: &str) -> DatabaseConnection {
@@ -53,9 +67,14 @@ const FOURTH_RELEASE: &str = "
     INSERT INTO tokens (name, digest, scope) VALUES ('duet', 'a', 'watchlist_items');";
 
 /// What a database holds just before the update that names tasks, shaped like the box's: two
-/// repos, schedules in both, a run in each status and one whose schedule is gone, scopes that
-/// name the schedules and scopes that don't, errors of each subject, open and cleared, and a
-/// row in each table that the update leaves alone.
+/// repos, schedules in both, a run in each status, scopes that name the schedules and scopes
+/// that don't, errors of each subject, open and cleared, and a row in each table that the
+/// update leaves alone.
+///
+/// Each command is one that the step back from the agents writes, and the prompt that names
+/// m8r's part has two newlines after it, as that step writes it. So a database that goes to
+/// the head and back holds the same text. Every run has its schedule: the head keeps no run
+/// without a task (see `the_agents_take_the_tasks_commands_and_every_row_of_a_task_stays`).
 const BEFORE_TASKS: &str = r#"
     INSERT INTO repos (path, url) VALUES
       ('~/git/m8r', 'https://github.com/example/m8r'),
@@ -63,17 +82,18 @@ const BEFORE_TASKS: &str = r#"
     INSERT INTO schedules (name, category, action, max_items, "when", enabled, command, prompt)
     VALUES
       ('review', 'pull/merge requests', 'review', 5,
-       'every weekday at 06:00' || char(10) || 'every day at 18:00', TRUE, 'claude -p',
-       '{{ m8r_prompt }} Review: {{ watchlist }}'),
+       'every weekday at 06:00' || char(10) || 'every day at 18:00', TRUE,
+       'claude -p --dangerously-skip-permissions --output-format stream-json --verbose --include-partial-messages',
+       '{{ m8r_prompt }}' || char(10) || char(10) || 'Review: {{ watchlist }}'),
       ('triage', 'issues', 'all', 0, 'every 12 hours from 00:00 to 23:59', FALSE,
-       'claude -p --model opus', 'Triage.');
+       'claude -p --dangerously-skip-permissions --model opus --output-format stream-json --verbose --include-partial-messages',
+       'Triage.');
     INSERT INTO schedule_repos (schedule_id, repo_id) VALUES (1, 1), (1, 2), (2, 1), (2, 2);
     INSERT INTO runs (name, repo, command, status, schedule_id, repo_id) VALUES
       ('review', '~/git/m8r', 'claude -p', 'done', 1, 1),
       ('review', '~/git/rxg', 'claude -p', 'failed', 1, 2),
       ('triage', '~/git/m8r', 'claude -p --model opus', 'running', 2, 1),
-      ('triage', '~/git/rxg', 'claude -p --model opus', 'queued', 2, 2),
-      ('removed', '~/git/gone', 'cat', 'done', NULL, NULL);
+      ('triage', '~/git/rxg', 'claude -p --model opus', 'queued', 2, 2);
     INSERT INTO tokens (name, digest, scope) VALUES
       ('duet', 'a', 'watchlist_items,repos,runs'),
       ('script', 'b', 'repos,schedules,runs'),
@@ -125,7 +145,8 @@ async fn named(db: &DatabaseConnection, word: &str) -> Vec<String> {
     texts(db, &sql).await
 }
 
-/// What `table` points at, and what happens to its row when that goes: `tasks task_id CASCADE`.
+/// What `table` points at, and what happens to its row when that goes:
+/// `agent_tasks agent_task_id CASCADE`.
 async fn references(db: &DatabaseConnection, table: &str) -> Vec<String> {
     let sql = format!(
         r#"SELECT list."table" || ' ' || list."from" || ' ' || list.on_delete
@@ -143,9 +164,9 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
 
     Migrator::up(&db, None).await.unwrap();
 
-    // The schedule with its repo, the watchlist, the history and the token are there. It's a
-    // task now.
-    let listed = tasks::Model::list(&db).await.unwrap();
+    // The schedule with its repo, the items, the history and the token are there. It's a
+    // task now, and an agent has what its command said.
+    let listed = agent_tasks::Model::list(&db).await.unwrap();
     assert_eq!(listed.len(), 1);
     let (review, in_repos) = &listed[0];
     assert_eq!(
@@ -161,16 +182,24 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     // One that was there is enabled: it goes on as it did.
     assert!(review.enabled);
     assert_eq!(review.action, "all");
-    let items = watchlist_items::Model::list(&db, Filter::default()).await;
+    assert_eq!(review.prompt, "{{ git_items }}");
+    let agent = agents::Model::find(&db, review.agent_id).await.unwrap();
+    assert_eq!(
+        (agent.tool.as_str(), agent.model.as_str(), agent.default),
+        ("claude", "", true)
+    );
+    let items = git_items::Model::list(&db, Filter::default()).await;
     let items = items.unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].0.action, "review");
-    let history = runs::Model::recent(&db, 10).await.unwrap();
-    assert_eq!((history[0].task_id, history[0].repo_id), (Some(1), Some(1)));
+    let history = agent_task_runs::Model::recent(&db, 10).await.unwrap();
+    assert_eq!((history[0].agent_task_id, history[0].repo_id), (1, Some(1)));
     // The run that went well is done, and the one that failed is as it was.
     let statuses: Vec<_> = history.iter().map(|run| run.status.as_str()).collect();
     assert_eq!(statuses, ["failed", "done"]);
-    assert_eq!(tokens::Model::list(&db).await.unwrap().len(), 1);
+    let kept = tokens::Model::list(&db).await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].scope, "git_items");
 
     // The new artifacts table starts empty.
     assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
@@ -186,12 +215,14 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
     assert!(kept[1].cleared_at.is_some());
 
     // And the task runs with what's there.
-    let queued = runs::Model::queue(&db, review, in_repos, "").await.unwrap();
+    let queued = agent_task_runs::Model::queue(&db, review, in_repos, "")
+        .await
+        .unwrap();
     assert_eq!((queued[0].id, queued[0].status.as_str()), (3, "queued"));
 
-    // Go back to just before the rename of the run status. The runs have the columns of that
+    // Go back to just before the rename of the run status. The runs have the names of that
     // release there, so the model can't read them.
-    Migrator::down(&db, Some(6)).await.unwrap();
+    Migrator::down(&db, Some(7)).await.unwrap();
     assert_eq!(
         texts(&db, "SELECT runs.status FROM runs WHERE runs.id = 1").await,
         ["ok"]
@@ -251,7 +282,7 @@ async fn a_tasks_prompt_gets_what_the_active_configuration_held() {
 
         Migrator::up(&db, None).await.unwrap();
 
-        let listed = tasks::Model::list(&db).await.unwrap();
+        let listed = agent_tasks::Model::list(&db).await.unwrap();
         let compiled = Context::default().compile(&listed[0].0.prompt);
         assert_eq!(
             compiled.unwrap(),
@@ -259,7 +290,8 @@ async fn a_tasks_prompt_gets_what_the_active_configuration_held() {
             "{name}: {}",
             listed[0].0.prompt
         );
-        assert_eq!(listed[1].0.prompt, "{{ watchlist }}", "{name}");
+        // A prompt names the items as the head does.
+        assert_eq!(listed[1].0.prompt, "{{ git_items }}", "{name}");
     }
 }
 
@@ -294,8 +326,8 @@ async fn a_migration_runs_on_connections_that_know_the_schema_from_before() {
     let read = || async {
         assert!(ids(&db, "configurations").await.is_err());
         assert_eq!(ids(&db, "artifacts").await.unwrap(), 0);
-        assert_eq!(tasks::Model::list(&db).await.unwrap().len(), 1);
-        let history = runs::Model::recent(&db, 10).await.unwrap();
+        assert_eq!(agent_tasks::Model::list(&db).await.unwrap().len(), 1);
+        let history = agent_task_runs::Model::recent(&db, 10).await.unwrap();
         assert_eq!(history[0].name, "review");
         assert_eq!(errors::Model::open(&db).await.unwrap().len(), 1);
     };
@@ -320,8 +352,10 @@ async fn a_migration_that_fails_changes_nothing() {
     assert!(Migrator::up(&db, None).await.is_err());
 
     // The database is still the fourth release's, whole: the m8r that runs goes on with it.
+    // The model reads the head's columns, so the old release's errors are read as text.
     assert_eq!(ids(&db, "configurations").await.unwrap(), 1);
-    assert_eq!(errors::Model::open(&db).await.unwrap().len(), 2);
+    let open = "SELECT errors.subject FROM errors WHERE errors.cleared_at IS NULL";
+    assert_eq!(texts(&db, open).await.len(), 2);
 
     // With that out of the way, the same migration goes through.
     db.execute_unprepared("DROP TRIGGER in_the_way")
@@ -338,7 +372,7 @@ async fn a_new_database_starts_with_no_repos() {
     Migrator::up(&db, None).await.unwrap();
 
     assert!(repos::Model::list(&db).await.unwrap().is_empty());
-    assert!(tasks::Model::list(&db).await.unwrap().is_empty());
+    assert!(agent_tasks::Model::list(&db).await.unwrap().is_empty());
     // The settings record is there from the start: one row, which says nothing yet.
     let settings = record::Model::get(&db).await.unwrap();
     assert_eq!(
@@ -354,8 +388,13 @@ async fn a_new_database_starts_with_no_repos() {
         ("", "", "~/git", "", "", "", None)
     );
     assert_eq!(ids(&db, "settings").await.unwrap(), 1);
+    // No agent is there until someone makes one, so there's no session and no turn.
+    for table in ["agents", "agent_sessions", "agent_session_turns"] {
+        assert_eq!(ids(&db, table).await.unwrap(), 0, "{table}");
+    }
+    assert!(agents::Model::default(&db).await.unwrap().is_none());
     // A migration that can't be taken back says so.
-    let back = Migrator::down(&db, Some(7)).await;
+    let back = Migrator::down(&db, Some(8)).await;
     assert!(back
         .unwrap_err()
         .to_string()
@@ -372,7 +411,7 @@ async fn the_schema_file_is_what_the_migrations_make() {
         schema::FILE
     );
     // m8r's tables, and not what SQLite and the migrator keep for themselves.
-    assert!(made.contains("\nCREATE TABLE \"watchlist_items\" (\n  \"created_at\" "));
+    assert!(made.contains("\nCREATE TABLE \"git_items\" (\n  \"created_at\" "));
     assert!(!made.contains("sqlite_sequence"));
     assert!(!made.contains("seaql_migrations"));
 }
@@ -515,23 +554,23 @@ async fn actions_keep_requested_work_and_default_to_done() {
     .unwrap();
     Migrator::up(&db, None).await.unwrap();
     db.execute_unprepared(
-        "INSERT INTO watchlist_items (url, repo_id, category)
+        "INSERT INTO git_items (url, repo_id, category)
             VALUES ('https://github.com/o/r/pull/4', 1, 'pull/merge requests');",
     )
     .await
     .unwrap();
-    let items = watchlist_items::Entity::find()
-        .order_by_asc(watchlist_items::Column::Id)
+    let items = git_items::Entity::find()
+        .order_by_asc(git_items::Column::Id)
         .all(&db)
         .await
         .unwrap();
     let actions: Vec<_> = items.iter().map(|row| row.action.as_str()).collect();
     assert_eq!(actions, ["triage", "review", "", ""]);
     assert_eq!(items[0].note, "Keep me");
-    Migrator::down(&db, Some(5)).await.unwrap();
+    Migrator::down(&db, Some(6)).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(
-        watchlist_items::Model::find(&db, 1).await.unwrap().0.action,
+        git_items::Model::find(&db, 1).await.unwrap().0.action,
         "triage"
     );
 }
@@ -558,20 +597,86 @@ async fn as_schedules(db: &DatabaseConnection) -> Vec<String> {
     .await
 }
 
+/// What a run of `task` in `repo` gets, as a tick compiles it: `agent_prompt` and then
+/// `prompt`.
+async fn compiled(
+    db: &DatabaseConnection,
+    task: &agent_tasks::Model,
+    repo: &repos::Model,
+    agent_prompt: &str,
+    prompt: &str,
+) -> String {
+    let compiled = prompts::compile(
+        db,
+        Some(repo),
+        task.items(),
+        &task.action,
+        task.max_items(),
+        agent_prompt,
+        prompt,
+        "",
+    );
+    compiled.await.unwrap().unwrap()
+}
+
+/// What a run of `task` in `repo` gets now: its agent's prompt, and then its own.
+async fn gets(db: &DatabaseConnection, task: &agent_tasks::Model, repo: &repos::Model) -> String {
+    let agent = agents::Model::find(db, task.agent_id).await.unwrap();
+    compiled(db, task, repo, &agent.prompt, &task.prompt).await
+}
+
+/// What a run of `task` in `repo` got before the agents, when the task's prompt was `prompt`
+/// and said all of it.
+async fn got(
+    db: &DatabaseConnection,
+    task: &agent_tasks::Model,
+    repo: &repos::Model,
+    prompt: &str,
+) -> String {
+    compiled(db, task, repo, "", prompt).await
+}
+
 /// `db` holds what `BEFORE_TASKS` put there, under the names of now, as the models read it.
 async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
-    let listed = tasks::Model::list(db).await.unwrap();
+    // An agent has what a command said: Claude Code, with the command's model. The first
+    // one says m8r's part for its task, whose prompt started with it. The other one's task
+    // never said it, so that agent says nothing.
+    let kept = agents::Entity::find().order_by_asc(agents::Column::Id);
+    let kept = kept.all(db).await.unwrap();
+    let read: Vec<_> = kept
+        .iter()
+        .map(|agent| {
+            (
+                (agent.id, agent.name.as_str(), agent.tool.as_str()),
+                (agent.model.as_str(), agent.effort.as_str()),
+                (agent.prompt.as_str(), agent.default),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                (1, "claude", "claude"),
+                ("", ""),
+                (prompts::M8R_PROMPT, true)
+            ),
+            (
+                (2, "claude opus (no m8r prompt)", "claude"),
+                ("opus", ""),
+                ("", false)
+            ),
+        ]
+    );
+
+    let listed = agent_tasks::Model::list(db).await.unwrap();
     let read: Vec<_> = listed
         .iter()
         .map(|(task, repos)| {
             (
                 (task.id, task.name.as_str(), task.enabled),
                 (task.category.as_str(), task.action.as_str(), task.max_items),
-                (
-                    task.schedule.as_str(),
-                    task.command.as_str(),
-                    task.prompt.as_str(),
-                ),
+                (task.schedule.as_str(), task.agent_id, task.prompt.as_str()),
                 repos.iter().map(|repo| repo.path.as_str()).collect(),
             )
         })
@@ -586,47 +691,51 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
                 ("pull/merge requests", "review", 5),
                 (
                     "every weekday at 06:00\nevery day at 18:00",
-                    "claude -p",
-                    "{{ m8r_prompt }} Review: {{ watchlist }}"
+                    1,
+                    "Review: {{ git_items }}"
                 ),
                 both.clone(),
             ),
             (
                 (2, "triage", false),
                 ("issues", "all", 0),
-                (
-                    "every 12 hours from 00:00 to 23:59",
-                    "claude -p --model opus",
-                    "Triage."
-                ),
+                ("every 12 hours from 00:00 to 23:59", 2, "Triage."),
                 both,
             ),
         ]
     );
+    // A run of the first task gets what it got when the task's prompt said m8r's part.
+    let (review, in_repos) = &listed[0];
+    let old = "{{ m8r_prompt }}\n\nReview: {{ git_items }}";
+    let in_rxg = &in_repos[1];
+    let now = gets(db, review, in_rxg).await;
+    assert_eq!(now, got(db, review, in_rxg, old).await);
+    // The repo's item is in it.
+    assert!(now.contains("/merge_requests/1"), "{now}");
     // m8r reads their times as before: the one that's on has a next time.
     let now = jiff::Zoned::now();
     assert!(listed[0].0.next(&now).is_some());
     assert!(listed[1].0.next(&now).is_none());
 
-    // Each run has its task, and the one whose schedule was gone has none.
-    let history = runs::Model::recent(db, 10).await.unwrap();
+    // Each run has its task.
+    let history = agent_task_runs::Model::recent(db, 10).await.unwrap();
     let read: Vec<_> = history
         .iter()
-        .map(|run| (run.id, run.status.as_str(), run.task_id, run.repo_id))
+        .map(|run| (run.id, run.status.as_str(), run.agent_task_id, run.repo_id))
         .collect();
     assert_eq!(
         read,
         [
-            (5, "done", None, None),
-            (4, "queued", Some(2), Some(2)),
-            (3, "running", Some(2), Some(1)),
-            (2, "failed", Some(1), Some(2)),
-            (1, "done", Some(1), Some(1)),
+            (4, "queued", 2, Some(2)),
+            (3, "running", 2, Some(1)),
+            (2, "failed", 1, Some(2)),
+            (1, "done", 1, Some(1)),
         ]
     );
 
-    // A scope names the tasks where it named the schedules. Only the whole name is the
-    // resource, so another word that holds it stays.
+    // A scope names each resource by its table, where it named the schedules, the runs or
+    // the watchlist. Only the whole name is the resource, so another word that holds it
+    // stays.
     let kept = tokens::Entity::find().order_by_asc(tokens::Column::Id);
     let scopes: Vec<String> = kept
         .all(db)
@@ -638,14 +747,17 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
     assert_eq!(
         scopes,
         [
-            "watchlist_items,repos,runs",
-            "repos,tasks,runs",
-            "tasks",
+            "git_items,repos,agent_task_runs",
+            "repos,agent_tasks,agent_task_runs",
+            "agent_tasks",
             "all",
-            "schedules_kept,tasks,tasks,reschedules",
+            "schedules_kept,agent_tasks,agent_tasks,reschedules",
         ]
     );
-    assert!(tokens::covers(&scopes[1], "tasks"));
+    assert!(tokens::covers(&scopes[1], "agent_tasks"));
+    for resource in scopes[0].split(',') {
+        assert!(tokens::RESOURCES.contains(&resource), "{resource}");
+    }
 
     // The errors have the subjects that m8r raises and clears now, open or cleared as they
     // were. The scheduler's is another word.
@@ -655,7 +767,13 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
         .await
         .unwrap()
         .into_iter()
-        .map(|error| (error.subject, error.cleared_at.is_none(), error.run_id))
+        .map(|error| {
+            (
+                error.subject,
+                error.cleared_at.is_none(),
+                error.agent_task_run_id,
+            )
+        })
         .collect();
     assert_eq!(
         read,
@@ -671,7 +789,7 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
     // The other tables are as they were.
     for (table, rows) in [
         ("repos", 2),
-        ("watchlist_items", 1),
+        ("git_items", 1),
         ("dashboards", 1),
         ("artifacts", 2),
         ("passkeys", 1),
@@ -681,18 +799,48 @@ async fn assert_it_holds_the_tasks(db: &DatabaseConnection) {
     // But the used access links: no link gets in any more, so their table is gone.
     assert!(ids(db, "used_links").await.is_err());
 
-    // Nothing in the schema has the old name, and what points at a task does what it did
-    // when the task goes.
-    assert_eq!(named(db, "schedules").await, [""; 0]);
-    assert_eq!(named(db, "schedule_repos").await, [""; 0]);
-    assert_eq!(named(db, "schedule_id").await, [""; 0]);
+    // Nothing in the schema has an old name. A task's runs and its repos' rows go with it, a
+    // repo that a task runs in stays, and so does an agent that a task has.
+    for old in [
+        "schedules",
+        "schedule_repos",
+        "schedule_id",
+        "watchlist",
+        "\"run_id\"",
+    ] {
+        assert_eq!(named(db, old).await, [""; 0], "{old}");
+    }
+    for old in ["tasks", "task_repos", "runs"] {
+        assert!(ids(db, old).await.is_err(), "{old}");
+    }
     assert_eq!(
-        references(db, "runs").await,
-        ["repos repo_id SET NULL", "tasks task_id SET NULL"]
+        references(db, "agent_task_runs").await,
+        [
+            "agent_tasks agent_task_id CASCADE",
+            "repos repo_id SET NULL"
+        ]
     );
     assert_eq!(
-        references(db, "task_repos").await,
-        ["repos repo_id RESTRICT", "tasks task_id CASCADE"]
+        references(db, "agent_task_repos").await,
+        [
+            "agent_tasks agent_task_id CASCADE",
+            "repos repo_id RESTRICT"
+        ]
+    );
+    assert_eq!(
+        references(db, "agent_tasks").await,
+        ["agents agent_id RESTRICT"]
+    );
+    assert_eq!(
+        references(db, "artifacts").await,
+        [
+            "agent_task_runs agent_task_run_id CASCADE",
+            "dashboards dashboard_id CASCADE"
+        ]
+    );
+    assert_eq!(
+        references(db, "errors").await,
+        ["agent_task_runs agent_task_run_id SET NULL"]
     );
 }
 
@@ -703,7 +851,7 @@ async fn schedules_become_tasks_and_every_row_stays() {
     Migrator::up(&db, Some(11)).await.unwrap();
     db.execute_unprepared(BEFORE_TASKS).await.unwrap();
     let before = as_schedules(&db).await;
-    assert_eq!(before.len(), 2 + 4 + 5 + 5 + 5);
+    assert_eq!(before.len(), 2 + 4 + 4 + 5 + 5);
 
     // Something is in the way of a late step: no error's subject can change. The update then
     // changes nothing, so the tables that it renames first keep their names.
@@ -722,10 +870,12 @@ async fn schedules_become_tasks_and_every_row_stays() {
     Migrator::up(&db, None).await.unwrap();
     assert_it_holds_the_tasks(&db).await;
 
-    // Back: every row has its old names, its old scope and its old subject again.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    // Back: every row has its old names, its old scope and its old subject again. A task's
+    // command is its agent's, and its prompt says m8r's part again.
+    Migrator::down(&db, Some(4)).await.unwrap();
     assert_eq!(as_schedules(&db).await, before);
     assert_eq!(named(&db, "task").await, [""; 0]);
+    assert_eq!(named(&db, "agent").await, [""; 0]);
     assert_eq!(
         references(&db, "runs").await,
         ["repos repo_id SET NULL", "schedules schedule_id SET NULL"]
@@ -739,28 +889,47 @@ async fn schedules_become_tasks_and_every_row_stays() {
     Migrator::up(&db, None).await.unwrap();
     assert_it_holds_the_tasks(&db).await;
 
-    // A repo stays while a task runs in it.
+    // A repo stays while a task runs in it, and an agent stays while a task has it.
     let gone = db.execute_unprepared("DELETE FROM repos WHERE repos.id = 1");
     assert!(gone.await.is_err());
-    // A task that goes takes its rows in `task_repos` and its queued run with it. Its other
-    // runs stay, without it.
-    tasks::Model::remove(&db, 2).await.unwrap().unwrap();
-    assert_eq!(task_repos::Entity::find().count(&db).await.unwrap(), 2);
-    assert!(runs::Model::find(&db, 4).await.is_err());
-    assert_eq!(runs::Model::find(&db, 3).await.unwrap().task_id, None);
+    let gone = db.execute_unprepared("DELETE FROM agents WHERE agents.id = 1");
+    assert!(gone.await.is_err());
+    // A task stays while a run of it is in progress.
+    let refused = agent_tasks::Model::remove(&db, 2).await.unwrap();
+    assert_eq!(
+        refused.unwrap_err(),
+        "A run of \"triage\" is in progress. Remove the task when the run is over."
+    );
+    // A task that goes takes its rows in `agent_task_repos` and its runs with it. The error
+    // of its run that failed keeps no run, and the other task's runs stay.
+    agent_tasks::Model::remove(&db, 1).await.unwrap().unwrap();
+    assert_eq!(
+        agent_task_repos::Entity::find().count(&db).await.unwrap(),
+        2
+    );
+    for run in [1, 2] {
+        assert!(agent_task_runs::Model::find(&db, run).await.is_err());
+    }
+    let kept = agent_task_runs::Model::find(&db, 3).await.unwrap();
+    assert_eq!(kept.agent_task_id, 2);
+    let of_run = errors::Entity::find_by_id(1).one(&db).await.unwrap();
+    assert_eq!(of_run.unwrap().agent_task_run_id, None);
     // A new task's id goes on from the schedules': a removed one's isn't used again. And a
     // task has no times unless it's given some.
-    db.execute_unprepared("INSERT INTO tasks (name) VALUES ('bare')")
+    db.execute_unprepared("INSERT INTO agent_tasks (name, agent_id) VALUES ('bare', 2)")
         .await
         .unwrap();
-    let (bare, in_repos) = tasks::Model::find(&db, 3).await.unwrap();
+    let (bare, in_repos) = agent_tasks::Model::find(&db, 3).await.unwrap();
     assert_eq!((bare.name.as_str(), bare.schedule.as_str()), ("bare", ""));
     assert!(in_repos.is_empty());
+    // A task has an agent.
+    let bare = db.execute_unprepared("INSERT INTO agent_tasks (name) VALUES ('no agent')");
+    assert!(bare.await.is_err());
 }
 
 /// What a database holds just before a repo's path is one from the repos dir: repos whose
 /// paths are written in each way, runs in them and one whose repo is gone, and errors about
-/// them, open and cleared. Repo 7 gets the path that repo 8 has, and error 8 the subject that
+/// them, open and cleared. Each run has a schedule: the head keeps no run without a task. Repo 7 gets the path that repo 8 has, and error 8 the subject that
 /// error 9 has. Errors 10 and 11 are about one clone, and so are 12 and 13. The directories
 /// of repos 13 and 14 have a space first in their names. Repos 15 and 16 have one slash more
 /// after `~`, which made full paths of them.
@@ -792,8 +961,8 @@ const BEFORE_REPOS_DIR: &str = r#"
       ('review', 'git/group/project', 'cat', 'failed', 1, 3),
       ('triage', 'bare/clone', 'cat', 'done', 2, 5),
       ('triage', 'git/x', 'cat', 'queued', 2, 8),
-      ('triage', '/srv/full', 'cat', 'done', NULL, 6),
-      ('removed', '~/git/gone', 'cat', 'done', NULL, NULL);
+      ('triage', '/srv/full', 'cat', 'done', 2, 6),
+      ('triage', '~/git/gone', 'cat', 'done', 2, NULL);
     INSERT INTO errors (subject, message, cleared_at) VALUES
       ('repo ~/git/rgnets/rxg', 'The clone wasn''t there.', CURRENT_TIMESTAMP),
       ('repo ~/git/rgnets/rxg', 'The clone wasn''t there again.', CURRENT_TIMESTAMP),
@@ -895,7 +1064,7 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
     assert_eq!(were[6], Path::new("/home/m8r/git/git/x"));
     assert_eq!(were[14], Path::new("/srv/twice"));
     // The models read them, and a task has its repos.
-    let listed = tasks::Model::list(&db).await.unwrap();
+    let listed = agent_tasks::Model::list(&db).await.unwrap();
     let in_repos: Vec<Vec<&str>> = listed
         .iter()
         .map(|(_, repos)| repos.iter().map(|repo| repo.path.as_str()).collect())
@@ -906,9 +1075,9 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
     );
 
     // A run names its repo as the repo does now, and so does the run of a repo that's gone.
-    let of_runs = "SELECT runs.repo FROM runs ORDER BY runs.id";
+    let of_runs = |table: &str| format!("SELECT {table}.repo FROM {table} ORDER BY {table}.id");
     assert_eq!(
-        texts(&db, of_runs).await,
+        texts(&db, &of_runs("agent_task_runs")).await,
         [
             "rgnets/rxg",
             "group/project",
@@ -918,8 +1087,9 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
             "gone"
         ]
     );
-    let other = "SELECT runs.repo FROM runs JOIN repos ON repos.id = runs.repo_id
-                  WHERE runs.repo <> repos.path";
+    let other = "SELECT agent_task_runs.repo
+                   FROM agent_task_runs JOIN repos ON repos.id = agent_task_runs.repo_id
+                  WHERE agent_task_runs.repo <> repos.path";
     assert_eq!(texts(&db, other).await, [""; 0]);
 
     // So does an error's subject, open or cleared. Two open errors about one clone have one
@@ -964,7 +1134,7 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
 
     // Back: a path is from the home again, or says its whole place, and it's the same
     // directory. The record goes.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     let back = paths(&db).await;
     assert_eq!(
         back,
@@ -991,7 +1161,7 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
     assert_eq!(back, were);
     assert!(ids(&db, "settings").await.is_err());
     assert_eq!(
-        texts(&db, of_runs).await,
+        texts(&db, &of_runs("runs")).await,
         [
             "~/git/rgnets/rxg",
             "~/git/group/project",
@@ -1036,9 +1206,12 @@ async fn going_back_writes_a_path_from_where_the_repos_dir_is() {
     let db = empty("repos-dir-moved").await;
     Migrator::up(&db, Some(11)).await.unwrap();
     db.execute_unprepared(
-        "INSERT INTO repos (path, url) VALUES ('~/git/rgnets/rxg', ''), ('~/elsewhere/clone', '');
-         INSERT INTO runs (name, repo, command, status) VALUES ('review', '~/git/rgnets/rxg', 'cat', 'done');
-         INSERT INTO errors (subject, message) VALUES ('repo ~/git/rgnets/rxg', 'The clone isn''t there.');",
+        r#"INSERT INTO repos (path, url) VALUES ('~/git/rgnets/rxg', ''), ('~/elsewhere/clone', '');
+           INSERT INTO schedules (name, category, action, max_items, "when", enabled, command, prompt)
+           VALUES ('review', '', 'all', 0, 'every day at 06:00', TRUE, 'cat', '');
+           INSERT INTO runs (name, repo, command, status, schedule_id)
+           VALUES ('review', '~/git/rgnets/rxg', 'cat', 'done', 1);
+           INSERT INTO errors (subject, message) VALUES ('repo ~/git/rgnets/rxg', 'The clone isn''t there.');"#,
     )
     .await
     .unwrap();
@@ -1049,7 +1222,7 @@ async fn going_back_writes_a_path_from_where_the_repos_dir_is() {
     let moved = record::Model::keep_repos_in(&db, "/srv/clones/").await;
     moved.unwrap().unwrap();
 
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     assert_eq!(
         paths(&db).await,
         ["/srv/clones/rgnets/rxg", "~/elsewhere/clone"]
@@ -1089,7 +1262,7 @@ async fn going_back_keeps_a_clone_in_the_home_whose_place_has_one_slash_more() {
         ]
     );
 
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     // The release before takes what follows `~/` as it is, so one more slash there is a
     // full path, out of the home. Each path is written with one, and names the directory
     // that it did.
@@ -1144,24 +1317,23 @@ const RUNS_ON_THE_BOX: &str = r#"
            'Report ' || n || '.'
     FROM numbers"#;
 
-/// What each run holds as text, a line to a run, with the command's text read from `column`:
-/// that's `prompt` before the update, and `input` after it.
-async fn run_texts(db: &DatabaseConnection, column: &str) -> Vec<String> {
+/// What each run in `table` holds as text, a line to a run, with the command's text read
+/// from `column`: that's `prompt` before the update, and `input` after it. The runs are in
+/// `runs` until the agents, and in `agent_task_runs` from then on.
+async fn run_texts(db: &DatabaseConnection, table: &str, column: &str) -> Vec<String> {
     let sql = format!(
-        "SELECT runs.id || ' ' || runs.status || ' [' || runs.{column} || '] [' || runs.output
-             || ']'
-         FROM runs ORDER BY runs.id"
+        "SELECT {table}.id || ' ' || {table}.status || ' [' || {table}.{column} || '] ['
+             || {table}.output || ']'
+         FROM {table} ORDER BY {table}.id"
     );
     texts(db, &sql).await
 }
 
-/// The columns of `runs`, in the table's order.
-async fn run_columns(db: &DatabaseConnection) -> Vec<String> {
-    texts(
-        db,
-        "SELECT info.name FROM pragma_table_info('runs') AS info ORDER BY info.cid",
-    )
-    .await
+/// The columns of `table`, in the table's order.
+async fn columns(db: &DatabaseConnection, table: &str) -> Vec<String> {
+    let sql =
+        format!("SELECT info.name FROM pragma_table_info('{table}') AS info ORDER BY info.cid");
+    texts(db, &sql).await
 }
 
 #[tokio::test]
@@ -1170,16 +1342,17 @@ async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
     Migrator::up(&db, None).await.unwrap();
     db.execute_unprepared(
         "INSERT INTO repos (path, url) VALUES ('group/project', '');
-         INSERT INTO tasks (name, command, prompt) VALUES ('ad hoc', 'claude -p', 'Review.');
-         INSERT INTO task_repos (task_id, repo_id) VALUES (1, 1);",
+         INSERT INTO agents (name, tool) VALUES ('claude', 'claude');
+         INSERT INTO agent_tasks (name, agent_id, prompt) VALUES ('ad hoc', 1, 'Review.');
+         INSERT INTO agent_task_repos (agent_task_id, repo_id) VALUES (1, 1);",
     )
     .await
     .unwrap();
-    let (task, in_repos) = tasks::Model::find(&db, 1).await.unwrap();
+    let (task, in_repos) = agent_tasks::Model::find(&db, 1).await.unwrap();
     let ask = |prompt: &'static str| {
         let (db, task, in_repos) = (&db, &task, &in_repos);
         async move {
-            let asked = runs::Model::queue(db, task, in_repos, prompt).await;
+            let asked = agent_task_runs::Model::queue(db, task, in_repos, prompt).await;
             asked.unwrap().remove(0)
         }
     };
@@ -1187,13 +1360,14 @@ async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
     // does a run with no prompt of its own, as a time queues it.
     for (prompt, over) in [("Only !12.", false), ("Only !13.", true)] {
         let started = ask(prompt).await.into_active_model();
-        let started = started.started(&db, &task, &in_repos[0], format!("Review. {prompt}"));
+        let input = format!("Review. {prompt}");
+        let started = started.started(&db, &task, &in_repos[0], "claude -p", input);
         let started = started.await.unwrap();
         if over {
             let over = started.into_active_model();
             let over = over.finished(
                 &db,
-                runs::Status::Done,
+                agent_task_runs::Status::Done,
                 "Reviewed.".to_string(),
                 String::new(),
             );
@@ -1203,10 +1377,14 @@ async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
     for prompt in ["Review only.", "Deploy.", ""] {
         ask(prompt).await;
     }
-    let all = "SELECT runs.id || ' ' || runs.status || ' [' || runs.prompt || ']'
-               FROM runs ORDER BY runs.id";
+    let all = |table: &str| {
+        format!(
+            "SELECT {table}.id || ' ' || {table}.status || ' [' || {table}.prompt || ']'
+             FROM {table} ORDER BY {table}.id"
+        )
+    };
     assert_eq!(
-        texts(&db, all).await,
+        texts(&db, &all("agent_task_runs")).await,
         [
             "1 running [Only !12.]",
             "2 done [Only !13.]",
@@ -1220,9 +1398,9 @@ async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
     // with the task's prompt alone, which is not what was asked. So those two go. A run that
     // has started keeps what its command got, under the old name, and the one with no prompt
     // waits on.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     assert_eq!(
-        texts(&db, all).await,
+        texts(&db, &all("runs")).await,
         [
             "1 running [Review. Only !12.]",
             "2 done [Review. Only !13.]",
@@ -1238,30 +1416,38 @@ async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
     Migrator::up(&db, Some(11)).await.unwrap();
     db.execute_unprepared(BEFORE_TASKS).await.unwrap();
     db.execute_unprepared(RUNS_ON_THE_BOX).await.unwrap();
-    let before = run_texts(&db, "prompt").await;
-    assert_eq!(before.len(), 5 + 1150);
+    let before = run_texts(&db, "runs", "prompt").await;
+    assert_eq!(before.len(), 4 + 1150);
     assert_eq!(before[0], "1 done [] []");
     assert_eq!(
-        before[5],
-        "6 done [You are running in m8r.\n\nIt's review 1 of {{ watchlist }}.] [Report 1.]"
+        before[4],
+        "5 done [You are running in m8r.\n\nIt's review 1 of {{ watchlist }}.] [Report 1.]"
     );
-    let columns_before = run_columns(&db).await;
+    let columns_before = columns(&db, "runs").await;
     let at = |columns: &[String], name: &str| columns.iter().position(|column| column == name);
     assert_eq!(at(&columns_before, "input"), None);
 
-    Migrator::up(&db, None).await.unwrap();
+    // The update that gave a run its input, and the releases up to the agents: the table is
+    // still `runs`.
+    Migrator::up(&db, Some(BEFORE_AGENTS - 11)).await.unwrap();
 
     // Every run has its text, under the name that says what it is. None has a prompt of its
     // own: nobody typed one.
-    assert_eq!(run_texts(&db, "input").await, before);
-    let with_prompt = "SELECT runs.id || '' FROM runs WHERE runs.prompt <> ''";
-    assert_eq!(texts(&db, with_prompt).await, [""; 0]);
+    assert_eq!(run_texts(&db, "runs", "input").await, before);
     // `input` is where `prompt` was, and the run's own prompt is the table's last column.
-    let columns = run_columns(&db).await;
-    assert_eq!(at(&columns, "input"), at(&columns_before, "prompt"));
-    assert_eq!(at(&columns, "prompt"), Some(columns_before.len()));
+    let columns_then = columns(&db, "runs").await;
+    assert_eq!(at(&columns_then, "input"), at(&columns_before, "prompt"));
+    assert_eq!(at(&columns_then, "prompt"), Some(columns_before.len()));
+
+    // The head keeps the same: the runs are an agent's task's now.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(run_texts(&db, "agent_task_runs", "input").await, before);
+    let with_prompt = "SELECT agent_task_runs.id || '' FROM agent_task_runs
+                        WHERE agent_task_runs.prompt <> ''";
+    assert_eq!(texts(&db, with_prompt).await, [""; 0]);
+    let columns_now = columns(&db, "agent_task_runs").await;
     // The models read them so.
-    let first = runs::Model::find(&db, 6).await.unwrap();
+    let first = agent_task_runs::Model::find(&db, 5).await.unwrap();
     assert_eq!(
         (
             first.input.as_str(),
@@ -1274,17 +1460,21 @@ async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
             "Report 1."
         )
     );
-    let last = runs::Model::recent(&db, 1).await.unwrap().remove(0);
-    assert_eq!((last.id, last.output.as_str()), (1155, "Report 1150."));
+    let last = agent_task_runs::Model::recent(&db, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!((last.id, last.output.as_str()), (1154, "Report 1150."));
     assert!(last.input.ends_with("It's review 1150 of {{ watchlist }}."));
 
     // A run that someone asks for now has a prompt of its own, beside its input.
-    let (review, in_repos) = tasks::Model::find(&db, 1).await.unwrap();
-    let asked = runs::Model::queue(&db, &review, &in_repos[..1], "Only !12.");
+    let (review, in_repos) = agent_tasks::Model::find(&db, 1).await.unwrap();
+    let asked = agent_task_runs::Model::queue(&db, &review, &in_repos[..1], "Only !12.");
     let asked = asked.await.unwrap().remove(0);
-    assert_eq!((asked.id, asked.prompt.as_str()), (1156, "Only !12."));
+    assert_eq!((asked.id, asked.prompt.as_str()), (1155, "Only !12."));
     let started = asked.into_active_model();
-    let started = started.started(&db, &review, &in_repos[0], "Review. Only !12.".to_string());
+    let input = "Review. Only !12.".to_string();
+    let started = started.started(&db, &review, &in_repos[0], "claude -p", input);
     let started = started.await.unwrap();
     assert_eq!(
         (started.prompt.as_str(), started.input.as_str()),
@@ -1292,22 +1482,23 @@ async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
     );
 
     // Back: a run has one text again, what its command got, under the old name. Each run
-    // that was there has what it had, and the new one keeps what its command got.
-    Migrator::down(&db, Some(3)).await.unwrap();
-    let mut back = run_texts(&db, "prompt").await;
-    assert_eq!(back.pop().unwrap(), "1156 running [Review. Only !12.] []");
+    // that was there has what it had, and the new one keeps what its command got. The table
+    // has the columns that it had, in their order.
+    Migrator::down(&db, Some(4)).await.unwrap();
+    let mut back = run_texts(&db, "runs", "prompt").await;
+    assert_eq!(back.pop().unwrap(), "1155 running [Review. Only !12.] []");
     assert_eq!(back, before);
-    assert_eq!(run_columns(&db).await, columns_before);
+    assert_eq!(columns(&db, "runs").await, columns_before);
     assert_eq!(named(&db, "input").await, [""; 0]);
 
     // And forward again: the same, and the new run's own prompt is gone with the column
     // that held it.
     Migrator::up(&db, None).await.unwrap();
-    let mut again = run_texts(&db, "input").await;
-    assert_eq!(again.pop().unwrap(), "1156 running [Review. Only !12.] []");
+    let mut again = run_texts(&db, "agent_task_runs", "input").await;
+    assert_eq!(again.pop().unwrap(), "1155 running [Review. Only !12.] []");
     assert_eq!(again, before);
     assert_eq!(texts(&db, with_prompt).await, [""; 0]);
-    assert_eq!(run_columns(&db).await, columns);
+    assert_eq!(columns(&db, "agent_task_runs").await, columns_now);
 }
 
 /// The OAuth clients and their connections, a line to a row.
@@ -1408,7 +1599,7 @@ async fn the_update_adds_the_oauth_clients_and_their_connections() {
     );
 
     // Back: both tables go, and what the release before held is as it was.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     assert_eq!(named(&db, "oauth").await, [""; 0]);
     assert_eq!(named(&db, "connection").await, [""; 0]);
     assert_eq!(as_schedules(&db).await, before);
@@ -1556,7 +1747,7 @@ async fn the_update_adds_the_sessions_and_the_sign_in_codes_and_drops_the_used_l
     // Back: both tables go, with every session and code. The table of the used links is
     // there again as it was made, and empty. The rest is as it was, and the passkey that's
     // left stays.
-    Migrator::down(&db, Some(3)).await.unwrap();
+    Migrator::down(&db, Some(4)).await.unwrap();
     assert_eq!(named(&db, "session").await, [""; 0]);
     assert_eq!(named(&db, "sign_in_code").await, [""; 0]);
     assert_eq!(used_links(&db).await, links_before);
@@ -1598,13 +1789,28 @@ const WITH_TOOLS: &str = "
              ('repo group/project', 'The clone isn''t there.', NULL);
 ";
 
-/// The runs: each one's id, name, status and task.
-async fn as_runs(db: &DatabaseConnection) -> Vec<String> {
+/// The runs in `table`: each one's id, name, status and task, which `task_id` names. The runs
+/// are in `runs` until the agents, and in `agent_task_runs` from then on.
+async fn as_runs(db: &DatabaseConnection, table: &str, task_id: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT {table}.id || ' ' || {table}.name || ' ' || {table}.status || ' of '
+                || coalesce({table}.{task_id}, 'no task')
+           FROM {table} ORDER BY {table}.id"
+    );
+    texts(db, &sql).await
+}
+
+/// The tasks at the head, a line to a task: its id, name, schedule, agent and how many repos
+/// it runs in.
+async fn as_tasks(db: &DatabaseConnection) -> Vec<String> {
     texts(
         db,
-        "SELECT runs.id || ' ' || runs.name || ' ' || runs.status || ' of '
-                || coalesce(runs.task_id, 'no task')
-           FROM runs ORDER BY runs.id",
+        "SELECT agent_tasks.id || ' ' || agent_tasks.name || ' [' || agent_tasks.schedule || '] '
+                || agents.name || ' in '
+                || (SELECT count(*) FROM agent_task_repos
+                     WHERE agent_task_repos.agent_task_id = agent_tasks.id)
+           FROM agent_tasks JOIN agents ON agents.id = agent_tasks.agent_id
+          ORDER BY agent_tasks.id",
     )
     .await
 }
@@ -1619,7 +1825,7 @@ async fn the_update_drops_the_tools_and_the_task_that_updated_them() {
 
     // The dotfiles repo sees to its tools now. The table goes, and the time of the last
     // update with it. The record keeps the rest.
-    Migrator::up(&db, None).await.unwrap();
+    Migrator::up(&db, Some(1)).await.unwrap();
     assert!(ids(&db, "tools").await.is_err());
     assert_eq!(named(&db, "tools").await, [""; 0]);
     let record = record::Model::get(&db).await.unwrap();
@@ -1628,33 +1834,47 @@ async fn the_update_drops_the_tools_and_the_task_that_updated_them() {
         ("git@git.example.com:you/dotfiles.git", "~/git")
     );
     // m8r's own task goes, and the other tasks stay as they are: the one that the file
-    // declared is builtin still.
-    let listed = tasks::Model::list(&db).await.unwrap();
-    let kept: Vec<_> = listed
-        .iter()
-        .map(|(task, repos)| (task.id, task.name.as_str(), task.builtin, repos.len()))
-        .collect();
-    assert_eq!(kept, [(3, "nightly", true, 1), (2, "review", false, 1)]);
+    // declared is builtin still. This release has that column, and the head doesn't.
+    let kept = "SELECT tasks.id || ' ' || tasks.name || ' ' || tasks.builtin
+                  FROM tasks ORDER BY tasks.id";
+    assert_eq!(texts(&db, kept).await, ["2 review 0", "3 nightly 1"]);
     // Its run that's over stays in the history with no task, and the one that waited
     // goes: nothing would start it. Another task's run waits still.
     assert_eq!(
-        as_runs(&db).await,
+        as_runs(&db, "runs", "task_id").await,
         ["1 update tools done of no task", "3 review queued of 2"]
     );
     // An open error of a tool ends: nothing would clear it.
+    let about_tools = [
+        "tool glab (cleared)",
+        "tool gh (cleared)",
+        "repo group/project (open)",
+    ];
+    assert_eq!(subjects(&db).await, about_tools);
+
+    // The head: each task has an agent in place of its command, and a run has a task, so the
+    // run with none goes.
+    Migrator::up(&db, None).await.unwrap();
+    let claude = "claude (no m8r prompt)";
+    let at_the_head = [
+        format!("2 review [every weekday at 06:00] {claude} in 1"),
+        format!("3 nightly [] {claude} in 1"),
+    ];
+    assert_eq!(as_tasks(&db).await, at_the_head);
+    // m8r lists the ones with no schedule first.
+    let listed = agent_tasks::Model::list(&db).await.unwrap();
+    let names: Vec<_> = listed.iter().map(|(task, _)| task.name.as_str()).collect();
+    assert_eq!(names, ["nightly", "review"]);
     assert_eq!(
-        subjects(&db).await,
-        [
-            "tool glab (cleared)",
-            "tool gh (cleared)",
-            "repo group/project (open)"
-        ]
+        as_runs(&db, "agent_task_runs", "agent_task_id").await,
+        ["3 review queued of 2"]
     );
+    assert_eq!(subjects(&db).await, about_tools);
     let cleared = errors::Entity::find_by_id(1).one(&db).await.unwrap();
     assert!(cleared.unwrap().cleared_at.is_some());
 
     // Back: the table is there again as it was made, and empty, and no update ever ended.
-    Migrator::down(&db, Some(1)).await.unwrap();
+    Migrator::down(&db, Some(2)).await.unwrap();
     assert_eq!(ids(&db, "tools").await.unwrap(), 0);
     let at = texts(
         &db,
@@ -1672,26 +1892,29 @@ async fn the_update_drops_the_tools_and_the_task_that_updated_them() {
     // And forward again.
     Migrator::up(&db, None).await.unwrap();
     assert!(ids(&db, "tools").await.is_err());
-    assert_eq!(tasks::Model::list(&db).await.unwrap().len(), 2);
+    assert_eq!(as_tasks(&db).await, at_the_head);
 }
 
 #[tokio::test]
 async fn a_tasks_when_is_its_schedule_and_no_task_is_builtin() {
     let db = empty("before-schedule").await;
-    // The release before: a task's times were its `when`.
+    // The release before: a task's times were its `when`. Each command is one that the step
+    // back from the agents writes, so the tasks compare after that step too.
     Migrator::up(&db, Some(12)).await.unwrap();
-    db.execute_unprepared(
+    let command = claude("");
+    db.execute_unprepared(&format!(
         r#"INSERT INTO tasks (name, category, action, max_items, "when", enabled, command, prompt)
            VALUES ('review', 'pull/merge requests', 'all', 5, 'every weekday at 06:00', TRUE,
-                   'claude -p', '{{ watchlist }}'),
-                  ('ad hoc', '', 'all', 0, '', FALSE, 'claude -p', '')"#,
-    )
+                   '{command}', '{{{{ watchlist }}}}'),
+                  ('ad hoc', '', 'all', 0, '', FALSE, '{command}', '')"#
+    ))
     .await
     .unwrap();
     let rows = |column: &'static str| {
         let sql = format!(
             r#"SELECT tasks.id || ' ' || tasks.name || ' [' || tasks."{column}" || '] '
                    || tasks.enabled || ' ' || tasks.max_items || ' ' || tasks.command
+                   || ' ' || tasks.prompt
                FROM tasks ORDER BY tasks.id"#
         );
         let db = &db;
@@ -1699,21 +1922,22 @@ async fn a_tasks_when_is_its_schedule_and_no_task_is_builtin() {
     };
     let before = rows("when").await;
     assert_eq!(before.len(), 2);
+    assert!(before[0].ends_with("--include-partial-messages {{ watchlist }}"));
 
     // Every task keeps its id and its times, under the new name. None is builtin: the
-    // dotfiles repo's file declares those.
-    Migrator::up(&db, None).await.unwrap();
+    // dotfiles repo's file declared those. The head has no such column, so this is the
+    // release before the agents.
+    Migrator::up(&db, Some(BEFORE_AGENTS - 12)).await.unwrap();
     assert_eq!(rows("schedule").await, before);
-    let listed = tasks::Model::list(&db).await.unwrap();
-    assert!(listed.iter().all(|(task, _)| !task.builtin));
-    let (review, _) = tasks::Model::find(&db, 1).await.unwrap();
-    assert_eq!(review.schedule, "every weekday at 06:00");
+    let builtin = "SELECT tasks.name FROM tasks WHERE tasks.builtin";
+    assert_eq!(texts(&db, builtin).await, [""; 0]);
     // A new task says neither, and gets a blank schedule and an ordinary task.
     db.execute_unprepared("INSERT INTO tasks (name, command, prompt) VALUES ('plain', 'cat', '')")
         .await
         .unwrap();
-    let (plain, _) = tasks::Model::find(&db, 3).await.unwrap();
-    assert_eq!((plain.schedule.as_str(), plain.builtin), ("", false));
+    let plain = "SELECT '[' || tasks.schedule || '] ' || tasks.builtin FROM tasks
+                  WHERE tasks.id = 3";
+    assert_eq!(texts(&db, plain).await, ["[] 0"]);
     db.execute_unprepared("DELETE FROM tasks WHERE tasks.id = 3")
         .await
         .unwrap();
@@ -1722,13 +1946,478 @@ async fn a_tasks_when_is_its_schedule_and_no_task_is_builtin() {
     db.execute_unprepared("UPDATE tasks SET builtin = TRUE WHERE tasks.id = 1")
         .await
         .unwrap();
+    assert_eq!(texts(&db, builtin).await, ["review"]);
+
+    // The head: a task has its id and its times still, and none is the file's.
+    Migrator::up(&db, None).await.unwrap();
+    let at_the_head = [
+        "1 review [every weekday at 06:00] claude (no m8r prompt) in 0",
+        "2 ad hoc [] claude (no m8r prompt) in 0",
+    ];
+    assert_eq!(as_tasks(&db).await, at_the_head);
+    assert_eq!(named(&db, "builtin").await, [""; 0]);
+    let (review, _) = agent_tasks::Model::find(&db, 1).await.unwrap();
+    assert_eq!(
+        (review.schedule.as_str(), review.prompt.as_str()),
+        ("every weekday at 06:00", "{{ git_items }}")
+    );
+    // A new task's id goes on from the last one that a task had.
+    db.execute_unprepared("INSERT INTO agent_tasks (name, agent_id) VALUES ('plain', 1)")
+        .await
+        .unwrap();
+    let (plain, _) = agent_tasks::Model::find(&db, 4).await.unwrap();
+    assert_eq!(plain.schedule, "");
+    db.execute_unprepared("DELETE FROM agent_tasks WHERE agent_tasks.id = 4")
+        .await
+        .unwrap();
 
     // Back: the column has its old name, and the tasks stay.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(rows("when").await, before);
     assert_eq!(named(&db, "builtin").await, [""; 0]);
 
     // And forward again.
     Migrator::up(&db, None).await.unwrap();
-    assert_eq!(rows("schedule").await, before);
+    assert_eq!(as_tasks(&db).await, at_the_head);
+}
+
+#[tokio::test]
+async fn going_back_from_the_agents_makes_the_schema_that_was_there() {
+    let db = empty("schema-before-agents").await;
+    Migrator::up(&db, Some(BEFORE_AGENTS)).await.unwrap();
+    // Every table and index, as SQLite keeps its SQL, laid out as the schema file is.
+    let before = schema::of(&db).await.unwrap();
+    assert!(before.contains("\nCREATE TABLE \"runs\" (\n"), "{before}");
+
+    Migrator::up(&db, None).await.unwrap();
+    let head = schema::of(&db).await.unwrap();
+    assert!(
+        head.contains("\nCREATE TABLE \"agent_task_runs\" (\n"),
+        "{head}"
+    );
+    assert!(!head.contains("\nCREATE TABLE \"runs\" (\n"), "{head}");
+
+    // Back: the release before finds each table as its own migrations made it, with the
+    // columns in their order, so the steps further back change what they changed.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    let back = schema::of(&db).await.unwrap();
+    assert!(
+        back == before,
+        "The schema was:\n{before}\nIt's now:\n{back}"
+    );
+
+    // And forward again: the head's.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(schema::of(&db).await.unwrap(), head);
+}
+
+/// The command of every task on the box, as the release before the agents holds it. It's
+/// also what the step back writes for an agent with that model and effort.
+const ON_THE_BOX: &str = "claude -p --dangerously-skip-permissions --model opus --effort high \
+                          --output-format stream-json --verbose --include-partial-messages";
+
+/// What a database of the release before the agents holds, shaped like the box's. `COMMAND`
+/// stands for `ON_THE_BOX`.
+///
+/// Two repos. Five tasks with the box's command, each in both repos, each with a prompt that
+/// starts with m8r's part: two name the items, and one loops over them. One more task has
+/// another command, and a prompt that never said m8r's part. Runs in each status, one of them
+/// in a repo that's gone, and two runs of the task that updated the tools, which is gone, so
+/// they have no task: one of those has an artifact, and one an open error. An artifact of a
+/// run and one of a dashboard. Items. Scopes that name the old tables, in tokens and in a
+/// connection. An open error about the tasks of `m8r.toml`, and an open one of a task. A task
+/// and a run that are gone, so the next id of each is ahead of the last one.
+const BEFORE_THE_AGENTS: &str = r#"
+    INSERT INTO repos (path, url) VALUES
+      ('rgnets/infrastructure', 'https://git.example.com/rgnets/infrastructure'),
+      ('rgnets/rxg', 'https://git.example.com/rgnets/rxg');
+    INSERT INTO tasks (name, category, action, max_items, schedule, enabled, command, prompt)
+    VALUES
+      ('triage', 'issues', 'triage', 10, 'every weekday at 06:00', TRUE, 'COMMAND',
+       '{{ m8r_prompt }}' || char(10) || char(10) || 'Triage these:' || char(10)
+         || '{{ watchlist }}'),
+      ('review', 'pull/merge requests', 'review', 5, 'every weekday at 07:00', TRUE, 'COMMAND',
+       '{{ m8r_prompt }}' || char(10) || char(10) || 'Review: {{ watchlist }}'),
+      ('work', 'all', 'work', 3, 'every weekday at 08:00', TRUE, 'COMMAND',
+       '{{ m8r_prompt }}' || char(10) || char(10)
+         || '{% for item in watchlist_items %}Work on {{ item.url }}.{% endfor %}'),
+      ('digest', '', 'all', 0, 'every friday at 16:00', TRUE, 'COMMAND',
+       '{{ m8r_prompt }}' || char(10) || char(10) || 'Write the digest.'),
+      ('upkeep', '', 'all', 0, '', TRUE, 'COMMAND',
+       '{{ m8r_prompt }}' || char(10) || char(10) || 'Tidy up.'),
+      ('notes', '', 'all', 0, '', TRUE, 'claude -p --model sonnet', 'Keep notes.'),
+      ('gone', '', 'all', 0, '', TRUE, 'cat', '');
+    DELETE FROM tasks WHERE tasks.name = 'gone';
+    INSERT INTO task_repos (task_id, repo_id) VALUES
+      (1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 2), (4, 1), (4, 2), (5, 1), (5, 2), (6, 1);
+    INSERT INTO runs (name, repo, command, status, task_id, repo_id, prompt, input, output,
+                      error, started_at, finished_at)
+    VALUES
+      ('triage', 'rgnets/rxg', 'COMMAND', 'done', 1, 2, '', 'Input 1.', 'Report 1.', '',
+       '2026-12-30T06:00:01+00:00', '2026-12-30T06:05:00+00:00'),
+      ('triage', 'rgnets/infrastructure', 'COMMAND', 'failed', 1, 1, '', 'Input 2.', '',
+       'It broke.', '2026-12-30T06:00:01+00:00', '2026-12-30T06:01:00+00:00'),
+      ('review', 'rgnets/rxg', 'COMMAND', 'running', 2, 2, 'Only !12.', 'Input 3. Only !12.', '',
+       '', '2026-12-31T07:00:01+00:00', NULL),
+      ('review', 'rgnets/infrastructure', 'COMMAND', 'queued', 2, 1, '', '', '', '', NULL, NULL),
+      ('notes', 'rgnets/gone', 'claude -p --model sonnet', 'done', 6, NULL, '', 'Input 5.',
+       'Notes.', '', '2026-12-29T09:00:00+00:00', '2026-12-29T09:01:00+00:00'),
+      ('update tools', '', '', 'done', NULL, NULL, '', '', 'Updated.', '',
+       '2026-12-30T04:00:00+00:00', '2026-12-30T04:02:00+00:00'),
+      ('update tools', '', '', 'done', NULL, NULL, '', '', 'Updated again.', '',
+       '2026-12-31T04:00:00+00:00', '2026-12-31T04:02:00+00:00'),
+      ('gone', '', '', 'done', NULL, NULL, '', '', '', '', NULL, NULL);
+    DELETE FROM runs WHERE runs.id = 8;
+    INSERT INTO dashboards (name) VALUES ('Reviews');
+    INSERT INTO artifacts (name, html, dashboard_id) VALUES ('report', '<p>Fine.</p>', 1);
+    INSERT INTO artifacts (name, url, run_id) VALUES
+      ('comment', 'https://git.example.com/c', 1),
+      ('tools', 'https://example.com/tools', 6);
+    INSERT INTO errors (subject, message, run_id, cleared_at) VALUES
+      ('task 1 in rgnets/infrastructure', 'Run 2 (triage) failed: It broke.', 2, NULL),
+      ('tools', 'The update left a tool out.', 7, NULL),
+      ('m8r.toml tasks', 'Task 1: it has no name, and each task needs one.', NULL, NULL),
+      ('m8r.toml tasks', 'An older one.', NULL, '2026-12-30T00:00:00+00:00');
+    INSERT INTO watchlist_items (url, repo_id, category, priority, note, action) VALUES
+      ('https://git.example.com/rgnets/rxg/-/issues/7', 2, 'issues', 'high', 'Look at this.',
+       'triage'),
+      ('https://git.example.com/rgnets/rxg/-/merge_requests/12', 2, 'pull/merge requests',
+       'medium', '', 'review'),
+      ('https://git.example.com/rgnets/infrastructure/-/issues/3', 1, 'issues', 'urgent', '',
+       'work');
+    INSERT INTO tokens (name, digest, scope) VALUES
+      ('duet', 'a', 'watchlist_items,repos,runs'),
+      ('everything', 'b', 'all'),
+      ('board', 'c', 'tasks,dashboards');
+    INSERT INTO oauth_clients (client_id) VALUES ('https://app.example.com/client.json');
+    INSERT INTO connections (oauth_client_id, scope, resource, redirect_uri, code_challenge,
+                             code_digest, code_expires_at)
+    VALUES (1, 'watchlist_items,runs', 'https://m8r.example.com/mcp',
+            'https://app.example.com/callback', 'challenge', 'code a',
+            '2026-12-29T00:00:00+00:00');"#;
+
+/// Every run in `table` that has a task, which `task_id` names: all that it holds, a line to
+/// a run. The runs are in `runs` until the agents, and in `agent_task_runs` from then on.
+async fn whole_runs(db: &DatabaseConnection, table: &str, task_id: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT {table}.id || '|' || {table}.{task_id} || '|' || {table}.name || '|'
+                || coalesce({table}.repo_id, '-') || '|' || {table}.repo || '|' || {table}.status
+                || '|' || {table}.command || '|' || {table}.prompt || '|' || {table}.input
+                || '|' || {table}.output || '|' || {table}.error || '|'
+                || coalesce({table}.started_at, '-') || '|' || coalesce({table}.finished_at, '-')
+                || '|' || {table}.created_at || '|' || {table}.updated_at
+           FROM {table} WHERE {table}.{task_id} IS NOT NULL ORDER BY {table}.id"
+    );
+    texts(db, &sql).await
+}
+
+/// What a task in `table` holds through the step to the agents and back, a line to a task:
+/// all but its command, its agent and its prompt.
+async fn kept_of_tasks(db: &DatabaseConnection, table: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT {table}.id || '|' || {table}.name || '|' || {table}.category || '|'
+                || {table}.action || '|' || {table}.max_items || '|' || {table}.schedule || '|'
+                || {table}.enabled || '|' || {table}.created_at || '|' || {table}.updated_at
+           FROM {table} ORDER BY {table}.id"
+    );
+    texts(db, &sql).await
+}
+
+/// The items in `table`, a line to an item: all that it holds.
+async fn whole_items(db: &DatabaseConnection, table: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT {table}.id || '|' || {table}.url || '|' || {table}.repo_id || '|'
+                || {table}.category || '|' || {table}.priority || '|' || {table}.note || '|'
+                || {table}.title || '|' || {table}.action || '|' || {table}.created_at
+           FROM {table} ORDER BY {table}.id"
+    );
+    texts(db, &sql).await
+}
+
+/// What the release before the agents holds of what the step changes, a line to a row: each
+/// task's command and prompt, where it runs, the scopes, and which run an artifact and an
+/// error are of.
+async fn as_before_the_agents(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT 'task ' || tasks.id || ' ' || tasks.name || ' ' || tasks.builtin || ' ['
+                || tasks.command || '] [' || tasks.prompt || ']'
+           FROM tasks
+         UNION ALL SELECT 'in ' || task_repos.task_id || ' ' || task_repos.repo_id FROM task_repos
+         UNION ALL SELECT 'scope ' || tokens.name || ' ' || tokens.scope FROM tokens
+         UNION ALL
+         SELECT 'scope of connection ' || connections.id || ' ' || connections.scope
+           FROM connections
+         UNION ALL
+         SELECT 'artifact ' || artifacts.id || ' ' || artifacts.name || ' of run '
+                || coalesce(artifacts.run_id, '-')
+           FROM artifacts
+         UNION ALL
+         SELECT 'error ' || errors.id || ' ' || errors.subject || ' of run '
+                || coalesce(errors.run_id, '-')
+                || CASE WHEN errors.cleared_at IS NULL THEN ' (open)' ELSE ' (cleared)' END
+           FROM errors
+         ORDER BY 1",
+    )
+    .await
+}
+
+/// The same at the head: each agent, each task's agent and prompt, and the rest by the names
+/// of now.
+async fn as_the_agents(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        r#"SELECT 'agent ' || agents.id || ' ' || agents.name || ' ' || agents.tool || ' ['
+                || agents.model || '] [' || agents.effort || '] [' || agents.prompt || '] '
+                || agents."default"
+           FROM agents
+         UNION ALL
+         SELECT 'task ' || agent_tasks.id || ' ' || agent_tasks.name || ' of '
+                || agent_tasks.agent_id || ' [' || agent_tasks.prompt || ']'
+           FROM agent_tasks
+         UNION ALL
+         SELECT 'in ' || agent_task_repos.agent_task_id || ' ' || agent_task_repos.repo_id
+           FROM agent_task_repos
+         UNION ALL SELECT 'scope ' || tokens.name || ' ' || tokens.scope FROM tokens
+         UNION ALL
+         SELECT 'scope of connection ' || connections.id || ' ' || connections.scope
+           FROM connections
+         UNION ALL
+         SELECT 'artifact ' || artifacts.id || ' ' || artifacts.name || ' of run '
+                || coalesce(artifacts.agent_task_run_id, '-')
+           FROM artifacts
+         UNION ALL
+         SELECT 'error ' || errors.id || ' ' || errors.subject || ' of run '
+                || coalesce(errors.agent_task_run_id, '-')
+                || CASE WHEN errors.cleared_at IS NULL THEN ' (open)' ELSE ' (cleared)' END
+           FROM errors
+         ORDER BY 1"#,
+    )
+    .await
+}
+
+/// The count of ids that each table got to, of the tables that the step to the agents makes
+/// anew or renames: `runs 8`. A new row's id goes on from there.
+async fn sequences(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT sqlite_sequence.name || ' ' || sqlite_sequence.seq FROM sqlite_sequence
+          WHERE sqlite_sequence.name NOT IN ('repos', 'dashboards', 'tokens', 'oauth_clients',
+                                             'connections', 'settings')
+          ORDER BY 1",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_agents_take_the_tasks_commands_and_every_row_of_a_task_stays() {
+    let db = empty("before-agents").await;
+    Migrator::up(&db, Some(BEFORE_AGENTS)).await.unwrap();
+    db.execute_unprepared(&BEFORE_THE_AGENTS.replace("COMMAND", ON_THE_BOX))
+        .await
+        .unwrap();
+    assert_eq!(ON_THE_BOX, claude(" --model opus --effort high"));
+    let before = as_before_the_agents(&db).await;
+    let runs_before = whole_runs(&db, "runs", "task_id").await;
+    let tasks_before = kept_of_tasks(&db, "tasks").await;
+    let items_before = whole_items(&db, "watchlist_items").await;
+    assert_eq!(
+        (runs_before.len(), tasks_before.len(), items_before.len()),
+        (5, 6, 3)
+    );
+    assert_eq!(ids(&db, "runs").await.unwrap(), 7);
+    let counted = [
+        "artifacts 3",
+        "errors 4",
+        "runs 8",
+        "tasks 7",
+        "watchlist_items 3",
+    ];
+    assert_eq!(sequences(&db).await, counted);
+
+    // Something is in the way of a late step: no scope can change. The update then changes
+    // nothing, so the tables that it made anew or dropped first are as they were, with every
+    // row: the m8r that runs goes on with them.
+    db.execute_unprepared(
+        "CREATE TRIGGER in_the_way BEFORE UPDATE ON tokens
+         BEGIN SELECT RAISE(ABORT, 'in the way'); END",
+    )
+    .await
+    .unwrap();
+    assert!(Migrator::up(&db, None).await.is_err());
+    assert_eq!(as_before_the_agents(&db).await, before);
+    assert_eq!(whole_runs(&db, "runs", "task_id").await, runs_before);
+    assert_eq!(ids(&db, "runs").await.unwrap(), 7);
+    assert_eq!(sequences(&db).await, counted);
+    assert_eq!(named(&db, "agent").await, [""; 0]);
+    db.execute_unprepared("DROP TRIGGER in_the_way")
+        .await
+        .unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+
+    // One agent has the box's command: Claude Code, with its model and its effort. It says
+    // m8r's part, which each of its tasks said, and it's the default one: most tasks have it.
+    // The task that never said m8r's part has an agent that says nothing. A prompt names the
+    // items as the head does. A scope names each resource by its table.
+    //
+    // The two runs with no task are gone, and so is the artifact of one. The error of the
+    // other stays, with no run. No file declares tasks, so the open error about that is over.
+    let at_the_head = [
+        "agent 1 claude opus high claude [opus] [high] [{{ m8r_prompt }}] 1",
+        "agent 2 claude sonnet (no m8r prompt) claude [sonnet] [] [] 0",
+        "artifact 1 report of run -",
+        "artifact 2 comment of run 1",
+        "error 1 task 1 in rgnets/infrastructure of run 2 (open)",
+        "error 2 tools of run - (open)",
+        "error 3 m8r.toml tasks of run - (cleared)",
+        "error 4 m8r.toml tasks of run - (cleared)",
+        "in 1 1",
+        "in 1 2",
+        "in 2 1",
+        "in 2 2",
+        "in 3 1",
+        "in 3 2",
+        "in 4 1",
+        "in 4 2",
+        "in 5 1",
+        "in 5 2",
+        "in 6 1",
+        "scope board agent_tasks,dashboards",
+        "scope duet git_items,repos,agent_task_runs",
+        "scope everything all",
+        "scope of connection 1 git_items,agent_task_runs",
+        "task 1 triage of 1 [Triage these:\n{{ git_items }}]",
+        "task 2 review of 1 [Review: {{ git_items }}]",
+        "task 3 work of 1 [{% for item in git_item_rows %}Work on {{ item.url }}.{% endfor %}]",
+        "task 4 digest of 1 [Write the digest.]",
+        "task 5 upkeep of 1 [Tidy up.]",
+        "task 6 notes of 2 [Keep notes.]",
+    ];
+    assert_eq!(as_the_agents(&db).await, at_the_head);
+    // Every run that has a task is there, with all that it held. So is the rest of each
+    // task, and every item.
+    assert_eq!(
+        whole_runs(&db, "agent_task_runs", "agent_task_id").await,
+        runs_before
+    );
+    assert_eq!(ids(&db, "agent_task_runs").await.unwrap(), 5);
+    assert_eq!(kept_of_tasks(&db, "agent_tasks").await, tasks_before);
+    assert_eq!(whole_items(&db, "git_items").await, items_before);
+    // Each table counts its ids on from where the old one got to, so no id comes again:
+    // not a task's or a run's that was removed, and not the dropped artifact's.
+    assert_eq!(
+        sequences(&db).await,
+        [
+            "agent_task_runs 8",
+            "agent_tasks 7",
+            "agents 2",
+            "artifacts 3",
+            "errors 4",
+            "git_items 3"
+        ]
+    );
+
+    // The models read all of it. The error that the update cleared is one that m8r reads as
+    // cleared, and the open ones are the two that stay.
+    let default = agents::Model::default(&db).await.unwrap().unwrap();
+    assert_eq!(default.name, "claude opus high");
+    assert_eq!(default.line(None).unwrap(), ON_THE_BOX);
+    let listed = agent_tasks::Model::list(&db).await.unwrap();
+    assert_eq!(listed.len(), 6);
+    let history = agent_task_runs::Model::recent(&db, 10).await.unwrap();
+    assert_eq!(history.len(), 5);
+    let items = git_items::Model::list(&db, Filter::default()).await;
+    assert_eq!(items.unwrap().len(), 3);
+    let open = errors::Model::open(&db).await.unwrap();
+    let open: Vec<_> = open.iter().map(|error| error.subject.as_str()).collect();
+    assert_eq!(open, ["task 1 in rgnets/infrastructure", "tools"]);
+    let cleared = errors::Entity::find_by_id(3).one(&db).await.unwrap();
+    assert!(cleared.unwrap().cleared_at.is_some());
+    for scope in ["git_items,repos,agent_task_runs", "agent_tasks,dashboards"] {
+        for resource in scope.split(',') {
+            assert!(tokens::RESOURCES.contains(&resource), "{resource}");
+        }
+    }
+
+    // A run gets what it got before: m8r's part from its agent, and then the task's own.
+    let task = |id: i64| {
+        let db = &db;
+        async move { agent_tasks::Model::find(db, id).await.unwrap() }
+    };
+    let (triage, in_repos) = task(1).await;
+    let in_rxg = &in_repos[1];
+    assert_eq!(in_rxg.path, "rgnets/rxg");
+    let now = gets(&db, &triage, in_rxg).await;
+    let old = "{{ m8r_prompt }}\n\nTriage these:\n{{ git_items }}";
+    assert_eq!(now, got(&db, &triage, in_rxg, old).await);
+    assert!(
+        now.contains("/rgnets/rxg/-/issues/7 Look at this."),
+        "{now}"
+    );
+    assert!(now.find("Triage these:").unwrap() > 100, "{now}");
+    let (work, in_repos) = task(3).await;
+    let now = gets(&db, &work, &in_repos[0]).await;
+    assert!(
+        now.ends_with("Work on https://git.example.com/rgnets/infrastructure/-/issues/3."),
+        "{now}"
+    );
+    // And the task that never said m8r's part gets its own prompt alone.
+    let (notes, in_repos) = task(6).await;
+    assert_eq!(gets(&db, &notes, &in_repos[0]).await, "Keep notes.");
+
+    // Back: a task has a command again, which its agent's model and effort make. That's the
+    // box's own command for the five, and Claude Code's for the other one, with the options
+    // that m8r reads its output by. A prompt says m8r's part again where its agent said it.
+    // The names, the scopes and the runs are the old ones. What the update dropped or
+    // cleared stays so.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    let sonnet = claude(" --model sonnet");
+    let back: Vec<String> = before
+        .iter()
+        .filter(|line| *line != "artifact 3 tools of run 6")
+        .map(|line| {
+            line.replace("[claude -p --model sonnet]", &format!("[{sonnet}]"))
+                .replace(
+                    "error 2 tools of run 7 (open)",
+                    "error 2 tools of run - (open)",
+                )
+                .replace(
+                    "error 3 m8r.toml tasks of run - (open)",
+                    "error 3 m8r.toml tasks of run - (cleared)",
+                )
+        })
+        .collect();
+    assert_eq!(back.len(), before.len() - 1);
+    assert_eq!(as_before_the_agents(&db).await, back);
+    assert_eq!(whole_runs(&db, "runs", "task_id").await, runs_before);
+    assert_eq!(ids(&db, "runs").await.unwrap(), 5);
+    assert_eq!(kept_of_tasks(&db, "tasks").await, tasks_before);
+    assert_eq!(whole_items(&db, "watchlist_items").await, items_before);
+    assert_eq!(named(&db, "agent").await, [""; 0]);
+    assert_eq!(named(&db, "git_items").await, [""; 0]);
+    assert_eq!(sequences(&db).await, counted);
+
+    // And forward again: the same.
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(as_the_agents(&db).await, at_the_head);
+    assert_eq!(
+        whole_runs(&db, "agent_task_runs", "agent_task_id").await,
+        runs_before
+    );
+    assert_eq!(kept_of_tasks(&db, "agent_tasks").await, tasks_before);
+
+    // A new task's id and a new run's go on from the last ones that a task and a run had,
+    // also the ones that are gone.
+    db.execute_unprepared("INSERT INTO agent_tasks (name, agent_id) VALUES ('new', 1)")
+        .await
+        .unwrap();
+    let (new, _) = agent_tasks::Model::find(&db, 8).await.unwrap();
+    assert_eq!(new.name, "new");
+    let (notes, in_repos) = task(6).await;
+    let queued = agent_task_runs::Model::queue(&db, &notes, &in_repos, "").await;
+    let queued = queued.unwrap().remove(0);
+    assert_eq!(queued.id, 9);
+    // The run has the command that m8r writes from the task's agent.
+    assert_eq!(queued.command, sonnet);
 }

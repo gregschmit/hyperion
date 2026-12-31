@@ -6,7 +6,7 @@ use std::{
 
 use loco_rs::prelude::*;
 
-use crate::{models::runs, settings::Settings};
+use crate::{models::agent_task_runs, settings::Settings};
 
 /// How long `follow` waits before it looks for more.
 const PAUSE: Duration = Duration::from_millis(500);
@@ -47,11 +47,15 @@ impl Task for Output {
 ///
 /// # Errors
 /// When there's no such run, or when a query or `out` fails.
-pub async fn follow(ctx: &AppContext, id: i64, out: &mut impl Write) -> Result<runs::Model> {
+pub async fn follow(
+    ctx: &AppContext,
+    id: i64,
+    out: &mut impl Write,
+) -> Result<agent_task_runs::Model> {
     let path = Settings::from_context(ctx)?.output_file(id);
     let mut file: Option<File> = None;
     loop {
-        let run = match runs::Model::find(&ctx.db, id).await {
+        let run = match agent_task_runs::Model::find(&ctx.db, id).await {
             Err(ModelError::EntityNotFound) => {
                 return Err(Error::string(&format!("there's no run {id}")))
             }

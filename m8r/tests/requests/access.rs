@@ -7,7 +7,7 @@ use loco_rs::{
         request::{request_with_config, RequestConfigBuilder},
     },
 };
-use m8r::{app::App, initializers::access, models::runs};
+use m8r::{app::App, initializers::access, models::agent_task_runs};
 use serial_test::serial;
 
 use crate::support::{location, queue, share_path, signed_in, start, token};
@@ -22,9 +22,9 @@ async fn nothing_answers_without_a_session() {
     request::<App, _, _>(|request, _ctx| async move {
         for path in [
             "/",
-            "/runs",
-            "/watchlist",
-            "/tasks/new",
+            "/agents",
+            "/git_items",
+            "/agent_tasks/new",
             "/static/m8r.css",
             "/nope",
         ] {
@@ -36,7 +36,7 @@ async fn nothing_answers_without_a_session() {
             assert!(page.contains("Sign in with a code"), "{path}");
             assert!(page.contains("<pre>m8r code</pre>"), "{path}");
         }
-        let res = request.post("/watchlist").form(&[("url", "x")]).await;
+        let res = request.post("/git_items").form(&[("url", "x")]).await;
         assert_eq!(res.status_code(), 401);
     })
     .await;
@@ -133,9 +133,9 @@ async fn only_these_requests_get_past_the_guard_with_no_session_and_no_token() {
             (Method::POST, "/static/brand/m8r-logo-light.svg"),
             (Method::GET, "/static/brand/../m8r.css"),
             (Method::GET, "/"),
-            (Method::GET, "/runs"),
-            (Method::GET, "/runs/1"),
-            (Method::GET, "/api/runs/1/output"),
+            (Method::GET, "/agents"),
+            (Method::GET, "/agent_task_runs/1"),
+            (Method::GET, "/api/agent_task_runs/1/output"),
             (Method::GET, "/settings"),
             (Method::GET, "/tools"),
             (Method::POST, "/tools/update"),
@@ -199,7 +199,13 @@ async fn a_token_in_an_address_starts_no_session() {
         // code, or none of m8r's. Only a run's share link takes a token there, and that
         // opens its run.
         for token in [&*share, &*all, &*of_run, &*code, "nonsense", ""] {
-            for path in ["/", "/runs", "/passkeys", "/api/runs", "/static/m8r.css"] {
+            for path in [
+                "/",
+                "/agents",
+                "/passkeys",
+                "/api/agent_task_runs",
+                "/static/m8r.css",
+            ] {
                 let res = request.get(&format!("{path}?token={token}")).await;
                 assert_eq!(res.status_code(), 401, "{path}");
                 assert!(res.maybe_header("set-cookie").is_none(), "{path}");
@@ -233,7 +239,7 @@ async fn a_session_can_change_things() {
     signed_in(|request, ctx| async move {
         crate::support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
         let res = request
-            .post("/watchlist")
+            .post("/git_items")
             .form(&[
                 ("url", "https://github.com/o/r/issues/1"),
                 ("priority", "high"),
@@ -241,7 +247,7 @@ async fn a_session_can_change_things() {
             ])
             .await;
         assert_eq!(res.status_code(), 303);
-        assert_eq!(location(&res), "/watchlist");
+        assert_eq!(location(&res), "/git_items");
     })
     .await;
 }
@@ -267,7 +273,7 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
         // page of another host of the same site, can send the session's cookie along.
         for site in ["cross-site", "same-site", "none"] {
             let res = request
-                .post("/watchlist")
+                .post("/git_items")
                 .add_header("sec-fetch-site", site)
                 .form(&item)
                 .await;
@@ -275,7 +281,7 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
             assert!(res.text().contains(from_elsewhere), "{site}");
             // The API has the same rule, and says so in JSON.
             let res = request
-                .post("/api/watchlist_items")
+                .post("/api/git_items")
                 .add_header("sec-fetch-site", site)
                 .json(&serde_json::json!({ "url": item[0].1 }))
                 .await;
@@ -300,7 +306,7 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
             ("http://localhost:5150", 303),
         ] {
             let res = request
-                .post("/watchlist")
+                .post("/git_items")
                 .add_header("origin", origin)
                 .form(&item)
                 .await;
@@ -314,7 +320,7 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
             ("localhost:5151", "http://localhost:5151"),
         ] {
             let res = request
-                .post("/watchlist")
+                .post("/git_items")
                 .add_header("host", host)
                 .add_header("origin", origin)
                 .form(&item)
@@ -322,14 +328,14 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
             assert_eq!(res.status_code(), 403, "{origin}");
         }
         // What says neither is no page of m8r's.
-        let res = request.post("/watchlist").form(&item).await;
+        let res = request.post("/git_items").form(&item).await;
         assert_eq!(res.status_code(), 403);
-        let res = request.delete("/api/watchlist_items/1").await;
+        let res = request.delete("/api/git_items/1").await;
         assert_eq!(res.status_code(), 403);
         // A `Sec-Fetch-Site` that's no text is still the browser's word, and it isn't
         // `same-origin`: m8r's own `Origin` beside it changes nothing.
         let res = request
-            .post("/watchlist")
+            .post("/git_items")
             .add_header("sec-fetch-site", HeaderValue::from_bytes(b"\xff").unwrap())
             .add_header("origin", "http://localhost:5150")
             .form(&item)
@@ -338,11 +344,11 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
         // From m8r's own page, it goes through. And a look changes nothing, so it needs none
         // of this.
         let res = request
-            .delete("/api/watchlist_items/1")
+            .delete("/api/git_items/1")
             .add_header("sec-fetch-site", "same-origin")
             .await;
         assert_eq!(res.status_code(), 200);
-        for path in ["/watchlist", "/api/watchlist_items"] {
+        for path in ["/git_items", "/api/git_items"] {
             let res = request
                 .get(path)
                 .add_header("sec-fetch-site", "cross-site")
@@ -354,7 +360,7 @@ async fn on_a_session_a_change_must_come_from_one_of_m8rs_own_pages() {
         // none of this either.
         let token = token(&ctx, "mac", "all").await;
         let res = request
-            .post("/api/watchlist_items")
+            .post("/api/git_items")
             .authorization_bearer(&token)
             .add_header("sec-fetch-site", "cross-site")
             .json(&serde_json::json!({ "url": item[0].1 }))
@@ -370,16 +376,16 @@ async fn a_session_opens_the_api_as_it_opens_the_pages() {
     signed_in(|request, ctx| async move {
         crate::support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
         for path in [
-            "/api/watchlist_items",
+            "/api/git_items",
             "/api/repos",
-            "/api/tasks",
-            "/api/runs",
+            "/api/agent_tasks",
+            "/api/agent_task_runs",
         ] {
             assert_eq!(request.get(path).await.status_code(), 200, "{path}");
         }
         // It changes things there too, as a page's script would.
         let res = request
-            .post("/api/watchlist_items")
+            .post("/api/git_items")
             .json(&serde_json::json!({ "url": "https://github.com/o/r/issues/1" }))
             .await;
         assert_eq!(res.status_code(), 200);
@@ -395,7 +401,12 @@ async fn a_session_opens_the_api_as_it_opens_the_pages() {
 #[serial]
 async fn the_api_says_in_json_that_it_wants_a_session_or_a_token() {
     request::<App, _, _>(|request, _ctx| async move {
-        for path in ["/api/watchlist_items", "/api/runs", "/api", "/api/nope"] {
+        for path in [
+            "/api/git_items",
+            "/api/agent_task_runs",
+            "/api",
+            "/api/nope",
+        ] {
             let res = request.get(path).await;
             assert_eq!(
                 refusal(&res),
@@ -408,11 +419,11 @@ async fn the_api_says_in_json_that_it_wants_a_session_or_a_token() {
             );
             assert_eq!(res.header("www-authenticate"), "Bearer", "{path}");
         }
-        let res = request.delete("/api/watchlist_items/1").await;
+        let res = request.delete("/api/git_items/1").await;
         assert_eq!(res.status_code(), 401);
         // Only "Bearer" carries a token.
         let res = request
-            .get("/api/watchlist_items")
+            .get("/api/git_items")
             .add_header("authorization", "Basic m8r_nope")
             .await;
         assert_eq!(res.status_code(), 401);
@@ -431,7 +442,7 @@ async fn the_mcp_endpoint_wants_a_token_and_never_takes_a_session() {
         assert_eq!(
             res.header("www-authenticate"),
             "Bearer resource_metadata=\"http://localhost:5150/.well-known/\
-             oauth-protected-resource/mcp\", scope=\"watchlist_items repos runs\""
+             oauth-protected-resource/mcp\", scope=\"git_items repos agent_task_runs\""
         );
         let res = request.post("/mcp").json(&serde_json::json!({})).await;
         assert_eq!(refusal(&res), (401, want.to_string()));
@@ -456,21 +467,26 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             .await
             .unwrap();
         let mac = token(&ctx, "mac", "all").await;
-        let reader = token(&ctx, "reader", "runs").await;
-        let duet = token(&ctx, "duet", "watchlist_items").await;
+        let reader = token(&ctx, "reader", "agent_task_runs").await;
+        let duet = token(&ctx, "duet", "git_items").await;
         let get = |path: &'static str, token: String| {
             let request = &request;
             async move { request.get(path).authorization_bearer(token).await }
         };
 
-        // A page is part of the same resource as the API's part of that name.
+        // A page is part of the same resource as the API's part of that name. So a task's
+        // list of its runs is part of the tasks.
+        queue(&ctx.db, "triage", "/home/m8r/git/rxg", "cat").await;
         for (path, covered_by_reader, covered_by_duet) in [
             ("/", false, false),
             ("/dashboards", false, false),
-            ("/runs", true, false),
-            ("/watchlist", false, true),
-            ("/tasks", false, false),
-            ("/tasks/new", false, false),
+            ("/agent_task_runs/1", true, false),
+            ("/git_items", false, true),
+            ("/agents", false, false),
+            ("/agents/1/sessions", false, false),
+            ("/agent_tasks", false, false),
+            ("/agent_tasks/1/runs", false, false),
+            ("/agent_tasks/new", false, false),
             ("/repos", false, false),
             ("/settings", false, false),
             ("/tools", false, false),
@@ -488,7 +504,7 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             assert_eq!(get(path, mac.clone()).await.status_code(), 200, "{path}");
         }
         // A page says so as a page does.
-        let res = get("/tasks", duet.clone()).await;
+        let res = get("/agent_tasks", duet.clone()).await;
         assert!(
             res.text()
                 .contains("<p>The token duet doesn't cover this.</p>"),
@@ -506,8 +522,11 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
         // The errors tell of every part of m8r, so a page shows them only to a caller who
         // covers everything.
         let shown = "m8r finds no such command";
-        assert!(get("/runs", mac.clone()).await.text().contains(shown));
-        let page = get("/runs", reader.clone()).await.text();
+        assert!(get("/agent_task_runs/1", mac.clone())
+            .await
+            .text()
+            .contains(shown));
+        let page = get("/agent_task_runs/1", reader.clone()).await.text();
         assert!(
             !page.contains(shown) && !page.contains("class=\"alert\""),
             "{page}"
@@ -517,20 +536,20 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
         crate::support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
         let item = [("url", "https://github.com/o/r/issues/1")];
         let res = request
-            .post("/watchlist")
+            .post("/git_items")
             .authorization_bearer(&duet)
             .form(&item)
             .await;
         assert_eq!(res.status_code(), 303);
         let res = request
-            .post("/watchlist")
+            .post("/git_items")
             .authorization_bearer(&reader)
             .form(&item)
             .await;
         assert_eq!(res.status_code(), 403);
 
         // A token that isn't m8r's opens no page, and the page says why.
-        let res = get("/runs", "m8r_nope".to_string()).await;
+        let res = get("/agent_tasks", "m8r_nope".to_string()).await;
         assert_eq!(res.status_code(), 401);
         assert!(res.text().contains("or it was revoked."), "{}", res.text());
     })
@@ -541,8 +560,8 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
 #[serial]
 async fn a_token_covers_what_its_scope_names() {
     request::<App, _, _>(|request, ctx| async move {
-        let duet = token(&ctx, "duet", "watchlist_items").await;
-        let both = token(&ctx, "both", "runs,repos").await;
+        let duet = token(&ctx, "duet", "git_items").await;
+        let both = token(&ctx, "both", "agent_task_runs,repos").await;
         let mac = token(&ctx, "mac", "all").await;
         let status = |path: &'static str, token: String| {
             let request = &request;
@@ -552,10 +571,10 @@ async fn a_token_covers_what_its_scope_names() {
             }
         };
         for (path, covered_by_duet, covered_by_both) in [
-            ("/api/watchlist_items", true, false),
+            ("/api/git_items", true, false),
             ("/api/repos", false, true),
-            ("/api/tasks", false, false),
-            ("/api/runs", false, true),
+            ("/api/agent_tasks", false, false),
+            ("/api/agent_task_runs", false, true),
         ] {
             let expected = |covered: bool| if covered { 200 } else { 403 };
             assert_eq!(
@@ -571,7 +590,7 @@ async fn a_token_covers_what_its_scope_names() {
             assert_eq!(status(path, mac.clone()).await, 200, "{path}");
         }
         let res = request
-            .get("/api/tasks/1")
+            .get("/api/agent_tasks/1")
             .authorization_bearer(&duet)
             .await;
         assert_eq!(
@@ -580,12 +599,12 @@ async fn a_token_covers_what_its_scope_names() {
         );
         // What isn't a resource is nothing that a scope names.
         assert_eq!(status("/api", duet.clone()).await, 403);
-        assert_eq!(status("/api/watchlist_items_too", duet.clone()).await, 403);
+        assert_eq!(status("/api/git_items_too", duet.clone()).await, 403);
         assert_eq!(status("/api/nope", mac.clone()).await, 404);
 
         // A token that m8r never made, and one that it no longer keeps.
         let res = request
-            .get("/api/runs")
+            .get("/api/agent_task_runs")
             .authorization_bearer("m8r_nope")
             .await;
         assert_eq!(
@@ -598,14 +617,14 @@ async fn a_token_covers_what_its_scope_names() {
         assert!(m8r::models::tokens::Model::revoke(&ctx.db, "mac")
             .await
             .unwrap());
-        assert_eq!(status("/api/runs", mac).await, 401);
+        assert_eq!(status("/api/agent_task_runs", mac).await, 401);
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn a_runs_token_works_while_the_run_does_and_covers_the_watchlist() {
+async fn a_runs_token_works_while_the_run_does_and_covers_the_git_items() {
     request::<App, _, _>(|request, ctx| async move {
         let run = queue(&ctx.db, "review", "/a", "cat").await;
         let token = access::run_token(&ctx, run.id, 60).unwrap();
@@ -613,7 +632,7 @@ async fn a_runs_token_works_while_the_run_does_and_covers_the_watchlist() {
             let request = &request;
             async move {
                 request
-                    .get("/api/watchlist_items")
+                    .get("/api/git_items")
                     .authorization_bearer(token)
                     .await
             }
@@ -626,14 +645,22 @@ async fn a_runs_token_works_while_the_run_does_and_covers_the_watchlist() {
         );
         let run = start(&ctx.db, run, "p").await;
         assert_eq!(items(token.clone()).await.status_code(), 200);
-        let res = request.get("/api/tasks").authorization_bearer(&token).await;
+        let res = request
+            .get("/api/agent_tasks")
+            .authorization_bearer(&token)
+            .await;
         assert_eq!(
             refusal(&res),
             (403, format!("The token run {} doesn't cover this.", run.id))
         );
 
         run.into_active_model()
-            .finished(&ctx.db, runs::Status::Done, String::new(), String::new())
+            .finished(
+                &ctx.db,
+                agent_task_runs::Status::Done,
+                String::new(),
+                String::new(),
+            )
             .await
             .unwrap();
         assert_eq!(items(token).await.status_code(), 401);

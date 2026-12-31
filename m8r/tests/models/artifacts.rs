@@ -2,8 +2,9 @@ use loco_rs::prelude::*;
 use m8r::{
     app::App,
     models::{
+        agent_task_runs,
         artifacts::{Model, Owner, Params},
-        dashboards, runs,
+        dashboards,
     },
 };
 use serial_test::serial;
@@ -27,8 +28,8 @@ async fn publishing_is_atomic_and_names_are_local_to_the_owner() {
     let first = publish(Some("Daily")).await.unwrap().unwrap();
     let other = publish(Some("Weekly")).await.unwrap().unwrap();
     let daily = first.dashboard_id.unwrap();
-    assert_eq!(private.run_id, Some(run.id));
-    assert_eq!(first.run_id, None);
+    assert_eq!(private.agent_task_run_id, Some(run.id));
+    assert_eq!(first.agent_task_run_id, None);
     assert_eq!(private.dashboard_id, None);
     assert_ne!(other.id, first.id);
     let link = Params {
@@ -53,7 +54,10 @@ async fn publishing_is_atomic_and_names_are_local_to_the_owner() {
         Model::find(db, run_owner, private.id).await.unwrap(),
         private
     );
-    runs::Entity::delete_by_id(run.id).exec(db).await.unwrap();
+    agent_task_runs::Entity::delete_by_id(run.id)
+        .exec(db)
+        .await
+        .unwrap();
     assert!(Model::list(db, run_owner).await.unwrap().is_empty());
     assert_eq!(
         Model::list(db, Owner::Dashboard(other.dashboard_id.unwrap()))

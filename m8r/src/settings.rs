@@ -11,9 +11,6 @@ pub struct Settings {
     pub url: String,
     /// The shell that starts the tools, as a login shell.
     pub shell: String,
-    /// The agent's command, which a new task starts with. A run pipes its input to its
-    /// task's own command.
-    pub agent: String,
     /// Minutes before a run is killed.
     pub run_limit: u64,
     /// Where the locks go, and what a run prints while it's in progress.
@@ -41,6 +38,13 @@ impl Settings {
     #[must_use]
     pub fn output_file(&self, run_id: i64) -> PathBuf {
         self.data.join(format!("run-{run_id}.out"))
+    }
+
+    /// The file that gets what turn `turn_id` of a session prints, for as long as the agent
+    /// answers.
+    #[must_use]
+    pub fn turn_file(&self, turn_id: i64) -> PathBuf {
+        self.data.join(format!("turn-{turn_id}.out"))
     }
 
     /// The file that the tick that has a run in progress keeps locked. It has it too while

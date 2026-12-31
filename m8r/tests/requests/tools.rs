@@ -70,16 +70,17 @@ async fn the_tools_page_shows_what_the_file_says_and_runs_no_command_here() {
         // A dotfiles repo that isn't cloned. That's no error where the account is yours.
         let sandbox = Sandbox::new("requests-tools");
         let origin = Origin::new(&sandbox);
-        let repo = sandbox.repo().to_string_lossy().into_owned();
-        support::repo(db, &repo, "").await;
-        let said = format!(
-            "install = \"./dotfiles install\"\nupdate = \"dotfiles update auto\"\n\
-             auth = \"dotfiles auth\"\n\
-             auth_check = \"test -e {{at}}/signed && echo dotfiles: claude: signed in\"\n\
-             tools = [\"claude\", \"codex\"]\n\n\
-             [[tasks]]\nname = \"nightly review\"\nrepos = [\"{repo}\"]\ncommand = \"cat\"\n"
-        );
-        origin.say(&file(&sandbox, &said));
+        let said = "install = \"./dotfiles install\"\nupdate = \"dotfiles update auto\"\n\
+                    auth = \"dotfiles auth\"\n\
+                    auth_check = \"test -e {at}/signed && echo dotfiles: claude: signed in\"\n\
+                    tools = [\"codex\", \"claude\", \"gh\"]\n";
+        // Until m8r can read the file, an agent's form offers every tool that m8r can start.
+        let form = request.get("/agents/new").await.text();
+        for tool in ["claude", "codex", "agy", "opencode"] {
+            let option = format!(r#"<option value="{tool}""#);
+            assert!(form.contains(&option), "{tool}: {form}");
+        }
+        origin.say(&file(&sandbox, said));
         let repos_dir = sandbox.path("git");
         settle(db, &origin.source(), &repos_dir).await;
         let page = words(&request.get("/tools").await.text());
@@ -118,9 +119,7 @@ async fn the_tools_page_shows_what_the_file_says_and_runs_no_command_here() {
                 r#"<th scope="row">Auth check</th> <td id="auth_check"><code>test -e {}/signed"#,
                 marks.display()
             ),
-            r#"<td class="mono" id="file-tools">claude, codex</td>"#,
-            // The file's tasks by name. The rest of each is on the Tasks page.
-            r#"<td id="file-tasks"><div>nightly review</div></td>"#,
+            r#"<td class="mono" id="file-tools">codex, claude, gh</td>"#,
             "<button>Auth check</button>",
             r#"<span class="status failed">exit status 1</span>"#,
         ] {
@@ -133,9 +132,33 @@ async fn the_tools_page_shows_what_the_file_says_and_runs_no_command_here() {
         assert!(why.starts_with("The auth check of the dotfiles repo fails"));
         let list = words(&request.get("/errors").await.text());
         assert!(list.contains(r#"<a href="/tools">auth</a>"#), "{list}");
-        // The file's task is a builtin one, on the Tasks page.
-        let list = words(&request.get("/tasks").await.text());
-        assert!(list.contains(r#"<small class="builtin">builtin</small>"#), "{list}");
+        // An agent's form offers the file's tools, of those that m8r can start: the first
+        // of them for a new agent.
+        let form = request.get("/agents/new").await.text();
+        assert!(
+            form.contains(r#"<option value="claude" selected>claude</option>"#),
+            "{form}"
+        );
+        assert!(form.contains(r#"<option value="codex">codex</option>"#), "{form}");
+        for tool in ["agy", "opencode", "gh"] {
+            let option = format!(r#"<option value="{tool}""#);
+            assert!(!form.contains(&option), "{tool}: {form}");
+        }
+        // An agent keeps the tool that it has, whatever the file names now.
+        let agy = m8r::models::agents::Params {
+            name: "agy".to_string(),
+            tool: "agy".to_string(),
+            ..m8r::models::agents::Params::default()
+        };
+        let made = m8r::models::agents::Model::create(db, &agy).await;
+        let form = request
+            .get(&format!("/agents/{}", made.unwrap().unwrap().id))
+            .await
+            .text();
+        assert!(
+            form.contains(r#"<option value="agy" selected>agy</option>"#),
+            "{form}"
+        );
 
         // A command's button is for an account of m8r's own: here a post of one starts
         // nothing, and says why.

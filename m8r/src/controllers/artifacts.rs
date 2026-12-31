@@ -25,7 +25,7 @@ async fn publish(
             "id": saved.id,
             "name": saved.name,
             "dashboard_id": saved.dashboard_id,
-            "run_id": saved.run_id,
+            "agent_task_run_id": saved.agent_task_run_id,
         })),
         Err(why) => bad_request(why),
     }
@@ -96,7 +96,7 @@ pub fn routes() -> Routes {
         "/api/artifacts",
         post(publish).layer(DefaultBodyLimit::max(MAX_BYTES)),
     );
-    for parent in ["/dashboards/{dashboard_id}", "/runs/{run_id}"] {
+    for parent in ["/dashboards/{dashboard_id}", "/agent_task_runs/{run_id}"] {
         let path = format!("{parent}/artifacts/{{id}}");
         routes = routes
             .add(&path, get(show))

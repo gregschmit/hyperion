@@ -2,9 +2,9 @@
 //!
 //! The settings record names a dotfiles repo. A file at its root, `m8r.toml`, says what m8r
 //! needs to know of it: where the repos are, the commands that install the environment,
-//! update it, sign its tools in, and check that they're signed in, which tools an agent can
-//! be, and which tasks m8r keeps. Each command runs in a login shell of its own, as the
-//! account (see `tools`). What a command does is the repo's own matter: m8r knows no tool.
+//! update it, sign its tools in, and check that they're signed in, and which tools an
+//! agent can be. Each command runs in a login shell of its own, as the account (see
+//! `tools`). What a command does is the repo's own matter: m8r knows no tool.
 //!
 //! The checkout is `<repos_dir>/<the repo's name>`. It's no row of `repos`, and m8r reads
 //! and runs what's there only while it's a clone of the settings' repo.
@@ -25,7 +25,7 @@ use loco_rs::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    models::{errors, repos, settings as record, tasks, Checked},
+    models::{errors, repos, settings as record, Checked},
     settings::Settings,
     tools::{self, Apart, End, Stop},
 };
@@ -105,9 +105,6 @@ pub struct File {
     /// The names of the tools that an agent can be.
     #[serde(default)]
     pub tools: Vec<String>,
-    /// The tasks that m8r keeps by their names, with what the file says of each.
-    #[serde(default)]
-    pub tasks: Vec<tasks::Declared>,
 }
 
 /// One of the file's commands that a person starts in a terminal.
@@ -202,24 +199,6 @@ impl File {
         }
         file.repos_dir =
             record::whole_place(&file.repos_dir).map_err(|why| format!("repos_dir: {why}"))?;
-        let mut named: Vec<String> = Vec::new();
-        for (index, task) in file.tasks.iter_mut().enumerate() {
-            let problem = task.problem();
-            let which = match task.name.as_str() {
-                "" => format!("Task {}", index + 1),
-                name => format!("Task \"{name}\""),
-            };
-            if let Some(problem) = problem {
-                return Err(format!("{which}: {problem}"));
-            }
-            if named.contains(&task.name) {
-                return Err(format!(
-                    "Two tasks have the name \"{}\", and a name is one task.",
-                    task.name
-                ));
-            }
-            named.push(task.name.clone());
-        }
         let mut names: Vec<String> = Vec::new();
         for name in &mut file.tools {
             *name = name.trim().to_string();
@@ -471,19 +450,6 @@ pub async fn file(record: &record::Model, account: &Account) -> Option<File> {
     File::read(&checkout.dir).ok()
 }
 
-/// What each task of the file leaves to the pages: whether the file says its schedule, and
-/// whether it says if the task is enabled. The pages show a field closed that the file
-/// says. None: the file declares no task with the `name`, or m8r can't read it.
-pub async fn task_says(
-    record: &record::Model,
-    account: &Account,
-    name: &str,
-) -> Option<(bool, bool)> {
-    let file = file(record, account).await?;
-    let task = file.tasks.iter().find(|task| task.name == name)?;
-    Some((task.schedule.is_some(), task.enabled.is_some()))
-}
-
 /// The line that a terminal runs for one of the file's commands: the command as the file
 /// gives it, and for `install`, in the checkout. Or why there's none to run.
 pub async fn line(record: &record::Model, account: &Account, command: Command) -> Checked<String> {
@@ -649,9 +615,8 @@ fn unusable(why: &str, managed: bool) -> String {
     let why = why.trim_end_matches('.');
     if managed {
         format!(
-            "{why}. Until m8r can use the file, the tasks are as they were, and m8r runs \
-             none of the file's commands. Push the fix: m8r pulls the repo every {} minutes \
-             until it can use the file.",
+            "{why}. Until m8r can use the file, m8r runs none of the file's commands. Push \
+             the fix: m8r pulls the repo every {} minutes until it can use the file.",
             AGAIN.as_secs() / 60
         )
     } else {
@@ -659,22 +624,9 @@ fn unusable(why: &str, managed: bool) -> String {
     }
 }
 
-/// The tasks that the file declares are the builtin ones, and what m8r can't keep of them
-/// is an error.
-async fn declare(db: &DatabaseConnection, declared: &[tasks::Declared]) -> Result<()> {
-    let problems = tasks::Model::declare(db, declared).await?;
-    let problem = (!problems.is_empty()).then(|| {
-        format!(
-            "{} m8r keeps each of these as it was, until {FILE} is right.",
-            problems.join(" ")
-        )
-    });
-    Ok(errors::Model::set(db, errors::FILE_TASKS, problem.as_deref()).await?)
-}
-
 /// Look at the dotfiles repo, as a tick does: read the file, take its place for the repos,
-/// keep its tasks, and check the sign-ins if nobody checked them lately. With `all`, check
-/// them now. Each error that this raises, it clears too.
+/// and check the sign-ins if nobody checked them lately. With `all`, check them now. Each
+/// error that this raises, it clears too.
 ///
 /// # Errors
 /// When a query fails, or the data directory can't be written.
@@ -694,7 +646,7 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
             errors::Model::clear(db, subject).await?;
         }
         let _ = fs::remove_file(settings.auth_check_file());
-        return declare(db, &[]).await;
+        return Ok(());
     };
     if !settings.managed {
         // Only what m8r runs by itself raises these, and it runs nothing here.
@@ -754,7 +706,6 @@ pub async fn look(db: &DatabaseConnection, account: &Account, all: bool) -> Resu
         }
     }
     errors::Model::clear(db, errors::FILE).await?;
-    declare(db, &file.tasks).await?;
     // Before the install that m8r runs by itself, the check would only say that nothing
     // is there. The install ends with a check (see `set_up`).
     let installed = checkout.dir.join(".git").join(INSTALLED).exists();

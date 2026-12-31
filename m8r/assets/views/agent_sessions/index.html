@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Sessions of {{ agent.name }} · m8r{% endblock title %}
+{% block content %}
+<h1>Sessions of <a href="/agents/{{ agent.id }}">{{ agent.name }}</a></h1>
+<p class="muted">The agent's sessions, newest first. A session is a talk with the agent: each
+  prompt with its answer, in one place of the account's home.</p>
+{% include "agent_sessions/start.html" %}
+<div class="sessions">
+<table>
+  <thead>
+  <tr><th>ID</th><th class="rest">Name</th><th>Repo</th><th>Status</th><th>Created and updated at</th></tr>
+  </thead>
+  <tbody>
+  {% for session in sessions %}
+  <tr>
+    <td class="run-id"><a href="/agent_sessions/{{ session.id }}">{{ session.id }}</a></td>
+    <td class="run-name"><a href="/agent_sessions/{{ session.id }}">{{ session.name }}</a></td>
+    <td class="mono" data-label="Repo">{% if session.repo %}{{ session.repo }}{% else %}<span class="muted">none</span>{% endif %}</td>
+    <td>{% if session.status %}<span class="status {{ session.status }}">{{ session.status }}</span>{% endif %}</td>
+    <td class="nowrap">{{ session.created_at }}{% if session.updated_at != session.created_at %}<br><small>updated at {{ session.updated_at }}</small>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No sessions yet. A prompt in the box above starts one.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock content %}

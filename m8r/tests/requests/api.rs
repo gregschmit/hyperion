@@ -1,7 +1,7 @@
 //! The JSON API, as a caller with a token for everything sees it.
 
 use loco_rs::{prelude::*, TestServer};
-use m8r::{app::App, models::tasks};
+use m8r::app::App;
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -41,9 +41,9 @@ fn not_found() -> (u16, Value) {
 
 #[tokio::test]
 #[serial]
-async fn watchlist_items_are_listed_added_changed_and_removed() {
+async fn git_items_are_listed_added_changed_and_removed() {
     with_token(|request, ctx, token| async move {
-        let items = "/api/watchlist_items";
+        let items = "/api/git_items";
         let res = request.get(items).authorization_bearer(&token).await;
         assert_eq!(answer(&res), (200, json!([])));
         let repo = support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
@@ -365,7 +365,7 @@ async fn repos_are_listed_added_changed_and_removed() {
 
         // A repo that an item is in stays.
         request
-            .post("/api/watchlist_items")
+            .post("/api/git_items")
             .authorization_bearer(&token)
             .json(&json!({ "url": ISSUE_URL }))
             .await;
@@ -376,12 +376,12 @@ async fn repos_are_listed_added_changed_and_removed() {
         assert_eq!(
             answer(&res),
             bad_request(&format!(
-                "\"{tests}\" is in use: by 1 watchlist items and 0 tasks. Take them off it \
+                "\"{tests}\" is in use: by 1 git items and 0 tasks. Take them off it \
                  first."
             ))
         );
         request
-            .delete("/api/watchlist_items/1")
+            .delete("/api/git_items/1")
             .authorization_bearer(&token)
             .await;
         let res = request
@@ -402,7 +402,7 @@ async fn repos_are_listed_added_changed_and_removed() {
 #[serial]
 async fn tasks_are_listed_added_changed_run_and_removed() {
     with_token(|request, ctx, token| async move {
-        let tasks = "/api/tasks";
+        let tasks = "/api/agent_tasks";
         let here = std::env::current_dir().unwrap();
         let here = here.to_string_lossy();
         // Its repos are ones that m8r has, by their clones' paths. They and its times are
@@ -410,13 +410,16 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let (src, tests) = (format!("{here}/src"), format!("{here}/tests"));
         let in_src = support::repo(&ctx.db, &src, "").await;
         let in_tests = support::repo(&ctx.db, &tests, "").await;
+        // A task that names no agent gets the default one.
+        let agent = support::agent(&ctx.db).await;
+        let other = support::agent_that_runs(&ctx.db, "cat").await;
         let res = request
             .post(tasks)
             .authorization_bearer(&token)
             .json(
                 &json!({ "name": "review", "category": REQUESTS, "max_items": 50,
                 "repos": [tests, src], "schedule": ["0 6 * * 1-5", "every saturday at 10:00"],
-                "command": "claude -p", "prompt": "{{ m8r_prompt }}\n\n{{ watchlist }}" }),
+                "prompt": "{{ git_items }}" }),
             )
             .await;
         let (status, added) = answer(&res);
@@ -435,9 +438,8 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
                 "repos": [src, tests],
                 "schedule": ["every weekday at 06:00", "every saturday at 10:00"],
                 "enabled": true,
-                "builtin": false,
-                "command": "claude -p",
-                "prompt": "{{ m8r_prompt }}\n\n{{ watchlist }}",
+                "agent_id": agent.id,
+                "prompt": "{{ git_items }}",
                 "next": next,
             })
         );
@@ -451,19 +453,20 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
 
         for (body, why) in [
             (
-                json!({ "name": "triage", "repos": [src], "schedule": ["every day at 6am"],
-                "command": "claude -p" }),
+                json!({ "name": "triage", "repos": [src], "schedule": ["every day at 6am"] }),
                 "error: unknown keyword 'am'\n  every day at 6am\n                ^^".to_string(),
             ),
             (
-                json!({ "name": "review", "repos": [src], "schedule": ["every day at 6:00"],
-                "command": "claude -p" }),
+                json!({ "name": "review", "repos": [src], "schedule": ["every day at 6:00"] }),
                 "There's already a task \"review\".".to_string(),
             ),
             (
-                json!({ "name": "triage", "repos": [here], "schedule": ["every day at 6:00"],
-                "command": "claude -p" }),
+                json!({ "name": "triage", "repos": [here], "schedule": ["every day at 6:00"] }),
                 format!("\"{here}\" isn't one of m8r's repos. Add it to the repos first."),
+            ),
+            (
+                json!({ "name": "triage", "repos": [src], "agent_id": other.id + 1 }),
+                "Choose the task's agent.".to_string(),
             ),
         ] {
             let res = request
@@ -486,7 +489,7 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
             ),
             (
                 json!({"category": "", "action": "work"}),
-                "Choose a watchlist category before filtering by action.",
+                "Choose a category of git items before filtering by action.",
             ),
         ] {
             let res = request
@@ -519,14 +522,14 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
                 &changed["schedule"],
                 &changed["category"],
                 &changed["max_items"],
-                &changed["command"],
+                &changed["agent_id"],
                 &changed["repos"]
             ),
             (
                 &json!(["every 12 hours from 00:00 to 23:59"]),
                 &json!(""),
                 &json!(50),
-                &json!("claude -p"),
+                &json!(agent.id),
                 &json!([src, tests])
             )
         );
@@ -585,76 +588,19 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let why = refused["description"].as_str().unwrap();
         assert!(why.starts_with("The prompt doesn't compile."), "{why}");
 
-        // m8r keeps a builtin task by its name: the dotfiles repo's file declares it. A
-        // change of its schedule, or of whether it's enabled, is all that it takes, and
-        // it stays.
-        let assets = format!("{here}/assets");
-        support::repo(&ctx.db, &assets, "").await;
-        let declared = tasks::Declared {
-            name: "nightly review".to_string(),
-            repos: Some(vec![assets.clone()]),
-            command: Some("cat".to_string()),
-            ..tasks::Declared::default()
-        };
-        let problems = tasks::Model::declare(&ctx.db, &[declared]).await;
-        assert_eq!(problems.unwrap(), Vec::<String>::new());
-        let kept = tasks::Entity::find().filter(tasks::Column::Name.eq("nightly review"));
-        let kept = kept.one(&ctx.db).await.unwrap().unwrap();
-        let kept_path = format!("{tasks}/{}", kept.id);
-        let res = request.get(&kept_path).authorization_bearer(&token).await;
-        let (_, shown) = answer(&res);
-        assert_eq!(
-            (&shown["name"], &shown["builtin"], &shown["schedule"]),
-            (&json!("nightly review"), &json!(true), &json!([]))
-        );
-        assert_eq!(
-            (&shown["command"], &shown["repos"]),
-            (&json!("cat"), &json!([assets]))
-        );
+        // Another agent takes the task, and an agent that isn't there takes none.
         let res = request
-            .patch(&kept_path)
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
-            .json(&json!({ "schedule": ["every sunday at 03:00"], "enabled": false }))
+            .json(&json!({ "agent_id": other.id }))
             .await;
-        let (status, changed) = answer(&res);
-        assert_eq!(status, 200, "{changed}");
-        assert_eq!(
-            (
-                &changed["schedule"],
-                &changed["enabled"],
-                &changed["builtin"]
-            ),
-            (
-                &json!(["every sunday at 03:00"]),
-                &json!(false),
-                &json!(true)
-            )
-        );
-        let builtin = "\"nightly review\" is a builtin task: the dotfiles repo's m8r.toml \
-                       declares it, and m8r keeps it by its name. Only its schedule, and \
-                       whether it's enabled, change here.";
-        for change in [
-            json!({ "name": "nightly" }),
-            json!({ "command": "apt upgrade" }),
-            json!({ "max_items": 3 }),
-            json!({ "schedule": [], "prompt": "Do more." }),
-        ] {
-            let res = request
-                .patch(&kept_path)
-                .authorization_bearer(&token)
-                .json(&change)
-                .await;
-            assert_eq!(answer(&res), bad_request(builtin), "{change}");
-        }
+        assert_eq!(answer(&res).1["agent_id"], json!(other.id));
         let res = request
-            .delete(&kept_path)
+            .patch(&format!("{tasks}/1"))
             .authorization_bearer(&token)
+            .json(&json!({ "agent_id": other.id + 1 }))
             .await;
-        let stays = "\"nightly review\" is a builtin task, and m8r keeps it. Take it out of \
-                     m8r.toml first, or turn it off to stop it.";
-        assert_eq!(answer(&res), bad_request(stays));
-        let (kept, _) = tasks::Model::find(&ctx.db, kept.id).await.unwrap();
-        assert_eq!(kept.schedule, "every sunday at 03:00");
+        assert_eq!(answer(&res), bad_request("Choose the task's agent."));
         // "Run", with nothing more: the answer is the runs that wait, one for each repo, and
         // again the same ones.
         let res = request
@@ -670,7 +616,7 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
             .map(|run| {
                 (
                     &run["id"],
-                    &run["task_id"],
+                    &run["agent_task_id"],
                     &run["name"],
                     &run["repo_id"],
                     &run["repo"],
@@ -680,7 +626,8 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
             })
             .collect();
         let (one, name) = (json!(1), json!("evenings"));
-        let (queued_status, command) = (json!("queued"), json!("claude -p"));
+        // The command is the one that m8r writes from the task's agent.
+        let (queued_status, command) = (json!("queued"), json!(support::line_of("cat")));
         assert_eq!(
             queued,
             [
@@ -718,14 +665,31 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         assert_eq!(
             answer(&res),
             bad_request(&format!(
-                "\"{src}\" is in use: by 0 watchlist items and 1 tasks. Take them off it \
+                "\"{src}\" is in use: by 0 git items and 1 tasks. Take them off it \
                  first."
             ))
         );
 
         // One of its runs starts, and the other waits.
-        let first = m8r::models::runs::Model::find(&ctx.db, 1).await.unwrap();
-        start(&ctx.db, first, "The input.").await;
+        let first = m8r::models::agent_task_runs::Model::find(&ctx.db, 1)
+            .await
+            .unwrap();
+        let first = start(&ctx.db, first, "The input.").await;
+        // The task stays while a run of it is in progress.
+        let res = request
+            .delete(&format!("{tasks}/1"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(
+            answer(&res),
+            bad_request(
+                "A run of \"evenings\" is in progress. Remove the task when the run is over."
+            )
+        );
+        let over = first.into_active_model();
+        let done = m8r::models::agent_task_runs::Status::Done;
+        let over = over.finished(&ctx.db, done, "fine".to_string(), String::new());
+        over.await.unwrap();
         let res = request
             .delete(&format!("{tasks}/1"))
             .authorization_bearer(&token)
@@ -736,22 +700,11 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), not_found());
-        // The run that had started stays in the history, with no task. The one that waited
-        // went with its task.
-        let res = request
-            .get("/api/runs/1")
-            .authorization_bearer(&token)
-            .await;
-        let (status, kept) = answer(&res);
-        assert_eq!(
-            (status, &kept["status"], &kept["task_id"]),
-            (200, &json!("running"), &json!(null))
-        );
-        let res = request
-            .get("/api/runs/2")
-            .authorization_bearer(&token)
-            .await;
-        assert_eq!(answer(&res), not_found());
+        // Its runs went with it: the one that was over, and the one that waited.
+        for run in ["/api/agent_task_runs/1", "/api/agent_task_runs/2"] {
+            let res = request.get(run).authorization_bearer(&token).await;
+            assert_eq!(answer(&res), not_found());
+        }
     })
     .await;
 }
@@ -762,11 +715,12 @@ async fn a_task_with_no_times_runs_when_the_api_asks() {
     with_token(|request, ctx, token| async move {
         let here = std::env::current_dir().unwrap();
         let repo = support::repo(&ctx.db, &here.to_string_lossy(), "").await;
+        support::agent(&ctx.db).await;
         // A task needs no `when`. Without one it's on, and it has no next time.
         let res = request
-            .post("/api/tasks")
+            .post("/api/agent_tasks")
             .authorization_bearer(&token)
-            .json(&json!({ "name": "deploy", "repos": [repo.path], "command": "cat" }))
+            .json(&json!({ "name": "deploy", "repos": [repo.path] }))
             .await;
         let (status, added) = answer(&res);
         assert_eq!(status, 200, "{added}");
@@ -777,20 +731,24 @@ async fn a_task_with_no_times_runs_when_the_api_asks() {
 
         // It runs when it's asked to.
         let res = request
-            .post("/api/tasks/1/run")
+            .post("/api/agent_tasks/1/run")
             .authorization_bearer(&token)
             .await;
         let (status, runs) = answer(&res);
         assert_eq!(status, 200, "{runs}");
         assert_eq!(
-            (&runs[0]["task_id"], &runs[0]["name"], &runs[0]["status"]),
+            (
+                &runs[0]["agent_task_id"],
+                &runs[0]["name"],
+                &runs[0]["status"]
+            ),
             (&json!(1), &json!("deploy"), &json!("queued"))
         );
 
         // It can get times, and lose them again.
         for (when, has_next) in [(json!(["every day at 9:00"]), true), (json!([]), false)] {
             let res = request
-                .patch("/api/tasks/1")
+                .patch("/api/agent_tasks/1")
                 .authorization_bearer(&token)
                 .json(&json!({ "schedule": when }))
                 .await;
@@ -816,7 +774,7 @@ async fn a_tasks_run_takes_a_prompt_of_its_own_and_a_choice_of_repos() {
             let (request, token) = (&request, token.clone());
             async move {
                 let asked = request
-                    .post("/api/tasks/1/run")
+                    .post("/api/agent_tasks/1/run")
                     .authorization_bearer(&token);
                 let res = match body {
                     Some(body) => asked.json(&body).await,
@@ -891,12 +849,14 @@ async fn a_tasks_run_takes_a_prompt_of_its_own_and_a_choice_of_repos() {
             let (status, _) = run(Some(body.clone())).await;
             assert_eq!(status, 422, "{body}");
         }
-        let all = m8r::models::runs::Model::recent(&ctx.db, 10).await.unwrap();
+        let all = m8r::models::agent_task_runs::Model::recent(&ctx.db, 10)
+            .await
+            .unwrap();
         assert_eq!(all.len(), 5);
 
         // One run, whole: its own prompt, and no input until it starts.
         let res = request
-            .get("/api/runs/5")
+            .get("/api/agent_task_runs/5")
             .authorization_bearer(&token)
             .await;
         let (_, whole) = answer(&res);
@@ -906,7 +866,7 @@ async fn a_tasks_run_takes_a_prompt_of_its_own_and_a_choice_of_repos() {
         );
         // No task, no run.
         let res = request
-            .post("/api/tasks/9/run")
+            .post("/api/agent_tasks/9/run")
             .authorization_bearer(&token)
             .json(&json!({ "prompt": fix }))
             .await;
@@ -927,7 +887,7 @@ async fn only_who_covers_the_tasks_asks_for_a_run() {
         let status = |bearer: Option<String>| {
             let (request, body) = (&request, body.clone());
             async move {
-                let asked = request.post("/api/tasks/1/run").json(&body);
+                let asked = request.post("/api/agent_tasks/1/run").json(&body);
                 let res = match bearer {
                     Some(bearer) => asked.authorization_bearer(bearer).await,
                     None => asked.await,
@@ -938,7 +898,7 @@ async fn only_who_covers_the_tasks_asks_for_a_run() {
 
         // Nobody, and the tokens for other things: the runs, a run's own, a share link's.
         assert_eq!(status(None).await, 401);
-        let reader = token(&ctx, "reader", "runs,repos,watchlist_items").await;
+        let reader = token(&ctx, "reader", "agent_task_runs,repos,git_items").await;
         assert_eq!(status(Some(reader)).await, 403);
         let own = m8r::initializers::access::run_token(&ctx, running.id, 60).unwrap();
         assert_eq!(status(Some(own)).await, 403);
@@ -946,13 +906,13 @@ async fn only_who_covers_the_tasks_asks_for_a_run() {
         let share = share.split_once("token=").unwrap().1.to_string();
         assert_eq!(status(Some(share.clone())).await, 401);
         let res = request
-            .post("/api/tasks/1/run")
+            .post("/api/agent_tasks/1/run")
             .add_query_param("token", &share)
             .json(&body)
             .await;
         assert_eq!(res.status_code(), 401);
         assert_eq!(
-            m8r::models::runs::Model::recent(&ctx.db, 10)
+            m8r::models::agent_task_runs::Model::recent(&ctx.db, 10)
                 .await
                 .unwrap()
                 .len(),
@@ -960,9 +920,11 @@ async fn only_who_covers_the_tasks_asks_for_a_run() {
         );
 
         // The token for the tasks, and no other scope with it.
-        let tasks = token(&ctx, "phone", "tasks").await;
+        let tasks = token(&ctx, "phone", "agent_tasks").await;
         assert_eq!(status(Some(tasks)).await, 200);
-        let queued = m8r::models::runs::Model::find(&ctx.db, 3).await.unwrap();
+        let queued = m8r::models::agent_task_runs::Model::find(&ctx.db, 3)
+            .await
+            .unwrap();
         assert_eq!(
             (queued.prompt.as_str(), queued.status.as_str()),
             ("Fix the flaky test.", "queued")
@@ -982,7 +944,7 @@ async fn runs_are_listed_and_shown() {
             .into_active_model()
             .finished(
                 &ctx.db,
-                m8r::models::runs::Status::Done,
+                m8r::models::agent_task_runs::Status::Done,
                 "What it printed.".to_string(),
                 String::new(),
             )
@@ -991,7 +953,10 @@ async fn runs_are_listed_and_shown() {
         queue(&ctx.db, "triage", "/home/m8r/git/rxg", "claude -p").await;
 
         // Newest first, and no more than asked for.
-        let res = request.get("/api/runs").authorization_bearer(&token).await;
+        let res = request
+            .get("/api/agent_task_runs")
+            .authorization_bearer(&token)
+            .await;
         let (status, runs) = answer(&res);
         assert_eq!(status, 200);
         let ids: Vec<_> = runs
@@ -1002,7 +967,7 @@ async fn runs_are_listed_and_shown() {
             .collect();
         assert_eq!(ids, [&json!(2), &json!(1)]);
         let res = request
-            .get("/api/runs")
+            .get("/api/agent_task_runs")
             .add_query_param("limit", 1)
             .authorization_bearer(&token)
             .await;
@@ -1021,11 +986,11 @@ async fn runs_are_listed_and_shown() {
             (
                 &json!("review"),
                 &json!("/home/m8r/git/rxg"),
-                &json!("claude -p")
+                &json!(support::line_of("claude -p"))
             )
         );
         let res = request
-            .get(&format!("/api/runs/{}", first.id))
+            .get(&format!("/api/agent_task_runs/{}", first.id))
             .authorization_bearer(&token)
             .await;
         let (status, whole) = answer(&res);
@@ -1044,13 +1009,13 @@ async fn runs_are_listed_and_shown() {
         }
 
         let res = request
-            .get("/api/runs/9")
+            .get("/api/agent_task_runs/9")
             .authorization_bearer(&token)
             .await;
         assert_eq!(answer(&res), not_found());
         // The history isn't the API's to change.
         let res = request
-            .delete("/api/runs/1")
+            .delete("/api/agent_task_runs/1")
             .authorization_bearer(&token)
             .await;
         assert_eq!(res.status_code(), 405);

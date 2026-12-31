@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Runs of {{ task.name }} · m8r{% endblock title %}
+{% block content %}
+<h1>Runs of <a href="/agent_tasks/{{ task.id }}">{{ task.name }}</a></h1>
+<p class="muted">The task's runs: the ones that wait, and its history, newest first. Its runs
+  start together, one in each of its repos. The tasks take turns: the one that has waited
+  the longest goes first, and a tick starts it within a minute.</p>
+
+{# The runs that one "Run" made: m8r says that it has them, until all of them are over. #}
+{% if chosen %}
+{% if unfinished %}
+<p class="accepted">m8r accepted these runs{% if queued %}. Each one that waits starts within a
+  minute, or after the runs that are ahead of it.{% else %}, and each has started.{% endif %}
+  A run's page shows what it prints as it comes, and its report and artifacts when it's over.
+  You can leave, and come back to this address.</p>
+{% endif %}
+<p><a href="/agent_tasks/{{ task.id }}/runs">All runs of this task</a></p>
+{% endif %}
+
+<div class="runs">
+<table>
+  <thead>
+  <tr><th>ID</th><th>Prompt</th><th>Repo and command</th><th>Status</th><th>Created, started and finished at</th></tr>
+  </thead>
+  <tbody>
+  {% for run in runs %}
+  <tr>
+    <td class="run-id"><a href="/agent_task_runs/{{ run.id }}">{{ run.id }}</a></td>
+    <td class="run-name">{% if run.prompt_line %}{{ run.prompt_line }}{% else %}<span class="muted">none</span>{% endif %}</td>
+    <td class="mono run-repo">{{ run.repo }}<br><small>{{ run.command }}</small></td>
+    <td><span class="status {{ run.status }}">{{ run.status }}</span></td>
+    <td class="nowrap run-times">{{ run.times }}{% if run.duration %} ({{ run.duration }}){% endif %}{% if run.waited_since %}<br><small>created at {{ run.waited_since }}</small>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">{% if chosen %}None of these runs is there any more.{% else %}No runs yet. Queue one with the task's "Run".{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock content %}

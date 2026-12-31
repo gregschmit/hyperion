@@ -310,7 +310,7 @@ async fn a_connections_token_opens_no_terminal_and_keeps_no_socket() {
     let cookie = session_cookie(&server, &ctx).await;
     server.add_header("sec-fetch-site", "same-origin");
     let site = site(&ctx).await;
-    let scopes = ["watchlist_items", "repos", "runs"];
+    let scopes = ["git_items", "repos", "agent_task_runs"];
     let connected = connect(&server, &site, "/client.json", &scopes).await;
     // From here on, no session: only the token says who asks.
     server.clear_cookies();
@@ -349,7 +349,7 @@ async fn a_connections_token_opens_no_terminal_and_keeps_no_socket() {
         headers
     };
     let all = token(&ctx, "all", "all").await;
-    let narrow = token(&ctx, "narrow", "runs").await;
+    let narrow = token(&ctx, "narrow", "agent_task_runs").await;
     let covers = |headers: HeaderMap, resource: &'static str| {
         let ctx = ctx.clone();
         async move { access::covers_now(&ctx, &headers, resource).await }
@@ -357,10 +357,16 @@ async fn a_connections_token_opens_no_terminal_and_keeps_no_socket() {
     assert!(covers(sent(header::COOKIE, &cookie), "terminals").await);
     assert!(covers(sent(header::AUTHORIZATION, &bearer(&all)), "terminals").await);
     assert!(!covers(sent(header::AUTHORIZATION, &bearer(&narrow)), "terminals").await);
-    assert!(covers(sent(header::AUTHORIZATION, &bearer(&narrow)), "runs").await);
+    assert!(
+        covers(
+            sent(header::AUTHORIZATION, &bearer(&narrow)),
+            "agent_task_runs"
+        )
+        .await
+    );
     assert!(!covers(HeaderMap::new(), "terminals").await);
     for token in [access_token, &*connected.refresh_token] {
-        for resource in ["terminals", "runs", "watchlist_items"] {
+        for resource in ["terminals", "agent_task_runs", "git_items"] {
             let headers = sent(header::AUTHORIZATION, &bearer(token));
             assert!(!covers(headers, resource).await, "{resource}");
         }

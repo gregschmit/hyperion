@@ -7,11 +7,13 @@ use super::Checked;
 pub type Tokens = Entity;
 
 /// What a token can cover on the pages, in the API and in the MCP tools.
-pub const RESOURCES: [&str; 6] = [
-    "watchlist_items",
+pub const RESOURCES: [&str; 8] = [
+    "git_items",
     "repos",
-    "tasks",
-    "runs",
+    "agents",
+    "agent_sessions",
+    "agent_tasks",
+    "agent_task_runs",
     "dashboards",
     "artifacts",
 ];

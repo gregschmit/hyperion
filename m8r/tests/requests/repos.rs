@@ -55,11 +55,11 @@ async fn repos_are_added_changed_and_removed() {
         let page = request.get("/repos").await.text();
         // A column goes by its name.
         assert!(
-            page.contains("<th>Path</th><th>URL</th><th>Watchlist items</th><th>Tasks</th>"),
+            page.contains("<th>Path</th><th>URL</th><th>Git items</th><th>Tasks</th>"),
             "{page}"
         );
         // On a narrow screen a row has no head over it, so each count says its column's name.
-        for label in ["Watchlist items", "Tasks"] {
+        for label in ["Git items", "Tasks"] {
             let cell = format!(r#"<td class="nowrap" data-label="{label}">"#);
             assert_eq!(page.matches(&cell).count(), 2, "{page}");
         }
@@ -75,16 +75,16 @@ async fn repos_are_added_changed_and_removed() {
             page.contains(r#"name="url" value="" form="repo-2""#),
             "{page}"
         );
-        // Each row says what's in the repo, and leads to its part of the watchlist.
+        // Each row says what's in the repo, and leads to its part of the git items.
         watch(&ctx, "https://git.example.com/g/p/-/issues/1").await;
         support::unchecked(&ctx.db, "triage", &src, "cat").await;
         let page = request.get("/repos").await.text();
         assert!(
-            page.contains(r#"<a href="/watchlist?repo_id=1">1 item</a>"#),
+            page.contains(r#"<a href="/git_items?repo_id=1">1 item</a>"#),
             "{page}"
         );
         assert!(
-            page.contains(r#"<a href="/watchlist?repo_id=2">0 items</a>"#),
+            page.contains(r#"<a href="/git_items?repo_id=2">0 items</a>"#),
             "{page}"
         );
 
@@ -113,7 +113,7 @@ async fn repos_are_added_changed_and_removed() {
         assert_eq!(res.status_code(), 200);
         let page = res.text();
         assert!(
-            page.contains("is in use: by 1 watchlist items and 1 tasks."),
+            page.contains("is in use: by 1 git items and 1 tasks."),
             "{page}"
         );
         assert_eq!(location(&request.post("/repos/2/remove").await), "/repos");

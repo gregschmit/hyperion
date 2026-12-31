@@ -134,7 +134,7 @@ async fn a_code_enrolls_a_passkey_that_later_starts_its_own_session() {
 
         let out = request.post("/passkeys/sign-out").await;
         assert_eq!(location(&out), "/");
-        let locked = request.get("/watchlist").await;
+        let locked = request.get("/git_items").await;
         assert_eq!(locked.status_code(), 401);
         assert!(locked.text().contains("Sign in with a passkey"));
         assert!(locked.text().contains("<pre>m8r code</pre>"));
@@ -163,7 +163,7 @@ async fn a_code_enrolls_a_passkey_that_later_starts_its_own_session() {
         let lasts = cookie.max_age().unwrap().whole_seconds();
         assert!(lasts <= 2_592_000 && lasts > 2_591_990, "{lasts}");
         assert_eq!(cookie.http_only(), Some(true));
-        assert_eq!(request.get("/watchlist").await.status_code(), 200);
+        assert_eq!(request.get("/git_items").await.status_code(), 200);
         // The session's row says which passkey started it, and that it ends in 30 days at
         // the latest. The page says the same.
         let (session, passkey) = sessions::Model::list(&ctx.db).await.unwrap().remove(0);
@@ -436,7 +436,7 @@ async fn removing_a_passkey_ends_its_sessions() {
             }
         };
         for cookie in &cookies {
-            assert_eq!(status(cookie.clone(), "/watchlist").await, 200);
+            assert_eq!(status(cookie.clone(), "/git_items").await, 200);
         }
         // The device is lost, and whoever has it makes a sign-in code to keep a way in.
         let page = request.post("/sign_in_codes").await.text();
@@ -467,11 +467,11 @@ async fn removing_a_passkey_ends_its_sessions() {
         // sessions that the passkey started, and the lost device's own, which a code
         // started 8 hours ago at most.
         for cookie in &cookies {
-            for path in ["/watchlist", "/api/runs", "/static/m8r.css"] {
+            for path in ["/git_items", "/api/agent_task_runs", "/static/m8r.css"] {
                 assert_eq!(status(cookie.clone(), path).await, 401, "{path}");
             }
         }
-        for path in ["/passkeys", "/api/runs", "/static/m8r.css"] {
+        for path in ["/passkeys", "/api/agent_task_runs", "/static/m8r.css"] {
             assert_eq!(request.get(path).await.status_code(), 401, "{path}");
         }
         let start = request.post(REGISTER).json(&json!({"name":"Again"})).await;

@@ -22,12 +22,16 @@
   {% else %}
   <a class="brand" href="/">{% include "brand/mark.html" %}m8r</a>
   <nav>
-    <a href="/dashboards"{% if section == "dashboards" %} aria-current="page"{% endif %}>Dashboards</a>
-    <a href="/runs"{% if section == "runs" %} aria-current="page"{% endif %}>Runs</a>
-    <a href="/watchlist"{% if section == "watchlist" %} aria-current="page"{% endif %}>Watchlist</a>
-    <a href="/tasks"{% if section == "tasks" %} aria-current="page"{% endif %}>Tasks</a>
-    {# What few need every day. The summary is the entry, and it shows as the current one for
-       a page of its menu. #}
+    {# The summary is the entry, and it shows as the current one for a page of its menu. #}
+    <details class="menu">
+      <summary{% if section in ["agents", "agent_tasks"] %} aria-current="true"{% endif %}>Agent</summary>
+      <div>
+        <a href="/agents"{% if section == "agents" %} aria-current="page"{% endif %}>Agents</a>
+        <a href="/agent_tasks"{% if section == "agent_tasks" %} aria-current="page"{% endif %}>Tasks</a>
+      </div>
+    </details>
+    <a href="/git_items"{% if section == "git_items" %} aria-current="page"{% endif %}>Git items</a>
+    {# What few need every day. #}
     <details class="menu">
       <summary{% if section in ["settings", "repos", "terminals", "errors"] %} aria-current="true"{% endif %}>Advanced</summary>
       <div>
@@ -40,13 +44,13 @@
   </nav>
   <script>
     {
-      // The menu closes when you choose something else: a click outside it, or Escape.
-      const menu = document.querySelector('header .menu');
+      // A menu closes when you choose something else: a click outside it, or Escape.
+      const menus = document.querySelectorAll('header .menu');
       document.addEventListener('click', (event) => {
-        if (!menu.contains(event.target)) menu.open = false;
+        for (const menu of menus) if (!menu.contains(event.target)) menu.open = false;
       });
       document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') menu.open = false;
+        if (event.key === 'Escape') for (const menu of menus) menu.open = false;
       });
     }
   </script>

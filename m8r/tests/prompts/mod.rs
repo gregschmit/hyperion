@@ -4,9 +4,9 @@ use loco_rs::prelude::*;
 use m8r::{
     app::App,
     models::{
+        agent_tasks::Items,
+        git_items::{self, Action, Category},
         repos,
-        tasks::Items,
-        watchlist_items::{self, Action, Category},
     },
     prompts::{self, Context, RUN_PROMPT, STARTER, VARIABLES},
 };
@@ -17,9 +17,9 @@ use crate::support;
 const REQUESTS: Items = Items::Of(Category::Requests);
 const ISSUES: Items = Items::Of(Category::Issues);
 
-/// Two repos and a watchlist of five. In the first repo: an issue, a high MR with a note,
+/// Two repos and five git items. In the first repo: an issue, a high MR with a note,
 /// an MR to review, and a high issue. In the second: one MR.
-async fn watchlist(ctx: &AppContext) -> (repos::Model, repos::Model) {
+async fn git_items(ctx: &AppContext) -> (repos::Model, repos::Model) {
     let one = support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
     let two = support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
     for (url, priority, note, action) in [
@@ -39,15 +39,15 @@ async fn watchlist(ctx: &AppContext) -> (repos::Model, repos::Model) {
         ("https://git.example.com/g/p/-/issues/4", "high", "", ""),
         ("https://github.com/o/r/pull/5", "medium", "Theirs", ""),
     ] {
-        let params = watchlist_items::Params {
+        let params = git_items::Params {
             url: url.to_string(),
-            changes: watchlist_items::Changes {
+            changes: git_items::Changes {
                 priority: Some(priority.to_string()),
                 note: Some(note.to_string()),
                 action: Some(action.to_string()),
             },
         };
-        let listed = watchlist_items::Model::create(&ctx.db, &params).await;
+        let listed = git_items::Model::create(&ctx.db, &params).await;
         listed.unwrap().unwrap();
     }
     (one, two)
@@ -69,11 +69,11 @@ async fn context(
 async fn a_prompt_gets_each_part_where_it_says() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (repo, _) = watchlist(ctx).await;
+    let (repo, _) = git_items(ctx).await;
 
     let context = context(ctx, Some(&repo), REQUESTS, 0).await;
     let prompt = context
-        .compile("Before.\n{{ m8r_prompt }}\n\nFollow these:\n{{ watchlist }}\nAfter.")
+        .compile("Before.\n{{ m8r_prompt }}\n\nFollow these:\n{{ git_items }}\nAfter.")
         .unwrap();
 
     // m8r's own part: where the agent is, and that what it prints is its report, with the
@@ -88,7 +88,7 @@ async fn a_prompt_gets_each_part_where_it_says() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("\n## How to use m8r's watchlist\n"),
+        prompt.contains("\n## How to use m8r's git items\n"),
         "{prompt}"
     );
     // Then the repo's items of the category: the one to review first, then the
@@ -109,8 +109,8 @@ async fn a_prompt_gets_each_part_where_it_says() {
 async fn a_run_gets_the_items_of_its_own_repo_that_its_task_takes() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (one, two) = watchlist(ctx).await;
-    let ids = "{% for item in watchlist_items %}{{ item.id }} {% endfor %}";
+    let (one, two) = git_items(ctx).await;
+    let ids = "{% for item in git_item_rows %}{{ item.id }} {% endfor %}";
 
     // Every item of its repo: the pending review, then what's high, then the rest. No
     // other repo's.
@@ -123,14 +123,14 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_task_takes() {
     );
     let other = context(ctx, Some(&two), Items::All, 0).await;
     assert_eq!(
-        other.compile("{{ repo }}:\n{{ watchlist }}").unwrap(),
+        other.compile("{{ repo }}:\n{{ git_items }}").unwrap(),
         "~/git/o/r:\n- item 5 (medium): https://github.com/o/r/pull/5 Theirs"
     );
 
     // Or a category's.
     let issues = context(ctx, Some(&one), ISSUES, 0).await;
     assert_eq!(
-        issues.compile("{{ category }}:\n{{ watchlist }}").unwrap(),
+        issues.compile("{{ category }}:\n{{ git_items }}").unwrap(),
         "issues:\n\
          - item 4 (high): https://git.example.com/g/p/-/issues/4\n\
          - item 1 (medium): https://git.example.com/g/p/-/issues/1"
@@ -146,7 +146,7 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_task_takes() {
     );
 
     // The items are there to write the lines another way.
-    let own = "{% for item in watchlist_items %}{{ item.id }} {{ item.priority }} \
+    let own = "{% for item in git_item_rows %}{{ item.id }} {{ item.priority }} \
                {{ item.category }} {{ item.action }} {{ item.url }} {{ item.note }};\
                {% endfor %}";
     assert_eq!(
@@ -159,32 +159,32 @@ async fn a_run_gets_the_items_of_its_own_repo_that_its_task_takes() {
          Ship by <Friday>;"
     );
 
-    // A task that takes no items gets none, whatever is on the watchlist. And with no
+    // A task that takes no items gets none, whatever is on the git items. And with no
     // repo at hand, as on the page of a task that has none yet, there are none.
     let none = context(ctx, Some(&one), Items::None, 0).await;
     assert_eq!(
-        none.compile("[{{ category }}] {{ watchlist }}").unwrap(),
+        none.compile("[{{ category }}] {{ git_items }}").unwrap(),
         "[] (nothing)"
     );
     assert_eq!(none.compile(own).unwrap(), "");
     let nowhere = context(ctx, None, Items::All, 0).await;
     assert_eq!(
         nowhere
-            .compile("[{{ repo }}{{ repo_url }}] {{ watchlist }}")
+            .compile("[{{ repo }}{{ repo_url }}] {{ git_items }}")
             .unwrap(),
         "[] (nothing)"
     );
 }
 
 #[test]
-fn only_tasks_with_a_watchlist_category_get_watchlist_instructions() {
+fn only_tasks_with_a_git_items_category_get_git_items_instructions() {
     let context = Context::default();
     let template = "{{ m8r_prompt }}\n\nRefresh the dashboard.";
     let prompt = context.compile(template).unwrap();
     assert!(prompt.starts_with("You are running in m8r"));
     assert!(prompt.contains("$M8R_ARTIFACT"));
     assert!(prompt.contains("--dashboard"));
-    assert!(!prompt.contains("watchlist"));
+    assert!(!prompt.contains("git_items"));
     assert!(prompt.ends_with("\n\nRefresh the dashboard."));
 
     // No matching items today still leaves the agent able to add one.
@@ -193,21 +193,21 @@ fn only_tasks_with_a_watchlist_category_get_watchlist_instructions() {
         ..context
     };
     let prompt = empty.compile(template).unwrap();
-    assert!(prompt.contains("api/watchlist_items"));
+    assert!(prompt.contains("api/git_items"));
     assert!(prompt.contains("--dashboard"));
 }
 
 #[tokio::test]
 #[serial]
-async fn the_action_filter_scopes_both_watchlist_formats() {
+async fn the_action_filter_scopes_both_git_items_formats() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (one, two) = watchlist(ctx).await;
-    let ids = "[{{ action }}] {% for item in watchlist_items %}{{ item.id }}{% endfor %}";
+    let (one, two) = git_items(ctx).await;
+    let ids = "[{{ action }}] {% for item in git_item_rows %}{{ item.id }}{% endfor %}";
     let all = context(ctx, Some(&one), Items::All, 2).await;
     assert_eq!(all.compile(ids).unwrap(), "[all] 32");
     assert_eq!(all.compile("{{ max_items }}").unwrap(), "2");
-    for old in ["{{ action_watchlist }}", "{{ requested_watchlist }}"] {
+    for old in ["{{ action_git_items }}", "{{ requested_git_items }}"] {
         assert!(all.compile(old).is_err());
     }
     let review = Context::load(&ctx.db, Some(&one), REQUESTS, Some(Action::Review), 0)
@@ -215,7 +215,7 @@ async fn the_action_filter_scopes_both_watchlist_formats() {
         .unwrap();
     assert_eq!(review.compile(ids).unwrap(), "[review] 3");
     assert_eq!(
-        review.compile("{{ watchlist }}").unwrap(),
+        review.compile("{{ git_items }}").unwrap(),
         "- item 3 (medium, review): https://git.example.com/g/p/-/merge_requests/3"
     );
     assert!(review
@@ -229,10 +229,10 @@ async fn the_action_filter_scopes_both_watchlist_formats() {
     let other = Context::load(&ctx.db, Some(&two), Items::All, Some(Action::Review), 0)
         .await
         .unwrap();
-    assert_eq!(other.compile("{{ watchlist }}").unwrap(), "(nothing)");
+    assert_eq!(other.compile("{{ git_items }}").unwrap(), "(nothing)");
     assert_eq!(
         other
-            .compile("{% if watchlist_items %}first{% else %}none{% endif %}")
+            .compile("{% if git_item_rows %}first{% else %}none{% endif %}")
             .unwrap(),
         "none"
     );
@@ -240,10 +240,10 @@ async fn the_action_filter_scopes_both_watchlist_formats() {
 
 #[tokio::test]
 #[serial]
-async fn m8rs_part_says_how_to_change_the_watchlist_and_holds_no_secret() {
+async fn m8rs_part_says_how_to_change_the_git_items_and_holds_no_secret() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (repo, _) = watchlist(ctx).await;
+    let (repo, _) = git_items(ctx).await;
     let context = context(ctx, Some(&repo), Items::All, 0).await;
 
     let part = context.compile("{{ m8r_prompt }}").unwrap();
@@ -252,14 +252,14 @@ async fn m8rs_part_says_how_to_change_the_watchlist_and_holds_no_secret() {
     // The address and the token are in the run's environment, by these names. The list is
     // the one of the run's own repo.
     let list = format!(
-        r#"curl -sS "$M8R_URL/api/watchlist_items?repo_id={}" -H "Authorization: Bearer $M8R_TOKEN""#,
+        r#"curl -sS "$M8R_URL/api/git_items?repo_id={}" -H "Authorization: Bearer $M8R_TOKEN""#,
         repo.id
     );
     for request in [
         list.as_str(),
-        r#"curl -sS "$M8R_URL/api/watchlist_items" -H "Authorization: Bearer $M8R_TOKEN" --json"#,
-        r#"curl -sS -X PATCH "$M8R_URL/api/watchlist_items/NUMBER" -H "Authorization: Bearer $M8R_TOKEN""#,
-        r#"curl -sS -X DELETE "$M8R_URL/api/watchlist_items/NUMBER" -H "Authorization: Bearer $M8R_TOKEN""#,
+        r#"curl -sS "$M8R_URL/api/git_items" -H "Authorization: Bearer $M8R_TOKEN" --json"#,
+        r#"curl -sS -X PATCH "$M8R_URL/api/git_items/NUMBER" -H "Authorization: Bearer $M8R_TOKEN""#,
+        r#"curl -sS -X DELETE "$M8R_URL/api/git_items/NUMBER" -H "Authorization: Bearer $M8R_TOKEN""#,
     ] {
         assert!(part.contains(request), "{request}: {part}");
     }
@@ -290,12 +290,12 @@ async fn m8rs_part_says_how_to_change_the_watchlist_and_holds_no_secret() {
     // Nothing is left for a template to fill in.
     assert!(!part.contains("{of_repo}"), "{part}");
 
-    // With no repo at hand, the list is the whole watchlist's.
+    // With no repo at hand, the list is the whole git_items's.
     let nowhere = self::context(ctx, None, Items::All, 0).await;
     assert!(
         nowhere
             .m8r_prompt()
-            .contains(r#"curl -sS "$M8R_URL/api/watchlist_items" -H "Authorization"#),
+            .contains(r#"curl -sS "$M8R_URL/api/git_items" -H "Authorization"#),
         "{}",
         nowhere.m8r_prompt()
     );
@@ -312,17 +312,13 @@ async fn a_prompt_says_where_each_part_goes_or_goes_without_it() {
     assert_eq!(context.compile("").unwrap(), "");
     // A part ends where its text does, so the prompt says what comes between two.
     assert_eq!(
-        context.compile("{{ watchlist }}\n\nTriage.").unwrap(),
+        context.compile("{{ git_items }}\n\nTriage.").unwrap(),
         "(nothing)\n\nTriage."
     );
 
-    // A new task's prompt holds m8r's part and the watchlist, in this order.
+    // A new task's prompt holds the git items. m8r's part is in its agent's prompt.
     let starter = context.compile(STARTER).unwrap();
-    assert!(starter.starts_with("You are running in m8r"), "{starter}");
-    assert!(
-        starter.ends_with("\n\nThe watchlist now:\n(nothing)\n\n"),
-        "{starter}"
-    );
+    assert_eq!(starter, "The git items now:\n(nothing)\n\n");
 }
 
 #[tokio::test]
@@ -347,7 +343,7 @@ async fn a_prompt_that_does_not_compile_says_why() {
 async fn every_variable_that_the_pages_name_is_one_that_compiles() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (repo, _) = watchlist(ctx).await;
+    let (repo, _) = git_items(ctx).await;
     // A run that someone asked for, so each variable has something to say.
     let context = Context {
         run_prompt: "Fix the flaky test.".to_string(),
@@ -355,7 +351,7 @@ async fn every_variable_that_the_pages_name_is_one_that_compiles() {
     };
 
     let names: Vec<_> = VARIABLES.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names[..2], ["{{ m8r_prompt }}", "{{ watchlist }}"]);
+    assert_eq!(names[..2], ["{{ m8r_prompt }}", "{{ git_items }}"]);
     assert!(names.contains(&"{{ max_items }}"));
     assert!(names.contains(&RUN_PROMPT));
     for (variable, meaning) in VARIABLES {
@@ -435,7 +431,7 @@ async fn a_runs_own_prompt_always_gets_to_the_command() {
     let ctx = &boot.app_context;
     let typed = "Fix the flaky test.\nThen say why it was flaky.";
     let added = |before: &str| format!("{before}\n\n{typed}");
-    // In a repo that has nothing on the watchlist.
+    // In a repo that has nothing on the git items.
     let repo = support::repo(&ctx.db, "~/git/g/p", "https://git.example.com/g/p").await;
     let context = Context {
         run_prompt: typed.to_string(),
@@ -446,11 +442,11 @@ async fn a_runs_own_prompt_always_gets_to_the_command() {
     // isn't met, or a loop over nothing. So it goes at the end.
     for (template, before) in [
         (
-            "Review.{% if watchlist_items %} {{ run_prompt }}{% endif %}",
+            "Review.{% if git_item_rows %} {{ run_prompt }}{% endif %}",
             "Review.",
         ),
         (
-            "Review.{% for item in watchlist_items %} {{ run_prompt }}{% endfor %}",
+            "Review.{% for item in git_item_rows %} {{ run_prompt }}{% endfor %}",
             "Review.",
         ),
         (
@@ -568,14 +564,11 @@ fn a_runs_own_prompt_goes_at_the_end_of_a_prompt_that_does_not_name_it() {
         context.compile("About run_prompt.").unwrap(),
         "About run_prompt.\n\nFix the flaky test.\nThen say why it was flaky."
     );
-    // A new task's prompt doesn't name it, so the run's own comes after the watchlist.
+    // A new task's prompt doesn't name it, so the run's own comes after the git items.
     let starter = context.compile(STARTER).unwrap();
-    assert!(
-        starter.ends_with(
-            "\n\nThe watchlist now:\n(nothing)\n\n\
-             Fix the flaky test.\nThen say why it was flaky."
-        ),
-        "{starter}"
+    assert_eq!(
+        starter,
+        "The git items now:\n(nothing)\n\nFix the flaky test.\nThen say why it was flaky."
     );
     // With a task's prompt that's blank, the run's own is all that the command gets.
     for blank in ["", " \n\n"] {
@@ -590,7 +583,7 @@ fn a_runs_own_prompt_goes_at_the_end_of_a_prompt_that_does_not_name_it() {
 #[test]
 fn a_runs_own_prompt_is_text_and_no_template() {
     // What someone typed is never compiled, and never escaped: a prompt isn't HTML.
-    let typed = "Say what {{ watchlist }} and {% if %} do in <b>\"m8r\"</b> & why.";
+    let typed = "Say what {{ git_items }} and {% if %} do in <b>\"m8r\"</b> & why.";
     let context = asked(typed);
 
     assert_eq!(context.compile("{{ run_prompt }}").unwrap(), typed);
@@ -627,28 +620,37 @@ fn a_run_with_no_prompt_of_its_own_gets_its_tasks_prompt_and_no_more() {
 
 #[tokio::test]
 #[serial]
-async fn a_prompt_compiles_with_the_watchlist_and_the_runs_own_prompt() {
+async fn a_prompt_compiles_with_the_git_items_and_the_runs_own_prompt() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let (_, two) = watchlist(ctx).await;
+    let (_, two) = git_items(ctx).await;
     let compile = |template: &'static str, run_prompt: &'static str| {
         let repo = Some(&two);
         async move {
-            prompts::compile(&ctx.db, repo, Items::All, "all", 0, template, run_prompt)
-                .await
-                .unwrap()
-                .unwrap()
+            prompts::compile(
+                &ctx.db,
+                repo,
+                Items::All,
+                "all",
+                0,
+                "",
+                template,
+                run_prompt,
+            )
+            .await
+            .unwrap()
+            .unwrap()
         }
     };
 
     let item = "- item 5 (medium): https://github.com/o/r/pull/5 Theirs";
     assert_eq!(
-        compile("{{ run_prompt }}\n{{ watchlist }}", "Start with this one:").await,
+        compile("{{ run_prompt }}\n{{ git_items }}", "Start with this one:").await,
         format!("Start with this one:\n{item}")
     );
     assert_eq!(
-        compile("{{ watchlist }}", "Rebase it.").await,
+        compile("{{ git_items }}", "Rebase it.").await,
         format!("{item}\n\nRebase it.")
     );
-    assert_eq!(compile("{{ watchlist }}", "").await, item);
+    assert_eq!(compile("{{ git_items }}", "").await, item);
 }

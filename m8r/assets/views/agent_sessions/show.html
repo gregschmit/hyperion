@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Session {{ session.id }} · m8r{% endblock title %}
+{% block content %}
+<h1>Session {{ session.id }}: {{ session.name }}</h1>
+<p class="muted">with <a href="/agents/{{ agent.id }}">{{ agent.name }}</a> in
+  {% if session.repo %}<span class="mono">{{ session.repo }}</span>{% else %}the directory of the repos{% endif %}
+  · created at {{ session.created_at }}
+  · <a href="/agents/{{ agent.id }}/sessions">Sessions</a></p>
+
+<div class="turns">
+{% for turn in turns %}
+<section class="turn" id="turn-{{ turn.id }}">
+  <div class="asked"><pre>{{ turn.prompt }}</pre></div>
+  {% if turn.live %}
+  {# What the agent says and does. The script below puts it here as it comes. #}
+  <div class="markdown steps" hidden></div>
+  <p class="muted nothing">The agent has started. What it says and does shows here as it
+    comes.</p>
+  <p class="muted lost" hidden>This page no longer gets what the agent says. Load it again.</p>
+  {% else %}
+  {% if turn.output %}<div class="markdown">{{ turn.output_html | safe }}</div>{% endif %}
+  {% if turn.error %}<div class="problem">{{ turn.error }}</div>{% endif %}
+  {% if turn.status == "stopped" %}<p class="muted">The agent was stopped here.</p>{% endif %}
+  {% endif %}
+  <details class="turn-more">
+    <summary>{{ turn.created_at }}{% if turn.duration %} · {{ turn.duration }}{% endif %} · <span class="status {{ turn.status }}">{{ turn.status }}</span></summary>
+    {# The line that m8r started the agent with, and what the agent got on stdin. #}
+    <h3>Command</h3>
+    <pre>{{ turn.command }}</pre>
+    <h3>Input</h3>
+    <pre>{{ turn.input }}</pre>
+  </details>
+</section>
+{% endfor %}
+</div>
+
+{% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
+{% if live %}
+<form class="row" method="post" action="/agent_sessions/{{ session.id }}/stop">
+  <button class="danger">Stop</button> <small>the agent ends, and what it said so far stays</small>
+</form>
+<script>
+  {
+    // While the agent answers, m8r sends what it says and does as it comes. The page keeps
+    // its end in view unless you scrolled up.
+    const turn = document.getElementById('turn-{{ live }}');
+    const steps = turn.querySelector('.steps');
+    const shown = new Map();
+    const change = (how) => {
+      const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 60;
+      how();
+      steps.hidden = false;
+      turn.querySelector('.nothing').hidden = true;
+      if (atEnd) window.scrollTo(0, document.documentElement.scrollHeight);
+    };
+    const events = new EventSource('/api/agent_sessions/{{ session.id }}/turns/{{ live }}/output');
+    const on = (name, what) => {
+      events.addEventListener(name, (event) => what(JSON.parse(event.data)));
+    };
+    on('start', () => {
+      steps.replaceChildren();
+      shown.clear();
+    });
+    on('step', ({ id, html, tool, open }) => change(() => {
+      let step = shown.get(id);
+      if (!step) {
+        step = steps.appendChild(document.createElement('div'));
+        shown.set(id, step);
+      }
+      step.className = `${tool ? 'tool' : 'said'}${open ? ' open' : ''}`;
+      step.innerHTML = html;
+      // What the agent writes in a part that folds shows as it comes.
+      if (open) for (const fold of step.querySelectorAll('details')) fold.open = true;
+    }));
+    // The turn is over: the page has the whole answer, and the box for a reply.
+    on('over', () => {
+      events.close();
+      location.reload();
+    });
+    // A connection that drops comes back by itself. One that m8r refuses doesn't.
+    events.addEventListener('error', () => {
+      if (events.readyState === EventSource.CLOSED) turn.querySelector('.lost').hidden = false;
+    });
+  }
+</script>
+{% else %}
+<form class="reply" method="post" action="/agent_sessions/{{ session.id }}/turns">
+  <textarea name="prompt" rows="3" aria-label="Reply" required autofocus
+            placeholder="Reply. Enter sends it, and Shift+Enter starts a new line.">{{ reply }}</textarea>
+  <p class="buttons"><button class="primary">Send</button></p>
+</form>
+{% include "agent_sessions/enter.html" %}
+<form method="post" action="/agent_sessions/{{ session.id }}/remove"
+      onsubmit="return confirm('Remove this session?')">
+  <button class="danger">Remove</button> <small>the session goes, with all that it says</small>
+</form>
+{% endif %}
+{% endblock content %}

@@ -19,6 +19,7 @@ mod m20261214_190924_add_action_to_schedules;
 mod m20261229_012010_tasks_settings_tools_and_oauth;
 mod m20261230_001211_rename_when_to_schedule_and_add_builtin_to_tasks;
 mod m20261231_065101_drop_tools_and_the_task_that_updated_them;
+mod m20261231_165853_agents_sessions_and_git_items;
 pub struct Migrator;
 
 /// The same migrations, with the trait's own `up`. `Migrator::up` runs that one and then does
@@ -43,6 +44,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261229_012010_tasks_settings_tools_and_oauth::Migration),
             Box::new(m20261230_001211_rename_when_to_schedule_and_add_builtin_to_tasks::Migration),
             Box::new(m20261231_065101_drop_tools_and_the_task_that_updated_them::Migration),
+            Box::new(m20261231_165853_agents_sessions_and_git_items::Migration),
             // inject-above (do not remove this comment)
         ]
     }

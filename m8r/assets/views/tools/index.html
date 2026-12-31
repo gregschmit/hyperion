@@ -52,10 +52,6 @@
     <th scope="row">Tools</th>
     <td class="mono" id="file-tools">{% if dotfiles.tools %}{{ dotfiles.tools | join(sep=", ") }}{% else %}<span class="muted">none</span>{% endif %}</td>
   </tr>
-  <tr>
-    <th scope="row">Tasks</th>
-    <td id="file-tasks">{% for name in dotfiles.tasks %}<div>{{ name }}</div>{% else %}<span class="muted">none</span>{% endfor %}</td>
-  </tr>
   {% endif %}
 </table>
 

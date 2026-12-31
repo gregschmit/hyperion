@@ -18,13 +18,13 @@ async fn tokens_are_made_listed_and_revoked_on_the_command_line() {
     let ctx = &boot.app_context;
     assert!(task(ctx, "tokens", &[]).await.is_ok());
 
-    let duet = [("name", "duet"), ("scope", "watchlist_items")];
+    let duet = [("name", "duet"), ("scope", "git_items")];
     assert!(task(ctx, "token", &duet).await.is_ok());
     let made = tokens::Model::list(&ctx.db).await.unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(
         (made[0].name.as_str(), made[0].scope.as_str()),
-        ("duet", "watchlist_items")
+        ("duet", "git_items")
     );
     assert!(task(ctx, "tokens", &[]).await.is_ok());
 

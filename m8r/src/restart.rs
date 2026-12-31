@@ -28,7 +28,7 @@ use loco_rs::{
 use tokio::sync::watch;
 
 use crate::{
-    models::{runs, settings::Saved, Checked},
+    models::{agent_session_turns, agent_task_runs, settings::Saved, Checked},
     settings::Settings,
     tasks::tick,
 };
@@ -99,8 +99,9 @@ impl Restart {
     }
 
     /// Ask the pages' process to end, or say why it stays up. It stays up where nothing
-    /// would start it again, and while a tick has a run in progress, or what comes before a
-    /// run (see `tasks::tick`), which a restart would end.
+    /// would start it again, while an agent answers in a session, and while a tick has a
+    /// run in progress, or what comes before a run (see `tasks::tick`), which a restart
+    /// would end.
     ///
     /// # Errors
     /// When the query fails, or the run lock can't be taken.
@@ -112,11 +113,20 @@ impl Restart {
                     .to_string(),
             ));
         }
+        // This process has the agents that answer in the sessions, and it ends them when it
+        // ends.
+        if let Some(turn) = agent_session_turns::Model::running(db).await?.first() {
+            return Ok(Err(format!(
+                "An agent is answering in session {}, and a restart would end that. Restart \
+                 m8r when nothing is in progress.",
+                turn.agent_session_id
+            )));
+        }
         if self.take_lock(settings)? {
             return Ok(Ok(()));
         }
         // The lock is what's true, and the rows only name the runs.
-        let running = runs::Model::running(db).await?;
+        let running = agent_task_runs::Model::running(db).await?;
         let runs: Vec<String> = running
             .iter()
             .map(|run| format!("{} ({})", run.id, run.name))

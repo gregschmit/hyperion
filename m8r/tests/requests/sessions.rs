@@ -160,11 +160,11 @@ async fn a_cookie_whose_row_is_gone_opens_nothing() {
         // terminal, and the consent page of an OAuth client.
         let looks = [
             "/",
-            "/runs",
+            "/agent_tasks",
             "/passkeys",
             "/settings",
             "/connections",
-            "/api/runs",
+            "/api/agent_task_runs",
             "/api/settings",
             "/static/m8r.css",
             &*page,
@@ -178,7 +178,7 @@ async fn a_cookie_whose_row_is_gone_opens_nothing() {
         }
         assert_eq!(handshake().await.status_code(), 101);
         assert_eq!(
-            request.post("/watchlist").form(&item).await.status_code(),
+            request.post("/git_items").form(&item).await.status_code(),
             303
         );
 
@@ -204,8 +204,8 @@ async fn a_cookie_whose_row_is_gone_opens_nothing() {
         // It changes nothing either, and it can't put itself back.
         let approval = [("decision", "approve"), ("scope", "repos")];
         let changes: [(&str, &[(&str, &str)]); 8] = [
-            ("/watchlist", &item),
-            ("/api/watchlist_items", &item),
+            ("/git_items", &item),
+            ("/api/git_items", &item),
             ("/passkeys/register/start", &[]),
             ("/sign_in_codes", &[]),
             ("/sessions/end", &[]),
@@ -233,7 +233,7 @@ async fn a_cookie_whose_row_is_gone_opens_nothing() {
 async fn a_cookie_proves_nothing_by_itself() {
     request::<App, _, _>(|request, ctx| async move {
         let (id, row) = sessions::Model::start(&ctx.db, None).await.unwrap();
-        let paths = ["/", "/api/runs", "/static/m8r.css", "/passkeys"];
+        let paths = ["/", "/api/agent_task_runs", "/static/m8r.css", "/passkeys"];
         let opens = |cookie: String| {
             let request = &request;
             async move {
@@ -298,7 +298,7 @@ async fn a_session_ends_seven_days_after_its_last_use_and_at_its_end_at_the_late
         // Not used for a week: it opens nothing, and a request that it doesn't open is no
         // use of it.
         let idle = at(&ctx, &session, now - IDLE - second, ends).await;
-        for path in ["/", "/api/runs", "/static/m8r.css", "/passkeys"] {
+        for path in ["/", "/api/agent_task_runs", "/static/m8r.css", "/passkeys"] {
             assert_eq!(status(path).await, 401, "{path}");
         }
         assert_eq!(rows(&ctx).await[0].last_used_at, idle.last_used_at);
@@ -314,7 +314,7 @@ async fn a_session_ends_seven_days_after_its_last_use_and_at_its_end_at_the_late
 
         // Past that end, it opens nothing, though it was used a moment ago.
         at(&ctx, &session, Utc::now(), Utc::now() - second).await;
-        for path in ["/", "/api/runs", "/static/m8r.css", "/passkeys"] {
+        for path in ["/", "/api/agent_task_runs", "/static/m8r.css", "/passkeys"] {
             assert_eq!(status(path).await, 401, "{path}");
         }
         // Nothing but the row decides: with its times back, the same cookie opens again.
@@ -344,10 +344,15 @@ async fn a_request_that_the_person_makes_is_a_use_of_its_session() {
 
         // A page, the API, a static file and a change each count.
         crate::support::repo(&ctx.db, "~/git/o/r", "https://github.com/o/r").await;
-        for path in ["/runs", "/api/runs", "/static/m8r.css", "/watchlist"] {
+        for path in [
+            "/agent_tasks",
+            "/api/agent_task_runs",
+            "/static/m8r.css",
+            "/git_items",
+        ] {
             let before = Utc::now() - Duration::minutes(2);
             at(&ctx, &session, before, ends).await;
-            let res = if path == "/watchlist" {
+            let res = if path == "/git_items" {
                 let item = [("url", "https://github.com/o/r/issues/1")];
                 let own = request
                     .post(path)
@@ -371,7 +376,9 @@ async fn a_request_that_the_person_makes_is_a_use_of_its_session() {
             ("same-site", "document"),
         ] {
             at(&ctx, &session, Utc::now() - Duration::minutes(2), ends).await;
-            let look = request.get("/runs").add_header("sec-fetch-site", site);
+            let look = request
+                .get("/agent_tasks")
+                .add_header("sec-fetch-site", site);
             let res = look.add_header("sec-fetch-dest", dest).await;
             assert_eq!(res.status_code(), 200, "{site} {dest}");
             let since = Utc::now() - last_used_at(ctx.clone()).await;
@@ -390,7 +397,7 @@ async fn a_request_that_the_person_makes_is_a_use_of_its_session() {
             ("cross-site", "script"),
             ("cross-site", ""),
         ] {
-            for path in ["/runs", "/api/runs", "/static/m8r.css"] {
+            for path in ["/agent_tasks", "/api/agent_task_runs", "/static/m8r.css"] {
                 let look = request.get(path).add_header("sec-fetch-site", site);
                 let res = look.add_header("sec-fetch-dest", dest).await;
                 assert_eq!(res.status_code(), 200, "{site} {dest} {path}");
@@ -401,12 +408,12 @@ async fn a_request_that_the_person_makes_is_a_use_of_its_session() {
         // What the guard turns away is no use either, and neither is a request with a
         // token, which is no request of the session's.
         let res = request
-            .post("/watchlist")
+            .post("/git_items")
             .add_header("sec-fetch-site", "cross-site")
             .await;
         assert_eq!(res.status_code(), 403);
         let all = token(&ctx, "all", "all").await;
-        let res = request.get("/runs").authorization_bearer(&all).await;
+        let res = request.get("/agent_tasks").authorization_bearer(&all).await;
         assert_eq!(res.status_code(), 200);
         assert_eq!(rows(&ctx).await[0].last_used_at, idle.last_used_at);
     })
@@ -475,7 +482,10 @@ async fn the_passkeys_page_lists_the_sessions_and_ends_one() {
         assert_eq!(location(&res), "/passkeys");
         assert_eq!(res.header("cache-control"), "no-store");
         assert_eq!(status_with(&request, &elsewhere, "/").await, 401);
-        assert_eq!(status_with(&request, &elsewhere, "/api/runs").await, 401);
+        assert_eq!(
+            status_with(&request, &elsewhere, "/api/agent_task_runs").await,
+            401
+        );
         let page = request.get("/passkeys").await.text();
         assert!(!page.contains(&format!("/sessions/{}/end", other.id)));
         // A session that isn't there, or isn't a number, is none to end.
@@ -519,7 +529,7 @@ async fn a_sign_out_ends_the_session_for_every_copy_of_its_cookie() {
 
         // The browser forgets the cookie. The copy opens nothing either, whoever sends it
         // and whenever: its row is gone.
-        for path in ["/", "/api/runs", "/static/m8r.css", "/passkeys"] {
+        for path in ["/", "/api/agent_task_runs", "/static/m8r.css", "/passkeys"] {
             assert_eq!(status_with(&request, &copy, path).await, 401, "{path}");
         }
         // Another browser's session is its own, and stays.
@@ -637,7 +647,10 @@ async fn sign_out_everywhere_ends_every_session_and_every_code() {
         assert_eq!(request.get("/").await.status_code(), 401);
         for cookie in [&phone, &tablet] {
             assert_eq!(status_with(&request, cookie, "/").await, 401);
-            assert_eq!(status_with(&request, cookie, "/api/runs").await, 401);
+            assert_eq!(
+                status_with(&request, cookie, "/api/agent_task_runs").await,
+                401
+            );
         }
         // The code that was out is a way in, so it ended too.
         let codes = sign_in_codes::Entity::find().all(&ctx.db).await.unwrap();
@@ -812,10 +825,10 @@ async fn no_page_answer_or_log_has_a_code_or_a_session_id() {
             "/settings",
             "/connections",
             "/",
-            "/runs",
+            "/agent_tasks",
             "/errors",
             "/api/settings",
-            "/api/runs",
+            "/api/agent_task_runs",
             "/api/sessions",
             "/api/sign_in_codes",
             "/sessions",
@@ -823,7 +836,12 @@ async fn no_page_answer_or_log_has_a_code_or_a_session_id() {
             answers.push((path, request.get(path).await.text()));
         }
         // What a token gets, where it gets something and where it gets nothing.
-        for path in ["/api/runs", "/api/settings", "/passkeys", "/api/sessions"] {
+        for path in [
+            "/api/agent_task_runs",
+            "/api/settings",
+            "/passkeys",
+            "/api/sessions",
+        ] {
             let res = request.get(path).authorization_bearer(&api_token).await;
             answers.push((path, res.text()));
         }

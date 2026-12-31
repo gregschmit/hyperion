@@ -2,6 +2,95 @@
 -- each time it runs its migrations: `cargo loco db migrate` does, and so does a start. Don't
 -- edit it: it follows the migrations.
 
+CREATE TABLE "agent_session_turns" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "agent_session_id" integer NOT NULL,
+  "status" varchar NOT NULL DEFAULT 'running',
+  "command" varchar NOT NULL DEFAULT '',
+  "prompt" text NOT NULL DEFAULT '',
+  "input" text NOT NULL DEFAULT '',
+  "output" text NOT NULL DEFAULT '',
+  "error" text NOT NULL DEFAULT '',
+  "finished_at" timestamp_with_timezone_text NULL,
+  FOREIGN KEY ("agent_session_id") REFERENCES "agent_sessions" ("id") ON DELETE CASCADE
+);
+CREATE INDEX idx_agent_session_turns_agent_session_id ON agent_session_turns (agent_session_id);
+CREATE INDEX idx_agent_session_turns_status ON agent_session_turns (status);
+
+CREATE TABLE "agent_sessions" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "agent_id" integer NOT NULL,
+  "repo_id" integer NULL,
+  "name" varchar NOT NULL DEFAULT '',
+  "tool" varchar NOT NULL,
+  "conversation" varchar NOT NULL DEFAULT '',
+  FOREIGN KEY ("agent_id") REFERENCES "agents" ("id") ON DELETE CASCADE,
+  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE SET NULL
+);
+CREATE INDEX idx_agent_sessions_agent_id ON agent_sessions (agent_id);
+
+CREATE TABLE "agent_task_repos" (
+  "agent_task_id" integer NOT NULL,
+  "repo_id" integer NOT NULL,
+  PRIMARY KEY ("agent_task_id", "repo_id"),
+  FOREIGN KEY ("agent_task_id") REFERENCES "agent_tasks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+CREATE TABLE "agent_task_runs" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "agent_task_id" integer NOT NULL,
+  "name" varchar NOT NULL,
+  "repo_id" integer NULL,
+  "repo" varchar NOT NULL,
+  "status" varchar NOT NULL DEFAULT 'queued',
+  "command" varchar NOT NULL DEFAULT '',
+  "prompt" text NOT NULL DEFAULT '',
+  "input" text NOT NULL DEFAULT '',
+  "output" text NOT NULL DEFAULT '',
+  "error" text NOT NULL DEFAULT '',
+  "started_at" timestamp_with_timezone_text NULL,
+  "finished_at" timestamp_with_timezone_text NULL,
+  FOREIGN KEY ("agent_task_id") REFERENCES "agent_tasks" ("id") ON DELETE CASCADE,
+  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE SET NULL
+);
+CREATE INDEX idx_agent_task_runs_agent_task_id ON agent_task_runs (agent_task_id);
+CREATE INDEX idx_agent_task_runs_status ON agent_task_runs (status);
+
+CREATE TABLE "agent_tasks" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL UNIQUE,
+  "agent_id" integer NOT NULL,
+  "category" varchar NOT NULL DEFAULT '',
+  "action" varchar NOT NULL DEFAULT 'all',
+  "max_items" integer NOT NULL DEFAULT 0,
+  "schedule" varchar NOT NULL DEFAULT '',
+  "enabled" boolean NOT NULL DEFAULT TRUE,
+  "prompt" text NOT NULL DEFAULT '',
+  FOREIGN KEY ("agent_id") REFERENCES "agents" ("id") ON DELETE RESTRICT
+);
+
+CREATE TABLE "agents" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "name" varchar NOT NULL UNIQUE,
+  "tool" varchar NOT NULL,
+  "model" varchar NOT NULL DEFAULT '',
+  "effort" varchar NOT NULL DEFAULT '',
+  "prompt" text NOT NULL DEFAULT '',
+  "default" boolean NOT NULL DEFAULT FALSE
+);
+CREATE UNIQUE INDEX idx_agents_one_default ON agents ("default") WHERE "default";
+
 CREATE TABLE "artifacts" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -10,13 +99,13 @@ CREATE TABLE "artifacts" (
   "url" varchar NOT NULL DEFAULT '',
   "html" text NOT NULL DEFAULT '',
   "dashboard_id" integer NULL,
-  "run_id" integer NULL,
+  "agent_task_run_id" integer NULL,
   UNIQUE ("dashboard_id", "name"),
-  UNIQUE ("run_id", "name"),
+  UNIQUE ("agent_task_run_id", "name"),
   FOREIGN KEY ("dashboard_id") REFERENCES "dashboards" ("id") ON DELETE CASCADE,
-  FOREIGN KEY ("run_id") REFERENCES "runs" ("id") ON DELETE CASCADE,
+  FOREIGN KEY ("agent_task_run_id") REFERENCES "agent_task_runs" ("id") ON DELETE CASCADE,
   CHECK ((url = '') <> (html = '')),
-  CHECK ((dashboard_id IS NULL) <> (run_id IS NULL))
+  CHECK ((dashboard_id IS NULL) <> (agent_task_run_id IS NULL))
 );
 
 CREATE TABLE "connections" (
@@ -55,10 +144,25 @@ CREATE TABLE "errors" (
   "subject" varchar NOT NULL,
   "message" text NOT NULL DEFAULT '',
   "cleared_at" timestamp_with_timezone_text NULL,
-  "run_id" integer NULL,
-  FOREIGN KEY ("run_id") REFERENCES "runs" ("id") ON DELETE SET NULL ON UPDATE NO ACTION
+  "agent_task_run_id" integer NULL,
+  FOREIGN KEY ("agent_task_run_id") REFERENCES "agent_task_runs" ("id") ON DELETE SET NULL ON UPDATE NO ACTION
 );
 CREATE UNIQUE INDEX idx_errors_one_open ON errors (subject) WHERE cleared_at IS NULL;
+
+CREATE TABLE "git_items" (
+  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "url" varchar NOT NULL UNIQUE,
+  "repo_id" integer NOT NULL,
+  "category" varchar NOT NULL,
+  "priority" varchar NOT NULL DEFAULT 'medium',
+  "note" varchar NOT NULL DEFAULT '',
+  "title" varchar NOT NULL DEFAULT '',
+  "checked_at" timestamp_with_timezone_text NULL,
+  action varchar NOT NULL DEFAULT '',
+  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);
 
 CREATE TABLE "oauth_clients" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -87,25 +191,6 @@ CREATE TABLE "repos" (
   "url" varchar NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX idx_repos_one_url ON repos (url) WHERE url <> '';
-
-CREATE TABLE "runs" (
-  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
-  "name" varchar NOT NULL,
-  "repo" varchar NOT NULL,
-  "status" varchar NOT NULL DEFAULT 'queued',
-  "input" text NOT NULL DEFAULT '',
-  "output" text NOT NULL DEFAULT '',
-  "error" text NOT NULL DEFAULT '',
-  "started_at" timestamp_with_timezone_text NULL,
-  "finished_at" timestamp_with_timezone_text NULL,
-  "command" varchar NOT NULL DEFAULT '',
-  "task_id" bigint REFERENCES "tasks" (id) ON DELETE SET NULL,
-  repo_id bigint REFERENCES repos (id) ON DELETE SET NULL,
-  "prompt" text NOT NULL DEFAULT ''
-);
-CREATE INDEX "idx_runs_status" ON "runs" ("status");
 
 CREATE TABLE "sessions" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -145,29 +230,6 @@ CREATE TABLE "sign_in_codes" (
   FOREIGN KEY ("session_id") REFERENCES "sessions" ("id") ON DELETE CASCADE
 );
 
-CREATE TABLE "task_repos" (
-  "task_id" integer NOT NULL,
-  "repo_id" integer NOT NULL,
-  PRIMARY KEY ("task_id", "repo_id"),
-  FOREIGN KEY ("task_id") REFERENCES "tasks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
-);
-
-CREATE TABLE "tasks" (
-  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
-  "name" varchar NOT NULL UNIQUE,
-  "category" varchar NOT NULL DEFAULT '',
-  "max_items" integer NOT NULL DEFAULT 0,
-  "command" varchar NOT NULL DEFAULT '',
-  "prompt" text NOT NULL DEFAULT '',
-  "enabled" boolean NOT NULL DEFAULT TRUE,
-  "action" varchar NOT NULL DEFAULT 'all',
-  "schedule" varchar NOT NULL DEFAULT '',
-  "builtin" boolean NOT NULL DEFAULT FALSE
-);
-
 CREATE TABLE "tokens" (
   "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -175,19 +237,4 @@ CREATE TABLE "tokens" (
   "name" varchar NOT NULL UNIQUE,
   "digest" varchar NOT NULL UNIQUE,
   "scope" varchar NOT NULL
-);
-
-CREATE TABLE "watchlist_items" (
-  "created_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updated_at" timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
-  "url" varchar NOT NULL UNIQUE,
-  "repo_id" integer NOT NULL,
-  "category" varchar NOT NULL,
-  "priority" varchar NOT NULL DEFAULT 'medium',
-  "note" varchar NOT NULL DEFAULT '',
-  "title" varchar NOT NULL DEFAULT '',
-  "checked_at" timestamp_with_timezone_text NULL,
-  action varchar NOT NULL DEFAULT '',
-  FOREIGN KEY ("repo_id") REFERENCES "repos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
 );

@@ -211,6 +211,14 @@ impl Stop {
         Ok(Self(told))
     }
 
+    /// A stop that someone gives: it comes when `true` is sent. For a command that
+    /// something other than a signal ends.
+    #[must_use]
+    pub fn given() -> (watch::Sender<bool>, Self) {
+        let (tell, told) = watch::channel(false);
+        (tell, Self(told))
+    }
+
     /// Whether m8r was told to stop.
     #[must_use]
     pub fn came(&self) -> bool {

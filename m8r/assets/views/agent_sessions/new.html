@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}New session · m8r{% endblock title %}
+{% block content %}
+<h1>New session</h1>
+{% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
+<form class="start" method="post" action="/agent_sessions">
+  <label for="agent_id">Agent</label>
+  <select id="agent_id" name="agent_id" required>
+    {% for agent in agents %}
+    <option value="{{ agent.id }}"{% if agent.selected %} selected{% endif %}>{{ agent.name }}</option>
+    {% else %}
+    <option value="">m8r has no agent yet</option>
+    {% endfor %}
+  </select>
+  <label for="repo_id">Repo <small>where the agent works: the repo's clone</small></label>
+  <select id="repo_id" name="repo_id">
+    <option value="">the directory of the repos</option>
+    {% for repo in repos %}
+    <option value="{{ repo.id }}"{% if repo.selected %} selected{% endif %}>{{ repo.path }}</option>
+    {% endfor %}
+  </select>
+  <label for="prompt">Prompt <small>what the agent is to do. Enter starts the session, and
+    Shift+Enter starts a new line.</small></label>
+  <textarea id="prompt" name="prompt" rows="6" required autofocus>{{ prompt }}</textarea>
+  <p class="buttons"><button class="primary">Start</button> <a href="/agents">Agents</a></p>
+</form>
+{% include "agent_sessions/enter.html" %}
+{% endblock content %}

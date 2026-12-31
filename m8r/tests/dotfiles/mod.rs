@@ -21,7 +21,6 @@ use m8r::{
     models::{
         errors,
         settings::{self as record, Changes},
-        tasks,
     },
     settings::Settings,
     tools::Stop,
@@ -223,7 +222,6 @@ fn the_file_gives_each_of_its_keys() {
     assert_eq!(file.auth, text("dotfiles auth"));
     assert_eq!(file.auth_check, text("dotfiles auth check"));
     assert_eq!(file.tools, ["claude", "codex"]);
-    assert_eq!(file.tasks, []);
 
     // A person runs three of the commands in a terminal, each by the name of its key.
     for command in Command::ALL {
@@ -242,68 +240,6 @@ fn the_file_gives_each_of_its_keys() {
     };
     assert_eq!(file, only);
     assert_eq!(file.command(Command::Install), None);
-}
-
-#[test]
-fn the_file_declares_tasks() {
-    let file = File::parse(
-        r#"
-        repos_dir = "~/git"
-
-        [[tasks]]
-        name = " nightly review "
-        category = "pull/merge requests"
-        action = "review"
-        max_items = 5
-        repos = ["rgnets/rxg", "gregschmit/hyperion"]
-        schedule = ["0 4 * * *", "every saturday at 10:00"]
-        enabled = false
-        command = "claude -p"
-        prompt = """
-        Review each one.
-        """
-
-        [[tasks]]
-        name = "by hand"
-        command = "codex exec -"
-        "#,
-    )
-    .unwrap();
-    let names: Vec<&str> = file.tasks.iter().map(|task| task.name.as_str()).collect();
-    assert_eq!(names, ["nightly review", "by hand"]);
-    let review = &file.tasks[0];
-    // A time can be cron, as in a task's form, and m8r keeps it in words.
-    assert_eq!(
-        review.schedule.as_ref().unwrap().kept(),
-        "every day at 04:00\nevery saturday at 10:00"
-    );
-    assert_eq!(review.repos.as_ref().unwrap().len(), 2);
-    assert_eq!((review.enabled, review.max_items), (Some(false), Some(5)));
-    // A key that the file leaves out is none: the task keeps what it has there.
-    assert_eq!(
-        (file.tasks[1].schedule.as_ref(), file.tasks[1].enabled),
-        (None, None)
-    );
-
-    let refused = |text: &str| File::parse(&format!("repos_dir = \"~/git\"\n{text}")).unwrap_err();
-    assert_eq!(
-        refused("[[tasks]]\ncommand = \"cat\"\n"),
-        "Task 1: it has no name, and each task needs one."
-    );
-    assert_eq!(
-        refused("[[tasks]]\nname = \"a\"\n\n[[tasks]]\nname = \" a \"\n"),
-        "Two tasks have the name \"a\", and a name is one task."
-    );
-    let why = refused("[[tasks]]\nname = \"a\"\nschedule = \"whenever\"\n");
-    assert!(why.starts_with("Task \"a\": its schedule: "), "{why}");
-    assert!(!why.contains('\n'), "{why}");
-    let why = refused("[[tasks]]\nname = \"a\"\nwhen = \"0 4 * * *\"\n");
-    assert!(why.contains("unknown field `when`"), "{why}");
-    let why = refused("[[tasks]]\nname = \"a\"\ncategory = \"requests\"\n");
-    assert!(
-        why.starts_with("Task \"a\": its category is all, issues or"),
-        "{why}"
-    );
 }
 
 #[test]
@@ -332,8 +268,10 @@ fn the_file_refuses_what_m8r_cant_use_and_says_why() {
         "{why}"
     );
     assert!(refused("install = \n").starts_with("Line 1: "));
-    // The tools are names, and m8r knows no command of one: a table for a tool, as the
-    // file once had, is no name.
+    // The file declares no task: a task is a row, which the pages keep.
+    let why = refused("repos_dir = \"~/git\"\n\n[[tasks]]\nname = \"nightly review\"\n");
+    assert!(why.starts_with("Line 3: unknown field `tasks`"), "{why}");
+    // The tools are names, and m8r knows no command of one: a table for a tool is no name.
     let why = refused("repos_dir = \"~/git\"\n\n[[tools]]\nname = \"claude\"\n");
     assert!(
         why.contains("invalid type: map, expected a string"),
@@ -367,8 +305,6 @@ fn the_readmes_example_is_a_file_that_m8r_reads() {
     assert_eq!(file.auth, text("dotfiles auth"));
     assert_eq!(file.auth_check, text("dotfiles auth check"));
     assert_eq!(file.tools, ["agy", "claude", "codex", "opencode"]);
-    let tasks: Vec<&str> = file.tasks.iter().map(|task| task.name.as_str()).collect();
-    assert_eq!(tasks, ["nightly review"]);
 }
 
 #[test]
@@ -791,9 +727,8 @@ async fn m8r_pulls_a_checkout_whose_file_it_cant_use_until_a_fix_arrives() {
     );
     assert!(
         why.ends_with(
-            "Until m8r can use the file, the tasks are as they were, and m8r runs none of \
-             the file's commands. Push the fix: m8r pulls the repo every 10 minutes until it \
-             can use the file."
+            "Until m8r can use the file, m8r runs none of the file's commands. Push the fix: \
+             m8r pulls the repo every 10 minutes until it can use the file."
         ),
         "{why}"
     );
@@ -899,40 +834,23 @@ async fn a_clone_that_fails_is_an_error_and_m8r_tries_again_after_a_time() {
 
 #[tokio::test]
 #[serial]
-async fn a_look_keeps_the_files_tasks_and_checks_the_sign_ins() {
+async fn a_look_checks_the_sign_ins() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let sandbox = Sandbox::new("dotfiles-look");
     let origin = Origin::new(&sandbox);
     let check = "auth_check = \"echo asked >> {at}/asked; echo 'dotfiles: claude: signed in'; \
                  test -e {at}/signed || { echo 'dotfiles: gh: not signed in'; exit 1; }\"\n";
-    let task = format!(
-        "\n[[tasks]]\nname = \"nightly review\"\nrepos = [\"{}\"]\ncommand = \"cat\"\n",
-        sandbox.repo().display()
-    );
-    origin.say(&file(&sandbox, &format!("{check}{task}")));
+    origin.say(&file(&sandbox, check));
     settle(db, &origin.source(), &sandbox.path("git")).await;
     let checkout = sandbox.path("git/dotfiles");
     origin.clone_to(&checkout);
-    repo(db, &sandbox.repo().to_string_lossy(), "").await;
     // m8r checks the sign-ins wherever it can read the file, also in an account that
     // isn't its own.
     let account = account(&sandbox, &boot.app_context, false);
     assert_eq!(Check::read(&account.settings), None);
 
     look(db, &account, false).await;
-    // The file's task is a builtin one.
-    let listed = tasks::Model::list(db).await.unwrap();
-    let kept: Vec<_> = listed
-        .iter()
-        .map(|(task, _)| (task.name.as_str(), task.builtin))
-        .collect();
-    assert_eq!(kept, [("nightly review", true)]);
-    let record = record::Model::get(db).await.unwrap();
-    assert_eq!(
-        dotfiles::task_says(&record, &account, "nightly review").await,
-        Some((false, false))
-    );
     // A tool isn't signed in: that's an error, which says what the check said.
     assert_eq!(
         message(db, errors::AUTH).await,
@@ -977,8 +895,7 @@ async fn a_look_keeps_the_files_tasks_and_checks_the_sign_ins() {
     ran(db, &account, Command::Auth, 0).await;
     assert_eq!(read(&sandbox, "marks/asked").lines().count(), 4);
 
-    // The file gives no check: m8r can't tell, and says nothing. A task that the file no
-    // longer declares is the person's own.
+    // The file gives no check: m8r can't tell, and says nothing.
     fs::remove_file(sandbox.path("marks/signed")).unwrap();
     look(db, &account, true).await;
     assert!(!message(db, errors::AUTH).await.is_empty());
@@ -987,8 +904,6 @@ async fn a_look_keeps_the_files_tasks_and_checks_the_sign_ins() {
     look(db, &account, false).await;
     assert_eq!(open(db).await, []);
     assert_eq!(Check::read(&account.settings), None);
-    let listed = tasks::Model::list(db).await.unwrap();
-    assert!(!listed[0].0.builtin);
 
     // With no dotfiles repo, nothing says anything of one.
     origin.say(&file(&sandbox, "auth_check = \"exit 1\"\n"));

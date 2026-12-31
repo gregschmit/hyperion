@@ -1,5 +1,5 @@
-//! The MCP endpoint, `/mcp`: the watchlist as tools, for an agent that isn't one of m8r's runs,
-//! such as Claude Duet. It keeps the watchlist, and it reads the repos and the runs. It
+//! The MCP endpoint, `/mcp`: the git items as tools, for an agent that isn't one of m8r's runs,
+//! such as Claude Duet. It keeps the git items, and it reads the repos and the runs. It
 //! changes nothing else: the API has the rest.
 //!
 //! It speaks streamable HTTP with no sessions: each POST stands alone, so a restart loses
@@ -25,13 +25,13 @@ use rmcp::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-use super::api::runs::RUNS;
+use super::api::agent_task_runs::RUNS;
 use crate::{
     initializers::access::Caller,
     models::{
-        repos, runs,
-        watchlist_items::{self, Action, Category, Priority},
-        Checked,
+        agent_task_runs,
+        git_items::{self, Action, Category, Priority},
+        repos, Checked,
     },
     views::api,
 };
@@ -39,24 +39,24 @@ use crate::{
 /// What a client reads to decide whether this server is the one it needs. It says when to use
 /// the tools, and gives a client no work of its own to do.
 const DESCRIPTION: &str = "\
-The developer's maintainer automation tool. Use it to read or change its watchlist: the issues \
+The developer's maintainer automation tool. Use it to read or change its git items: the issues \
 and PRs/MRs that the developer follows.";
 
 /// What every client reads first. A paragraph is one line of it.
 const INSTRUCTIONS: &str = "\
 m8r is the developer's maintainer automation tool. It runs their coding agents as tasks, at \
-set times or when asked, in the repos that it works in, and it keeps their watchlist: the \
+set times or when asked, in the repos that it works in, and it keeps their git items: the \
 issues and PRs/MRs that they follow, which those agents work on. Use these tools when you need \
-to change that watchlist, or to see what's on it.
+to change those git items, or to see what they are.
 
-A watchlist item is a URL on GitHub or GitLab. The URL identifies an issue or a PR/MR in \
+A git item is a URL on GitHub or GitLab. The URL identifies an issue or a PR/MR in \
 one of m8r's repos. The priority can be medium (default), high or urgent. A note explains \
 why the developer follows it. Closed and merged items leave the list automatically.
 
 Set action to triage to assess an issue, review to review a PR/MR, or work to implement \
 changes on either. A blank action (\"\", the default) means the automation is done for now. \
 Clear the action when it is complete. At local midnight m8r removes done items from the \
-watchlist without changing the forge. Setting an action does not start a run. Each task can \
+git items without changing the forge. Setting an action does not start a run. Each task can \
 select a category and an action before applying its item limit.
 
 You can also list those repos, and read the agents' runs with what they reported. You change \
@@ -98,60 +98,60 @@ const fn spec(
 
 const TOOLS: [Spec; 7] = [
     spec(
-        "list_watchlist_items",
-        "List the watchlist",
-        "watchlist_items",
+        "list_git_items",
+        "List the git items",
+        "git_items",
         Effect::Reads,
         "List the issues and PRs/MRs the developer follows. Combine filters to find a repo's \
          items, a category, a priority or an action. Each item includes its id, URL, repo, \
          category, priority, action, note and title.",
     ),
     spec(
-        "add_watchlist_item",
-        "Add a watchlist item",
-        "watchlist_items",
+        "add_git_item",
+        "Add a git item",
+        "git_items",
         Effect::Sets,
         "Add an issue or PR/MR by its URL in a known repo. New items default to medium \
          priority and no action, so they leave the list at midnight unless you set an action. \
          For an existing URL, change only the supplied fields.",
     ),
     spec(
-        "update_watchlist_item",
-        "Change a watchlist item",
-        "watchlist_items",
+        "update_git_item",
+        "Change a git item",
+        "git_items",
         Effect::Sets,
         "Change an item's action, priority or note. Send an empty action to mark the \
          automation done. Omitted fields stay as they are.",
     ),
     spec(
-        "remove_watchlist_item",
-        "Remove a watchlist item",
-        "watchlist_items",
+        "remove_git_item",
+        "Remove a git item",
+        "git_items",
         Effect::Removes,
-        "Take an item off the watchlist, when the developer no longer follows it.",
+        "Remove an item, when the developer no longer follows it.",
     ),
     spec(
         "list_repos",
         "List the repos",
         "repos",
         Effect::Reads,
-        "List the repos that m8r works in: a watchlist item is in one of them. Each has an id, \
+        "List the repos that m8r works in: a git item is in one of them. Each has an id, \
          its path, and the URL of its project on its forge. A path says where the clone is: \
          from repos_dir, the directory of m8r's clones in its settings, unless it starts with \
          / or ~.",
     ),
     spec(
-        "list_runs",
+        "list_agent_task_runs",
         "List the runs",
-        "runs",
+        "agent_task_runs",
         Effect::Reads,
         "List the latest runs, newest first: the queue and the history, each with its status \
          and its own prompt, which is blank when a time started it.",
     ),
     spec(
-        "get_run",
+        "get_agent_task_run",
         "Get a run",
-        "runs",
+        "agent_task_runs",
         Effect::Reads,
         "Get one run, with its own prompt, its input (what its command got on stdin) and its \
          output (what its command printed).",
@@ -199,7 +199,7 @@ impl Spec {
         });
 
         let (properties, required): (Value, &[&str]) = match self.name {
-            "list_watchlist_items" => (
+            "list_git_items" => (
                 json!({
                     "category": category,
                     "repo_id": id("repo whose items to list"),
@@ -209,7 +209,7 @@ impl Spec {
                 }),
                 &[],
             ),
-            "add_watchlist_item" => (
+            "add_git_item" => (
                 json!({
                     "url": text("The URL of the issue or PR/MR."),
                     "priority": priority,
@@ -218,7 +218,7 @@ impl Spec {
                 }),
                 &["url"],
             ),
-            "update_watchlist_item" => (
+            "update_git_item" => (
                 json!({
                     "id": id("item"),
                     "priority": priority,
@@ -227,8 +227,8 @@ impl Spec {
                 }),
                 &["id"],
             ),
-            "remove_watchlist_item" => (json!({ "id": id("item") }), &["id"]),
-            "list_runs" => (
+            "remove_git_item" => (json!({ "id": id("item") }), &["id"]),
+            "list_agent_task_runs" => (
                 json!({ "limit": {
                     "type": "integer",
                     "minimum": 1,
@@ -237,7 +237,7 @@ impl Spec {
                 } }),
                 &[],
             ),
-            "get_run" => (json!({ "id": id("run") }), &["id"]),
+            "get_agent_task_run" => (json!({ "id": id("run") }), &["id"]),
             _ => (json!({}), &[]),
         };
         let schema = json!({
@@ -310,39 +310,39 @@ impl Server {
     ) -> std::result::Result<Value, Refusal> {
         let db = &self.ctx.db;
         Ok(match name {
-            "list_watchlist_items" => {
-                let criteria: watchlist_items::Criteria = parse(arguments)?;
-                let items = watchlist_items::Model::list(db, checked(criteria.checked())?).await?;
-                json!(items.iter().map(api::watchlist_item).collect::<Vec<_>>())
+            "list_git_items" => {
+                let criteria: git_items::Criteria = parse(arguments)?;
+                let items = git_items::Model::list(db, checked(criteria.checked())?).await?;
+                json!(items.iter().map(api::git_item).collect::<Vec<_>>())
             }
-            "add_watchlist_item" => {
-                let params: watchlist_items::Params = parse(arguments)?;
-                let item = watchlist_items::Model::create(db, &params).await?;
-                api::watchlist_item(&checked(item)?)
+            "add_git_item" => {
+                let params: git_items::Params = parse(arguments)?;
+                let item = git_items::Model::create(db, &params).await?;
+                api::git_item(&checked(item)?)
             }
-            "update_watchlist_item" => {
-                let Target { id, rest } = parse::<Target<watchlist_items::Changes>>(arguments)?;
-                let item = watchlist_items::Model::change(db, id, rest).await?;
-                api::watchlist_item(&checked(item)?)
+            "update_git_item" => {
+                let Target { id, rest } = parse::<Target<git_items::Changes>>(arguments)?;
+                let item = git_items::Model::change(db, id, rest).await?;
+                api::git_item(&checked(item)?)
             }
-            "remove_watchlist_item" => {
+            "remove_git_item" => {
                 let Target { id, .. } = parse::<Target<Nothing>>(arguments)?;
-                watchlist_items::Model::remove(db, id).await?;
+                git_items::Model::remove(db, id).await?;
                 json!({ "removed": id })
             }
             "list_repos" => {
                 let repos = repos::Model::list(db).await?;
                 json!(repos.iter().map(api::repo).collect::<Vec<_>>())
             }
-            "list_runs" => {
+            "list_agent_task_runs" => {
                 let filter: RunFilter = parse(arguments)?;
                 let limit = filter.limit.unwrap_or(RUNS).min(RUNS);
-                let listed = runs::Model::recent(db, limit).await?;
+                let listed = agent_task_runs::Model::recent(db, limit).await?;
                 json!(listed.iter().map(api::run).collect::<Vec<_>>())
             }
-            "get_run" => {
+            "get_agent_task_run" => {
                 let Target { id, .. } = parse::<Target<Nothing>>(arguments)?;
-                api::run_whole(&runs::Model::find(db, id).await?)
+                api::run_whole(&agent_task_runs::Model::find(db, id).await?)
             }
             other => return Err(Refusal::Failure(format!("the tool {other} does nothing"))),
         })

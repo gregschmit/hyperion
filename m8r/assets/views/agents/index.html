@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Agents · m8r{% endblock title %}
+{% block content %}
+<h1>Agents</h1>
+<p class="muted">An agent is a tool with its model, its effort and a prompt of its own. A task
+  runs with one, and a prompt on an agent's page starts a session with it: you read the
+  answer as it comes, and you can reply. m8r writes the tool's command line, so every agent
+  works without asking, and prints what it says and does as it goes. The default agent is
+  the one that the box on the home page starts.</p>
+<p><a href="/agents/new">New agent</a></p>
+<div class="agents">
+<table>
+  <thead>
+  <tr><th>Name</th><th>Tool</th><th>Model</th><th>Effort</th><th>Tasks</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for agent in agents %}
+  <tr>
+    <td class="agent-name"><a href="/agents/{{ agent.id }}">{{ agent.name }}</a>{% if agent.default %} <small>default</small>{% endif %}</td>
+    <td data-label="Tool">{{ agent.tool }}</td>
+    <td data-label="Model">{% if agent.model %}{{ agent.model }}{% else %}<span class="muted">the tool's own</span>{% endif %}</td>
+    <td data-label="Effort">{% if agent.effort %}{{ agent.effort }}{% else %}<span class="muted">the tool's own</span>{% endif %}</td>
+    <td data-label="Tasks">{% for task in agent.tasks %}<div>{{ task }}</div>{% else %}<span class="muted">none</span>{% endfor %}</td>
+    <td class="actions">
+      <form method="get" action="/agents/{{ agent.id }}/sessions"><button>Sessions</button></form>
+      <form method="get" action="/agents/{{ agent.id }}"><button>Edit</button></form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">No agents yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock content %}

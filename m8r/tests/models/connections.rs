@@ -102,19 +102,25 @@ async fn only(db: &DatabaseConnection) -> Model {
 
 #[test]
 fn a_request_gets_the_scopes_that_it_names_of_those_that_m8r_has() {
-    assert_eq!(offered(None), ["watchlist_items", "repos", "runs"]);
-    assert_eq!(offered(Some("")), ["watchlist_items", "repos", "runs"]);
-    assert_eq!(offered(Some("  ")), ["watchlist_items", "repos", "runs"]);
+    assert_eq!(offered(None), ["git_items", "repos", "agent_task_runs"]);
+    assert_eq!(offered(Some("")), ["git_items", "repos", "agent_task_runs"]);
+    assert_eq!(
+        offered(Some("  ")),
+        ["git_items", "repos", "agent_task_runs"]
+    );
     // In m8r's order, whatever the client's.
-    assert_eq!(offered(Some("runs repos")), ["repos", "runs"]);
+    assert_eq!(
+        offered(Some("agent_task_runs repos")),
+        ["repos", "agent_task_runs"]
+    );
     // A word that m8r doesn't have counts for nothing: a client may ask every server for it.
     assert_eq!(offered(Some("repos offline_access openid")), ["repos"]);
     assert!(offered(Some("offline_access")).is_empty());
     // A scope is a whole word, as OAuth writes it: with spaces.
-    assert!(offered(Some("repos,runs")).is_empty());
+    assert!(offered(Some("repos,agent_task_runs")).is_empty());
     assert!(offered(Some("repo")).is_empty());
     // What only a session or a token of m8r's own covers is no scope of a connection.
-    assert!(offered(Some("tasks dashboards artifacts all")).is_empty());
+    assert!(offered(Some("agent_tasks dashboards artifacts all")).is_empty());
 }
 
 #[test]
@@ -170,20 +176,22 @@ async fn the_owner_can_narrow_what_a_client_asked_for_and_nothing_more() {
     // Nothing checked is no approval: Deny says that.
     let problem = approval(None, &[]).await.unwrap_err();
     assert!(problem.contains("at least one scope"), "{problem}");
-    let problem = approval(Some("repos"), &["runs"]).await.unwrap_err();
+    let problem = approval(Some("repos"), &["agent_task_runs"])
+        .await
+        .unwrap_err();
     assert!(problem.contains("at least one scope"), "{problem}");
     assert!(all(db).await.is_empty());
 
     let code = approval(
-        Some("repos runs"),
-        &["runs", "watchlist_items", "tasks", "all"],
+        Some("repos agent_task_runs"),
+        &["agent_task_runs", "git_items", "agent_tasks", "all"],
     )
     .await;
     let code = code.unwrap();
     assert_eq!(code.len(), 40);
     let connection = only(db).await;
     // Only what was both asked for and checked, as a token's scope is written.
-    assert_eq!(connection.scope, "runs");
+    assert_eq!(connection.scope, "agent_task_runs");
     assert_eq!(connection.resource, RESOURCE);
     assert_eq!(connection.redirect_uri, REDIRECT_URI);
     assert_eq!(connection.oauth_client_id, client.id);
@@ -199,9 +207,9 @@ async fn the_owner_can_narrow_what_a_client_asked_for_and_nothing_more() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].0.id, connection.id);
 
-    approval(None, &["repos", "watchlist_items"]).await.unwrap();
+    approval(None, &["repos", "git_items"]).await.unwrap();
     let scopes: Vec<String> = all(db).await.into_iter().map(|c| c.scope).collect();
-    assert_eq!(scopes, ["runs", "watchlist_items,repos"]);
+    assert_eq!(scopes, ["agent_task_runs", "git_items,repos"]);
 }
 
 #[tokio::test]
@@ -209,7 +217,7 @@ async fn the_owner_can_narrow_what_a_client_asked_for_and_nothing_more() {
 async fn a_code_gives_tokens_that_m8r_keeps_as_digests() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
-    let (client, tokens) = connect(db, &["watchlist_items", "runs"]).await;
+    let (client, tokens) = connect(db, &["git_items", "agent_task_runs"]).await;
 
     // Each kind of token starts in its own way, which isn't how a token of `tokens` starts.
     assert!(tokens.access_token.starts_with("m8r_access_"));
@@ -223,7 +231,7 @@ async fn a_code_gives_tokens_that_m8r_keeps_as_digests() {
     assert_eq!(tokens.expires_in, ACCESS_LIFETIME.num_seconds());
     assert_eq!(tokens.expires_in, 3600);
     // As OAuth writes a scope.
-    assert_eq!(tokens.scope, "watchlist_items runs");
+    assert_eq!(tokens.scope, "git_items agent_task_runs");
 
     let connection = only(db).await;
     assert!(connection.is_open());
@@ -427,11 +435,11 @@ async fn a_code_expires_in_a_minute() {
 async fn an_access_token_works_for_an_hour_at_the_address_it_was_approved_for() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
-    let (_, tokens) = connect(db, &["repos", "runs"]).await;
+    let (_, tokens) = connect(db, &["repos", "agent_task_runs"]).await;
     let of = |token: String| async move { Model::of_access(db, RESOURCE, &token).await.unwrap() };
 
     let connection = of(tokens.access_token.clone()).await.unwrap();
-    assert_eq!(connection.scope, "repos,runs");
+    assert_eq!(connection.scope, "repos,agent_task_runs");
     // The use is written down.
     let used = only(db).await.last_used_at.unwrap();
     assert!(Utc::now() - used.to_utc() < Duration::seconds(10));
@@ -477,7 +485,7 @@ async fn an_access_token_works_for_an_hour_at_the_address_it_was_approved_for() 
 async fn a_refresh_token_gives_the_next_pair_and_is_then_used_up() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
-    let (client, first) = connect(db, &["watchlist_items", "repos"]).await;
+    let (client, first) = connect(db, &["git_items", "repos"]).await;
     // The connection has a day left when its client comes back.
     let mut row = only(db).await.into_active_model();
     row.refresh_expires_at = Set(Some((Utc::now() + Duration::days(1)).into()));
@@ -492,7 +500,7 @@ async fn a_refresh_token_gives_the_next_pair_and_is_then_used_up() {
     };
     let second = Model::refresh(db, RESOURCE, SECRET, &request).await;
     let second = second.unwrap().unwrap();
-    assert_eq!(second.scope, "watchlist_items repos");
+    assert_eq!(second.scope, "git_items repos");
     assert_eq!(second.expires_in, 3600);
     assert_ne!(second.access_token, first.access_token);
     assert_ne!(second.refresh_token, first.refresh_token);
@@ -651,7 +659,7 @@ async fn a_refresh_token_needs_its_own_client_scope_and_resource() {
         (
             "invalid_scope",
             Refresh {
-                scope: Some("repos runs"),
+                scope: Some("repos agent_task_runs"),
                 ..good()
             },
         ),
@@ -659,14 +667,14 @@ async fn a_refresh_token_needs_its_own_client_scope_and_resource() {
         (
             "invalid_scope",
             Refresh {
-                scope: Some("tasks"),
+                scope: Some("agent_tasks"),
                 ..good()
             },
         ),
         (
             "invalid_scope",
             Refresh {
-                scope: Some("repos tasks"),
+                scope: Some("repos agent_tasks"),
                 ..good()
             },
         ),
@@ -680,7 +688,7 @@ async fn a_refresh_token_needs_its_own_client_scope_and_resource() {
         (
             "invalid_scope",
             Refresh {
-                scope: Some("watchlist_items"),
+                scope: Some("git_items"),
                 ..good()
             },
         ),
@@ -739,11 +747,11 @@ async fn a_connection_ends_when_its_client_stays_away_or_the_owner_revokes_it() 
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     let (client, tokens) = connect(db, &["repos"]).await;
-    let (_, kept) = connect(db, &["runs"]).await;
+    let (_, kept) = connect(db, &["agent_task_runs"]).await;
     let stale = Model::list(db).await.unwrap();
     assert_eq!(stale.len(), 2);
     // The newest first.
-    assert_eq!(stale[0].0.scope, "runs");
+    assert_eq!(stale[0].0.scope, "agent_task_runs");
     let stale = stale[1].0.clone();
 
     // Ninety days with no refresh.
@@ -752,7 +760,7 @@ async fn a_connection_ends_when_its_client_stays_away_or_the_owner_revokes_it() 
     row.update(db).await.unwrap();
     let answer = Model::refresh(db, RESOURCE, SECRET, &refresh(&tokens.refresh_token)).await;
     assert_eq!(error(answer), "invalid_grant");
-    assert_eq!(only(db).await.scope, "runs");
+    assert_eq!(only(db).await.scope, "agent_task_runs");
 
     // The owner revokes the other one: its tokens stop at once.
     let id = only(db).await.id;

@@ -7,7 +7,7 @@ use std::{
 use loco_rs::{app::AppContext, boot::run_task, prelude::*, task};
 use m8r::{
     app::App,
-    models::{self, runs::Status},
+    models::{self, agent_task_runs::Status},
     tasks::output::follow,
 };
 use serial_test::serial;
@@ -65,8 +65,8 @@ async fn what_a_run_prints_can_be_read_while_the_run_is_in_progress() {
     let sandbox = Sandbox::new("output-follow");
     sandbox.tool("slow", SLOW);
     let ctx = sandbox.context(&boot.app_context, "slow");
-    let params = models::tasks::Params {
-        command: "slow".to_string(),
+    let params = models::agent_tasks::Params {
+        agent_id: support::agent_that_runs(&ctx.db, "slow").await.id,
         ..support::task_params(&sandbox.repo(), "")
     };
     let run = queue_one(&ctx.db, &support::task(&ctx, &params).await).await;

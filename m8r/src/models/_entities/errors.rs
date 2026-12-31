@@ -15,23 +15,23 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub message: String,
     pub cleared_at: Option<DateTimeWithTimeZone>,
-    pub run_id: Option<i64>,
+    pub agent_task_run_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
-        belongs_to = "super::runs::Entity",
-        from = "Column::RunId",
-        to = "super::runs::Column::Id",
+        belongs_to = "super::agent_task_runs::Entity",
+        from = "Column::AgentTaskRunId",
+        to = "super::agent_task_runs::Column::Id",
         on_update = "NoAction",
         on_delete = "SetNull"
     )]
-    Runs,
+    AgentTaskRuns,
 }
 
-impl Related<super::runs::Entity> for Entity {
+impl Related<super::agent_task_runs::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Runs.def()
+        Relation::AgentTaskRuns.def()
     }
 }

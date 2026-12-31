@@ -18,7 +18,7 @@
 //!   nothing else.
 //!
 //! What they can use is the same for a page and for the API. A path is part of a resource:
-//! `/tasks` and `/api/tasks` are both `tasks`. A scope names the resources that it covers.
+//! `/agent_tasks` and `/api/agent_tasks` are both `agent_tasks`. A scope names the resources that it covers.
 //!
 //! A browser sends a session's cookie with every request to m8r, whichever site's page makes
 //! the request. So on a session, a request that changes something must come from one of
@@ -97,7 +97,7 @@ use url::Url;
 
 use crate::{
     controllers::{oauth, passkeys},
-    models::{connections, runs, sessions, sign_in_codes, tokens},
+    models::{agent_session_turns, agent_task_runs, connections, sessions, sign_in_codes, tokens},
     settings::Settings,
     views,
 };
@@ -126,8 +126,9 @@ pub const SHARE_LIMIT: Duration = Duration::from_secs(72 * 60 * 60);
 /// name.
 const SESSION: &str = "session";
 
-/// A run can keep the watchlist. The guard also lets it publish artifacts.
-const RUN_SCOPE: &str = "watchlist_items";
+/// A run can keep the git items, and so can a session's turn. The guard also lets them
+/// publish artifacts.
+const RUN_SCOPE: &str = "git_items";
 
 /// Where the brand's files are served, from `assets/static/brand`. They're for anyone.
 const BRAND: &str = "/static/brand/";
@@ -137,12 +138,15 @@ const BRAND: &str = "/static/brand/";
 #[derive(Clone)]
 pub enum Caller {
     /// Someone who covers a scope (see `tokens::covers`): the holder of a session, called
-    /// `session`, or of a token, called by the token's name, or `run <id>` for a run's own.
+    /// `session`, or of a token, called by the token's name, or `run <id>` for a run's own
+    /// and `turn <id>` for the one of a turn of an agent's session.
     Holder {
         name: String,
         scope: String,
         /// Only a verified run token carries this, regardless of a token's name.
         run_id: Option<i64>,
+        /// Whether a run's agent or a turn's asks: only a verified token of one says so.
+        agent: bool,
     },
     /// A guest can read one run. Its HTML artifacts use the same token and expiry.
     Guest { run_id: i64, token: String },
@@ -280,7 +284,7 @@ pub fn share_link(ctx: &AppContext, run_id: i64, seconds: u64) -> Result<(String
     let until = DateTime::<Utc>::from_timestamp(share.expires.into(), 0).unwrap_or_default();
     let url = Settings::from_context(ctx)?.url;
     let link = format!(
-        "{}/runs/{run_id}?{TOKEN}={token}",
+        "{}/agent_task_runs/{run_id}?{TOKEN}={token}",
         url.trim_end_matches('/')
     );
     Ok((link, until))
@@ -450,9 +454,23 @@ pub fn sign_in_page(status: StatusCode, why: &str) -> Response {
 /// # Errors
 /// When the JWT settings are missing, or the secret isn't base64.
 pub fn run_token(ctx: &AppContext, run_id: i64, seconds: u64) -> Result<String> {
+    agent_token(ctx, "run", run_id, seconds)
+}
+
+/// Make the token that lets the agent of turn `turn_id` of a session use the API. It works
+/// while the agent answers, and for `seconds` at most.
+///
+/// # Errors
+/// When the JWT settings are missing, or the secret isn't base64.
+pub fn turn_token(ctx: &AppContext, turn_id: i64, seconds: u64) -> Result<String> {
+    agent_token(ctx, "turn", turn_id, seconds)
+}
+
+/// A token for an agent that m8r started: `what` it's for, a run or a turn, and which one.
+fn agent_token(ctx: &AppContext, what: &str, id: i64, seconds: u64) -> Result<String> {
     let mut claims = Map::new();
-    claims.insert("use".to_string(), json!("run"));
-    claims.insert("run".to_string(), json!(run_id));
+    claims.insert("use".to_string(), json!(what));
+    claims.insert(what.to_string(), json!(id));
     JWT::new(&ctx.config.get_jwt_config()?.secret)
         .generate_token(seconds, hash::random_string(20), claims)
         .map_err(|err| Error::string(&err.to_string()))
@@ -655,9 +673,11 @@ async fn guard(State(ctx): State<AppContext>, request: Request, next: Next) -> R
     let covered = match &caller {
         // The MCP endpoint's tools look at the scope themselves.
         Caller::Holder { .. } if mcp => true,
-        Caller::Holder {
-            run_id: Some(_), ..
-        } if parts.method == Method::POST && path == "/api/artifacts" => true,
+        Caller::Holder { agent: true, .. }
+            if parts.method == Method::POST && path == "/api/artifacts" =>
+        {
+            true
+        }
         Caller::Holder { scope, .. } => {
             resource(&path).is_none_or(|resource| tokens::covers(scope, resource))
         }
@@ -721,17 +741,16 @@ fn resource(path: &str) -> Option<&str> {
         "static" => None,
         "api" => Some(rest.split('/').next().unwrap_or_default()),
         "" => Some("dashboards"),
-        "watchlist" => Some("watchlist_items"),
         page => Some(page),
     }
 }
 
 /// A share link opens the run, its HTML artifacts and the run's output stream.
 fn shared_run(path: &str) -> Option<i64> {
-    if let Some(run) = path.strip_prefix("/api/runs/") {
+    if let Some(run) = path.strip_prefix("/api/agent_task_runs/") {
         return run.strip_suffix("/output").unwrap_or(run).parse().ok();
     }
-    let run = path.strip_prefix("/runs/")?;
+    let run = path.strip_prefix("/agent_task_runs/")?;
     if let Some((run, artifact)) = run.split_once("/artifacts/") {
         artifact.parse::<i64>().ok()?;
         return run.parse().ok();
@@ -844,6 +863,7 @@ async fn entry(ctx: &AppContext, parts: &Parts, json: bool) -> std::result::Resu
         name: SESSION.to_string(),
         scope: tokens::ALL.to_string(),
         run_id: None,
+        agent: false,
     };
     Ok(Entry {
         caller,
@@ -862,11 +882,12 @@ async fn with_token(
         let why = "Send a token: \"Authorization: Bearer <token>\".";
         return Err(Refusal::unknown(why));
     };
-    let holder = |name: String, scope: &str, run_id| {
+    let holder = |name: String, scope: &str, run_id: Option<i64>, agent: bool| {
         let caller = Caller::Holder {
             name,
             scope: scope.to_string(),
             run_id,
+            agent,
         };
         Entry {
             caller,
@@ -888,7 +909,7 @@ async fn with_token(
                 Refusal::unknown("That token isn't m8r's, or it expired, or its connection ended.")
             })?;
         let name = format!("connection {}", connection.id);
-        return Ok(holder(name, &connection.scope, None));
+        return Ok(holder(name, &connection.scope, None, false));
     }
 
     if token.starts_with(tokens::PREFIX) {
@@ -896,10 +917,11 @@ async fn with_token(
             .await
             .map_err(Refusal::failed_token)?
             .ok_or_else(|| Refusal::unknown("That token isn't m8r's, or it was revoked."))?;
-        return Ok(holder(row.name, &row.scope, None));
+        return Ok(holder(row.name, &row.scope, None, false));
     }
 
-    // A run's own token: a JWT that names the run.
+    // The token of an agent that m8r started: a JWT that names its run, or its turn of a
+    // session.
     let secret = &ctx
         .config
         .get_jwt_config()
@@ -908,18 +930,35 @@ async fn with_token(
     let claims = JWT::new(secret)
         .validate(token)
         .ok()
-        .map(|data| data.claims);
-    let run_id = claims
-        .filter(|claims| claims.claims.get("use").and_then(Value::as_str) == Some("run"))
-        .and_then(|claims| claims.claims.get("run").and_then(Value::as_i64))
-        .ok_or_else(|| Refusal::unknown("That token isn't m8r's, or it expired."))?;
-    let running = runs::Model::is_running(&ctx.db, run_id)
+        .map(|data| data.claims.claims);
+    let named = |what: &str| {
+        let claims = claims.as_ref()?;
+        let is = claims.get("use").and_then(Value::as_str) == Some(what);
+        claims.get(what).and_then(Value::as_i64).filter(|_| is)
+    };
+    if let Some(turn_id) = named("turn") {
+        let answering = agent_session_turns::Model::is_running(&ctx.db, turn_id)
+            .await
+            .map_err(Refusal::failed_token)?;
+        if !answering {
+            return Err(Refusal::unknown("That turn is over, and so is its token."));
+        }
+        return Ok(holder(format!("turn {turn_id}"), RUN_SCOPE, None, true));
+    }
+    let run_id =
+        named("run").ok_or_else(|| Refusal::unknown("That token isn't m8r's, or it expired."))?;
+    let running = agent_task_runs::Model::is_running(&ctx.db, run_id)
         .await
         .map_err(Refusal::failed_token)?;
     if !running {
         return Err(Refusal::unknown("That run is over, and so is its token."));
     }
-    Ok(holder(format!("run {run_id}"), RUN_SCOPE, Some(run_id)))
+    Ok(holder(
+        format!("run {run_id}"),
+        RUN_SCOPE,
+        Some(run_id),
+        true,
+    ))
 }
 
 /// The token of an `Authorization: Bearer <token>` header.

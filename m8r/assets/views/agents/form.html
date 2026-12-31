@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{% if is_new %}New agent{% else %}{{ form.name }}{% endif %} · m8r{% endblock title %}
+{% block content %}
+<h1>{% if is_new %}New agent{% else %}{{ form.name }}{% endif %}</h1>
+{% if not is_new %}
+{# A session starts with the agent as it's saved, whatever the form holds now. #}
+{% include "agent_sessions/start.html" %}
+<p><a href="/agents/{{ id }}/sessions">Sessions</a></p>
+{% endif %}
+{% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
+<form method="post" action="{% if is_new %}/agents{% else %}/agents/{{ id }}{% endif %}">
+  <label for="name">Name <small>what you call the agent</small></label>
+  <input type="text" id="name" name="name" value="{{ form.name }}" placeholder="claude opus high" required>
+
+  <label for="tool">Tool <small>the program that the agent is. The dotfiles repo's
+    <code>m8r.toml</code> names the ones that it brings.</small></label>
+  <select id="tool" name="tool" required>
+    {% for tool in tools %}
+    <option value="{{ tool }}"{% if form.tool == tool %} selected{% endif %}>{{ tool }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="model">Model <small>as the tool names it, such as <code>opus</code> for
+    <code>claude</code>. Blank: the tool's own choice.</small></label>
+  <input type="text" id="model" name="model" class="mono" value="{{ form.model }}">
+
+  <label for="effort">Effort <small>how hard the model thinks. A tool may not know each of
+    these. Blank: the tool's own choice.</small></label>
+  <select id="effort" name="effort">
+    <option value=""{% if not form.effort %} selected{% endif %}>the tool's own</option>
+    {% for effort in efforts %}
+    <option value="{{ effort }}"{% if form.effort == effort %} selected{% endif %}>{{ effort }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="default">Default <small>the agent that the box on the home page starts, and
+    that a new task gets. One agent is the default: check this to make it this one.</small></label>
+  <input type="checkbox" id="default" name="default" value="true"{% if form.default %} checked{% endif %}>
+
+  <label for="prompt">Prompt <small>a template for what the agent gets first: before its
+    task's prompt in a run, and before what you type in a session.</small></label>
+  <textarea id="prompt" name="prompt" rows="8">{{ form.prompt }}</textarea>
+  <table class="variables">
+    {% for variable in variables %}
+    <tr><td class="nowrap"><code>{{ variable.name }}</code></td><td>{{ variable.meaning }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <p><button class="primary">Save</button> <a href="/agents">Back</a></p>
+</form>
+{% if not is_new %}
+<form method="post" action="/agents/{{ id }}/remove"
+      onsubmit="return confirm('Remove this agent and all its sessions?')">
+  <button class="danger">Remove</button> <small>the agent goes, and its sessions with it. An
+    agent that a task has stays.</small>
+</form>
+{% endif %}
+
+<h2>Command</h2>
+<p class="muted">The line that m8r starts the agent with, through the login shell of the
+  account that m8r runs as. Its prompt comes on stdin. Save to see your changes here.</p>
+<pre>{{ line }}</pre>
+
+<h2>Compiled</h2>
+<p class="muted">The prompt as a session would get it now, with no repo. A run gets it for a
+  run, and then its task's prompt. Save to see your changes here.</p>
+{% if not compiles %}
+<div class="problem"><pre>{{ compiled }}</pre></div>
+{% else %}
+<pre>{{ compiled }}</pre>
+{% endif %}
+{% endblock content %}

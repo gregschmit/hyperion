@@ -6,7 +6,7 @@ use std::fs;
 use loco_rs::{boot::run_task, prelude::*};
 use m8r::{
     app::App,
-    models::{errors, runs},
+    models::{agent_task_runs, errors},
     settings::Settings,
 };
 use serde_json::json;
@@ -40,7 +40,7 @@ async fn managed(boot: &AppContext, name: &str, update: &str) -> (Sandbox, AppCo
 }
 
 /// A run that waits. Its command prints what the dotfiles' commands have written by then.
-async fn waiting(sandbox: &Sandbox, db: &DatabaseConnection, name: &str) -> runs::Model {
+async fn waiting(sandbox: &Sandbox, db: &DatabaseConnection, name: &str) -> agent_task_runs::Model {
     let log = sandbox.path("marks/log");
     let command = format!("cat > /dev/null; cat {}", log.display());
     queue(db, name, &sandbox.repo().to_string_lossy(), &command).await
@@ -66,13 +66,13 @@ async fn a_tick_sets_the_account_up_and_updates_before_the_runs_start() {
     // A run waits: the tick runs the update first, and the run sees what it did.
     let run = waiting(&sandbox, db, "triage").await;
     tick(&ctx).await;
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(run.output, "install\nupdate\n");
     // And again before the next run, each time: the command says whether it's due.
     let run = waiting(&sandbox, db, "review").await;
     tick(&ctx).await;
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(run.output, "install\nupdate\nupdate\n");
     assert_eq!(open(db).await, []);
 
@@ -81,7 +81,7 @@ async fn a_tick_sets_the_account_up_and_updates_before_the_runs_start() {
     fs::remove_file(sandbox.path("git/dotfiles/.git/m8r-installed")).unwrap();
     let run = waiting(&sandbox, db, "audit").await;
     tick(&unmanaged).await;
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(run.output, "install\nupdate\nupdate\n");
 }
 
@@ -104,14 +104,17 @@ async fn a_tick_runs_nothing_of_the_dotfiles_while_a_run_is_in_progress() {
     assert!(!sandbox.path("git/dotfiles").exists());
     assert_eq!(read(&sandbox, "marks/log"), "");
     assert_eq!(
-        runs::Model::find(db, run.id).await.unwrap().status,
+        agent_task_runs::Model::find(db, run.id)
+            .await
+            .unwrap()
+            .status,
         "queued"
     );
     drop(other);
 
     // With no run in progress, the tick does all of it in its order.
     tick(&ctx).await;
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(run.output, "install\nupdate\n");
 }
@@ -126,7 +129,7 @@ async fn the_runs_start_all_the_same_after_an_update_that_fails() {
     let run = waiting(&sandbox, db, "triage").await;
 
     tick(&ctx).await;
-    let run = runs::Model::find(db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.error);
     assert_eq!(run.output, "install\nupdate\n");
     assert_eq!(

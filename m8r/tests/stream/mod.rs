@@ -1,8 +1,11 @@
-//! What a run's command prints, as m8r reads it: text, or Claude Code's stream.
+//! What an agent prints, as m8r reads it: text, or the stream of a tool that m8r knows.
 
 use std::fs;
 
-use m8r::stream::{Printed, Reader, Step, Stream};
+use m8r::{
+    models::agents::Tool,
+    stream::{Printed, Reader, Step, Stream},
+};
 
 use crate::support::Sandbox;
 
@@ -151,7 +154,7 @@ fn a_stream_in_pieces_reads_as_the_whole_one_does() {
 fn a_reader_has_what_the_agent_is_writing_as_it_writes_it() {
     let said = |text: &str| Step::Said(text.to_string());
     let lines: Vec<&str> = PARTS.lines().collect();
-    let mut reader = Reader::default();
+    let mut reader = Reader::new(Tool::Claude, false);
     // What it thinks is no step, and nor is the start of a text.
     for line in &lines[1..8] {
         reader.take(line);
@@ -187,7 +190,7 @@ fn a_reader_has_what_the_agent_is_writing_as_it_writes_it() {
     // A text has no step until it has a word: its blank start is part of that step. One
     // with no word at all makes none.
     let start = lines[7];
-    let mut reader = Reader::default();
+    let mut reader = Reader::new(Tool::Claude, false);
     for line in [start, &piece("\n\n"), &piece("  ")] {
         reader.take(line);
     }
@@ -202,7 +205,7 @@ fn a_reader_has_what_the_agent_is_writing_as_it_writes_it() {
 
     // The end of a long file starts in the middle of a text: the pieces from there on are a
     // step, until the whole of the text takes their place.
-    let mut reader = Reader::new(true);
+    let mut reader = Reader::new(Tool::Claude, true);
     reader.take(&piece("good**."));
     assert_eq!(reader.stream().steps, [said("good**.")]);
     assert!(reader.stream().earlier);
@@ -215,8 +218,10 @@ fn what_is_not_a_stream_is_text() {
     for printed in [
         "# Review\n\nLooks good.",
         "",
-        // JSON, and not Claude Code's.
-        "{\"type\":\"thread.started\"}\n{\"type\":\"turn.started\"}",
+        // JSON, and no line that starts a stream of a tool's.
+        "{\"type\":\"turn.started\"}\n{\"type\":\"thread.started\"}",
+        "{\"event\":\"step_update\"}",
+        "{\"sessionID\":7,\"type\":\"text\"}",
         "{\"level\":\"info\"}",
     ] {
         assert_eq!(
@@ -246,8 +251,8 @@ fn a_tools_input_cannot_break_out_of_its_line() {
     );
     // A name is a name, and no markdown of its own.
     assert_eq!(
-        tool("mcp__m8r__add_watchlist_item*[x](y)", serde_json::json!({})),
-        "- **mcp__m8r__add_watchlist_itemxy**"
+        tool("mcp__m8r__add_git_item*[x](y)", serde_json::json!({})),
+        "- **mcp__m8r__add_git_itemxy**"
     );
     // A long input is cut, and one that isn't a list of fields shows as it is.
     let long = tool(
@@ -319,4 +324,164 @@ fn a_long_file_is_read_from_its_end() {
         &end[..40]
     );
     assert!(end.ends_with("line 699999\n"));
+}
+
+/// What `codex exec --json` prints for the same work: an item when it starts and when it's
+/// done, and what the agent says only whole.
+const CODEX: &str = r#"{"type":"thread.started","thread_id":"t-1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Let me look."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/sh -lc 'git log -1'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/sh -lc 'git log -1'","aggregated_output":"abc Fix it","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"src/a.rs","kind":"update"},{"path":"b.md","kind":"add"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"m8r","tool":"list_git_items","arguments":{"repo":"o/r"}}}
+{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"m8r","tool":"list_git_items","arguments":{"repo":"o/r"}}}
+{"type":"item.completed","item":{"id":"item_4","type":"web_search","query":"sqlite rename"}}
+{"type":"item.started","item":{"id":"item_5","type":"agent_message","text":""}}
+{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"The last commit is **abc**."}}
+{"type":"turn.completed","usage":{"input_tokens":1}}
+"#;
+
+/// What `agy --output-format stream-json` prints: each step by its count, a text in pieces.
+const AGY: &str = r#"{"event":"init","conversation_id":"c-1","model":"pro"}
+{"event":"step_update","step_update":{"step_index":0,"state":"IN_PROGRESS","step_type":"agent_response","text_delta":"I'll look "}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"agent_response","text_delta":"first."}}
+{"event":"step_update","step_update":{"step_index":1,"state":"IN_PROGRESS","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"command":"git log -1"}}}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"command":"git log -1"}}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"IN_PROGRESS","step_type":"agent_response","text_delta":"The last commit "}}
+{"event":"step_update","step_update":{"step_index":2,"state":"IN_PROGRESS","step_type":"agent_response","text_delta":"is **abc**."}}
+{"event":"result","result":{"response":"The last commit is **abc**.\n"}}
+"#;
+
+/// What `opencode run --format json` prints, by its documentation: each line names the
+/// talk, and a text comes whole.
+const OPENCODE: &str = r#"{"type":"step_start","timestamp":1,"sessionID":"ses_1","part":{"type":"step-start"}}
+{"type":"tool_use","timestamp":2,"sessionID":"ses_1","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"git log -1"},"output":"abc Fix it"}}}
+{"type":"text","timestamp":3,"sessionID":"ses_1","part":{"type":"text","text":"The last commit is **abc**."}}
+{"type":"step_finish","timestamp":4,"sessionID":"ses_1","part":{"type":"step-finish"}}
+"#;
+
+#[test]
+fn each_tools_stream_reads_as_its_steps_and_its_answer() {
+    let answer = "The last commit is **abc**.";
+    let said = Step::Said(answer.to_string());
+
+    // Codex: a thing that starts and ends is one step, and what it thought is none.
+    let codex = stream(CODEX);
+    assert_eq!(
+        codex.steps,
+        [
+            used("shell", "/bin/sh -lc 'git log -1'"),
+            used("edit", "src/a.rs b.md"),
+            used("m8r.list_git_items", "repo: o/r"),
+            used("web_search", "sqlite rename"),
+            said.clone(),
+        ]
+    );
+    assert_eq!(codex.result.as_deref(), Some(answer));
+    assert!(codex.markdown().ends_with(&format!("\n\n{answer}")));
+    assert_eq!(codex.report(), answer);
+
+    let agy = stream(AGY);
+    assert_eq!(
+        agy.steps,
+        [
+            Step::Said("I'll look first.".to_string()),
+            used("run_command", "command: git log -1"),
+            said.clone(),
+        ]
+    );
+    assert_eq!(agy.result.as_deref(), Some(answer));
+
+    let opencode = stream(OPENCODE);
+    assert_eq!(opencode.steps, [used("bash", "command: git log -1"), said]);
+    assert_eq!(opencode.result.as_deref(), Some(answer));
+    assert_eq!(opencode.report(), answer);
+}
+
+#[test]
+fn a_reader_has_what_agy_is_writing_and_what_a_tool_says_when_it_fails() {
+    let lines: Vec<&str> = AGY.lines().collect();
+    let mut reader = Reader::new(Tool::Agy, false);
+    reader.take(lines[1]);
+    assert_eq!(
+        reader.stream().steps,
+        [Step::Said("I'll look ".to_string())]
+    );
+    assert_eq!(reader.writing(), Some(0));
+    // The step is done, so the agent writes it no more.
+    reader.take(lines[2]);
+    assert_eq!(reader.writing(), None);
+    for line in &lines[3..6] {
+        reader.take(line);
+    }
+    assert_eq!(reader.stream().steps.len(), 3);
+    assert_eq!(reader.writing(), Some(2));
+    assert_eq!(reader.stream().result, None);
+
+    // A tool that fails says why in its stream, and that's a step.
+    let failed = |tool: Tool, lines: &[&str]| {
+        let mut reader = Reader::new(tool, false);
+        for line in lines {
+            reader.take(line);
+        }
+        reader.stream().steps.clone()
+    };
+    let why = |text: &str| [Step::Said(text.to_string())];
+    assert_eq!(
+        failed(
+            Tool::Codex,
+            &[r#"{"type":"turn.failed","error":{"message":"The model is overloaded."}}"#]
+        ),
+        why("The model is overloaded.")
+    );
+    assert_eq!(
+        failed(
+            Tool::Codex,
+            &[r#"{"type":"error","message":"The stream broke."}"#]
+        ),
+        why("The stream broke.")
+    );
+    assert_eq!(
+        failed(
+            Tool::Opencode,
+            &[
+                r#"{"type":"error","sessionID":"ses_1","error":{"name":"APIError","data":{"message":"No credit."}}}"#
+            ]
+        ),
+        why("No credit.")
+    );
+    // A line that isn't JSON, or that says nothing of these, is no step.
+    assert_eq!(
+        failed(Tool::Codex, &["plain", "{}", r#"{"type":"turn.started"}"#]),
+        []
+    );
+}
+
+#[test]
+fn a_streams_first_line_says_the_tools_name_for_the_talk() {
+    let sandbox = Sandbox::new("stream-talk");
+    let file = sandbox.path("turn.out");
+    assert_eq!(m8r::stream::conversation(&file), None);
+    for (printed, name) in [
+        (STREAM, Some("s1")),
+        (CODEX, Some("t-1")),
+        (AGY, Some("c-1")),
+        (OPENCODE, Some("ses_1")),
+        // The first line only: a tool says the name before anything else.
+        (
+            "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s2\"}",
+            Some("s2"),
+        ),
+        ("{\"type\":\"thread.started\",\"thread_id\":\"\"}\n", None),
+        ("plain text\n", None),
+        ("", None),
+    ] {
+        fs::write(&file, printed).unwrap();
+        assert_eq!(
+            m8r::stream::conversation(&file).as_deref(),
+            name,
+            "{printed}"
+        );
+    }
 }

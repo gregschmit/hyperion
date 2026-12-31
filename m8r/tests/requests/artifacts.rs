@@ -5,8 +5,9 @@ use m8r::{
     app::App,
     initializers::access,
     models::{
+        agent_task_runs,
         artifacts::{Model, Owner},
-        dashboards, runs,
+        dashboards,
     },
 };
 use serde_json::{json, Value};
@@ -26,16 +27,16 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
         let res = post().json(&html).await;
         assert_eq!(res.status_code(), 200, "{}", res.text());
         let saved: Value = res.json();
-        assert_eq!(saved["run_id"], run.id);
+        assert_eq!(saved["agent_task_run_id"], run.id);
         assert!(saved["dashboard_id"].is_null());
-        let path = format!("/runs/{}/artifacts/{}", run.id, saved["id"]);
-        let other = json!({"name":"Plan", "html":"x", "run_id": run.id + 1});
+        let path = format!("/agent_task_runs/{}/artifacts/{}", run.id, saved["id"]);
+        let other = json!({"name":"Plan", "html":"x", "agent_task_run_id": run.id + 1});
         assert!(post().json(&other).await.status_code().is_client_error());
         let report = json!({"name": "Plan", "dashboard": "Daily", "url": "https://example.org/"});
         let saved: Value = post().json(&report).await.json();
-        assert!(saved["run_id"].is_null());
+        assert!(saved["agent_task_run_id"].is_null());
         assert_eq!(saved["dashboard_id"], 1);
-        for path in ["/", "/runs/1", "/dashboards/1", &path] {
+        for path in ["/", "/agent_task_runs/1", "/dashboards/1", &path] {
             assert_eq!(
                 request
                     .get(path)
@@ -46,9 +47,9 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
             );
         }
 
-        let reader = token(&ctx, "reader", "runs").await;
+        let reader = token(&ctx, "reader", "agent_task_runs").await;
         let page = request
-            .get("/runs/1")
+            .get("/agent_task_runs/1")
             .authorization_bearer(&reader)
             .await
             .text();
@@ -62,9 +63,9 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
                 .status_code(),
             404
         );
-        let full = token(&ctx, "owner", "runs,artifacts").await;
+        let full = token(&ctx, "owner", "agent_task_runs,artifacts").await;
         let page = request
-            .get("/runs/1")
+            .get("/agent_task_runs/1")
             .authorization_bearer(&full)
             .await
             .text();
@@ -79,7 +80,12 @@ async fn a_run_publishes_only_for_itself_and_dashboards() {
         );
         let finished = run
             .into_active_model()
-            .finished(&ctx.db, runs::Status::Done, String::new(), String::new())
+            .finished(
+                &ctx.db,
+                agent_task_runs::Status::Done,
+                String::new(),
+                String::new(),
+            )
             .await
             .unwrap();
         assert_eq!(post().json(&html).await.status_code(), 401);
@@ -104,9 +110,9 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
         let other = start(&ctx.db, other, "").await;
 
         // Copy the link from Share before the agent has published anything.
-        let full = token(&ctx, "owner", "runs,artifacts").await;
+        let full = token(&ctx, "owner", "agent_task_runs,artifacts").await;
         let page = request
-            .get("/runs/1")
+            .get("/agent_task_runs/1")
             .authorization_bearer(&full)
             .await
             .text();
@@ -123,7 +129,7 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
         };
         let design = json!({"name": "Design", "html": "<p>Diagram</p>"});
         let saved = publish(run.id).json(&design).await.json::<Value>();
-        let path = format!("/runs/1/artifacts/{}", saved["id"]);
+        let path = format!("/agent_task_runs/1/artifacts/{}", saved["id"]);
         let hosted = json!({"name": "Demo", "url": "https://example.org/demo"});
         assert_eq!(publish(run.id).json(&hosted).await.status_code(), 200);
         let daily = json!({"dashboard": "Daily", "name": "Stats", "html": "Dashboard only"});
@@ -133,7 +139,7 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
         run.into_active_model()
             .finished(
                 &ctx.db,
-                runs::Status::Done,
+                agent_task_runs::Status::Done,
                 "Reviewed".into(),
                 String::new(),
             )
@@ -163,12 +169,12 @@ async fn a_share_link_includes_only_its_runs_artifacts_and_allows_no_changes() {
 
         // The same link cannot read another owner's content, even under this run's path.
         for id in [&second["id"], &board["id"]] {
-            let wrong = format!("/runs/1/artifacts/{id}?{query}");
+            let wrong = format!("/agent_task_runs/1/artifacts/{id}?{query}");
             assert_eq!(request.get(&wrong).await.status_code(), 404);
         }
         for wrong in [
             path.clone(),
-            format!("/runs/2/artifacts/{}?{query}", second["id"]),
+            format!("/agent_task_runs/2/artifacts/{}?{query}", second["id"]),
             format!("/dashboards/1/artifacts/{}?{query}", board["id"]),
             format!("{path}/remove?{query}"),
         ] {
@@ -204,7 +210,13 @@ async fn a_page_is_sandboxed_even_when_opened_directly() {
         assert!(!policy.contains("allow-scripts") && !policy.contains("allow-same-origin"));
         assert_eq!(res.header("referrer-policy"), "no-referrer");
         assert_eq!(res.header("cache-control"), "no-store");
-        assert_eq!(request.get("/runs/1/artifacts/1").await.status_code(), 404);
+        assert_eq!(
+            request
+                .get("/agent_task_runs/1/artifacts/1")
+                .await
+                .status_code(),
+            404
+        );
         assert_eq!(
             request
                 .post("/dashboards/2/artifacts/1/remove")
@@ -253,8 +265,7 @@ if "$M8R_ARTIFACT" 'Outside' report/; then exit 2; fi
 "#,
     );
     let ctx = sandbox.context(&boot.app_context, "publish");
-    let mut params = crate::support::task_params(&sandbox.repo(), "{{ m8r_prompt }}");
-    params.command = "publish".into();
+    let params = crate::support::task_params(&sandbox.repo(), "{{ m8r_prompt }}");
     let task = crate::support::task(&ctx, &params).await;
     let run = crate::support::queue_one(&ctx.db, &task).await;
     // Loco's command-line task, by its path: `task` alone is one of m8r's here.
@@ -265,7 +276,7 @@ if "$M8R_ARTIFACT" 'Outside' report/; then exit 2; fi
     )
     .await
     .unwrap();
-    let run = runs::Model::find(&ctx.db, run.id).await.unwrap();
+    let run = agent_task_runs::Model::find(&ctx.db, run.id).await.unwrap();
     assert_eq!(run.status, "done", "{}", run.output);
     let private = Owner::Run(run.id);
     let design = Model::list(&ctx.db, private).await.unwrap();

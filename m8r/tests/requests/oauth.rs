@@ -32,7 +32,7 @@ const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 /// What the MCP endpoint says to someone it doesn't know.
 const CHALLENGED: &str = "Bearer resource_metadata=\"http://localhost:5150/.well-known/\
-                          oauth-protected-resource/mcp\", scope=\"watchlist_items repos runs\"";
+                          oauth-protected-resource/mcp\", scope=\"git_items repos agent_task_runs\"";
 
 pub(super) fn keeps_cookies() -> loco_rs::testing::request::RequestConfig {
     RequestConfigBuilder::new().save_cookies(true).build()
@@ -215,7 +215,7 @@ async fn anyone_reads_where_and_how_a_client_signs_in() {
                 json!({
                     "resource": RESOURCE,
                     "authorization_servers": [ISSUER],
-                    "scopes_supported": ["watchlist_items", "repos", "runs"],
+                    "scopes_supported": ["git_items", "repos", "agent_task_runs"],
                     "bearer_methods_supported": ["header"],
                     "resource_name": "m8r",
                 }),
@@ -231,7 +231,7 @@ async fn anyone_reads_where_and_how_a_client_signs_in() {
                 "issuer": ISSUER,
                 "authorization_endpoint": "http://localhost:5150/oauth/authorize",
                 "token_endpoint": "http://localhost:5150/oauth/token",
-                "scopes_supported": ["watchlist_items", "repos", "runs"],
+                "scopes_supported": ["git_items", "repos", "agent_task_runs"],
                 "response_types_supported": ["code"],
                 "response_modes_supported": ["query"],
                 "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -325,7 +325,7 @@ async fn the_mcp_endpoint_says_where_a_client_learns_to_sign_in() {
         let duet = token(&ctx, "duet", "repos").await;
         assert_eq!(tools(&request, &duet).await, ["list_repos"]);
         // The API has no OAuth, and says nothing of it.
-        let res = request.get("/api/runs").await;
+        let res = request.get("/api/agent_task_runs").await;
         assert_eq!(res.header("www-authenticate"), "Bearer");
     })
     .await;
@@ -429,9 +429,9 @@ async fn the_consent_page_says_who_asks_where_the_browser_goes_and_for_what() {
             assert!(page.contains(&checkbox), "{page}");
             assert!(page.contains(does), "{page}");
         }
-        // Of a run, a client reads what `get_run` gives: the three texts, by their names.
-        let runs = "Read the runs, each with its own prompt, its input (what its command got) \
-                    and its output (what its command printed).";
+        // Of a run, a client reads what `get_agent_task_run` gives: the three texts, by their names.
+        let runs = "Read the runs, each with its own prompt, its input (what its agent got) \
+                    and its output (what its agent printed).";
         assert!(page.contains(runs), "{page}");
         // The answer goes to the same address, so m8r checks the same request again.
         let action = format!(
@@ -458,14 +458,17 @@ async fn the_consent_page_says_who_asks_where_the_browser_goes_and_for_what() {
         );
 
         // Only what the client asked for, of what m8r has.
-        let narrow = authorize(&client_id, &[("scope", Some("runs offline_access"))]);
+        let narrow = authorize(
+            &client_id,
+            &[("scope", Some("agent_task_runs offline_access"))],
+        );
         let page = request.get(&narrow).await.text();
         assert!(
-            page.contains(r#"name="scope" value="runs" checked"#),
+            page.contains(r#"name="scope" value="agent_task_runs" checked"#),
             "{page}"
         );
         assert!(!page.contains(r#"value="repos""#), "{page}");
-        assert!(!page.contains(r#"value="watchlist_items""#), "{page}");
+        assert!(!page.contains(r#"value="git_items""#), "{page}");
         assert!(!page.contains(r#"value="offline_access""#), "{page}");
 
         // A client that gets its answer on this computer, as Claude Code does: any program
@@ -669,7 +672,7 @@ async fn a_request_that_is_wrong_in_another_way_is_the_owners_to_pass_on() {
             // A client says which resource its tokens are for.
             (vec![("resource", None)], "invalid_target"),
             // No scope that m8r has.
-            (vec![("scope", Some("tasks"))], "invalid_scope"),
+            (vec![("scope", Some("agent_tasks"))], "invalid_scope"),
             (vec![("scope", Some("all"))], "invalid_scope"),
             (
                 vec![("scope", Some("offline_access openid"))],
@@ -719,7 +722,7 @@ async fn the_owner_approves_and_the_client_gets_tokens_for_its_code() {
         assert_eq!(request.get(&address).await.status_code(), 200);
 
         // The owner clears `runs`.
-        let res = decide(&request, &address, "approve", &["watchlist_items", "repos"]).await;
+        let res = decide(&request, &address, "approve", &["git_items", "repos"]).await;
         assert_eq!(res.header("cache-control"), "no-store");
         let back = taken_back(&res);
         let keys: Vec<&str> = back.keys().map(String::as_str).collect();
@@ -781,7 +784,7 @@ async fn the_owner_approves_and_the_client_gets_tokens_for_its_code() {
         let tokens: Value = res.json();
         assert_eq!(tokens["token_type"], "Bearer");
         assert_eq!(tokens["expires_in"], 3600);
-        assert_eq!(tokens["scope"], "watchlist_items repos");
+        assert_eq!(tokens["scope"], "git_items repos");
         let access_token = tokens["access_token"].as_str().unwrap();
         assert!(access_token.starts_with("m8r_access_"));
         assert!(tokens["refresh_token"]
@@ -794,10 +797,10 @@ async fn the_owner_approves_and_the_client_gets_tokens_for_its_code() {
         assert_eq!(
             seen,
             [
-                "list_watchlist_items",
-                "add_watchlist_item",
-                "update_watchlist_item",
-                "remove_watchlist_item",
+                "list_git_items",
+                "add_git_item",
+                "update_git_item",
+                "remove_git_item",
                 "list_repos"
             ]
         );
@@ -823,7 +826,7 @@ async fn the_owner_approves_and_the_client_gets_tokens_for_its_code() {
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": { "name": "list_runs", "arguments": {} },
+            "params": { "name": "list_agent_task_runs", "arguments": {} },
         });
         let answer: Value = post(call).await.json();
         assert!(answer["error"]["message"]
@@ -836,7 +839,7 @@ async fn the_owner_approves_and_the_client_gets_tokens_for_its_code() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(connection.scope, "watchlist_items,repos");
+        assert_eq!(connection.scope, "git_items,repos");
         assert_eq!(connection.resource, RESOURCE);
         assert!(connection.last_used_at.is_some());
     })
@@ -946,7 +949,7 @@ async fn an_approval_with_no_scope_or_no_decision_is_asked_again() {
     signed_in(|request, ctx| async move {
         let site = site(&ctx).await;
         let client_id = site.serves_client("/client.json", "Example", &[REDIRECT_URI]);
-        let address = authorize(&client_id, &[("scope", Some("repos runs"))]);
+        let address = authorize(&client_id, &[("scope", Some("repos agent_task_runs"))]);
         assert_eq!(request.get(&address).await.status_code(), 200);
 
         let res = decide(&request, &address, "approve", &[]).await;
@@ -962,7 +965,7 @@ async fn an_approval_with_no_scope_or_no_decision_is_asked_again() {
             &request,
             &address,
             "approve",
-            &["watchlist_items", "tasks", "all"],
+            &["git_items", "agent_tasks", "all"],
         )
         .await;
         assert_eq!(res.status_code(), 200);
@@ -972,10 +975,16 @@ async fn an_approval_with_no_scope_or_no_decision_is_asked_again() {
         assert!(res.text().contains("Choose Approve or Deny."));
         assert_eq!(connection_count(&ctx).await, 0);
 
-        let res = decide(&request, &address, "approve", &["runs", "watchlist_items"]).await;
+        let res = decide(
+            &request,
+            &address,
+            "approve",
+            &["agent_task_runs", "git_items"],
+        )
+        .await;
         let back = taken_back(&res);
         let tokens: Value = exchange(&request, &client_id, &back["code"]).await.json();
-        assert_eq!(tokens["scope"], "runs");
+        assert_eq!(tokens["scope"], "agent_task_runs");
     })
     .await;
 }
@@ -1202,7 +1211,7 @@ async fn a_refresh_token_gets_the_next_tokens_and_a_used_one_ends_the_connection
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("refresh_token", refresh_token),
-                ("scope", "repos runs"),
+                ("scope", "repos agent_task_runs"),
             ])
             .await;
         assert_eq!(error(&res), "invalid_scope");
@@ -1212,7 +1221,7 @@ async fn a_refresh_token_gets_the_next_tokens_and_a_used_one_ends_the_connection
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("refresh_token", refresh_token),
-                ("scope", "repos tasks"),
+                ("scope", "repos agent_tasks"),
             ])
             .await;
         assert_eq!(error(&res), "invalid_scope");
@@ -1266,7 +1275,7 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         sign_in(&request, &ctx).await;
         request.add_header("sec-fetch-site", "same-origin");
         let site = site(&ctx).await;
-        let scopes = ["watchlist_items", "repos", "runs"];
+        let scopes = ["git_items", "repos", "agent_task_runs"];
         let connected = connect(&request, &site, "/client.json", &scopes).await;
         // From here on, no session: only the token says who asks.
         request.clear_cookies();
@@ -1277,10 +1286,10 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         // The API and the pages refuse it, though a token of m8r's own with that scope gets in.
         let only_mcp = "A connection's token works at the MCP endpoint only.";
         for path in [
-            "/api/watchlist_items",
+            "/api/git_items",
             "/api/repos",
-            "/api/runs",
-            "/api/tasks",
+            "/api/agent_task_runs",
+            "/api/agent_tasks",
             "/api/settings",
             // A terminal's WebSocket.
             "/api/terminals/abcd1234/socket",
@@ -1291,13 +1300,13 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
             assert_eq!(res.json::<Value>()["description"], only_mcp, "{path}");
         }
         let res = request
-            .post("/api/watchlist_items")
+            .post("/api/git_items")
             .authorization_bearer(access_token)
             .json(&json!({ "url": "https://github.com/o/r/issues/1" }))
             .await;
         assert_eq!(res.status_code(), 401);
         let res = request
-            .post("/api/tasks/1/run")
+            .post("/api/agent_tasks/1/run")
             .authorization_bearer(access_token)
             .json(&json!({ "prompt": "Review only." }))
             .await;
@@ -1312,9 +1321,9 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         assert_eq!(res.json::<Value>()["description"], only_mcp);
         for path in [
             "/",
-            "/runs",
-            "/watchlist",
-            "/tasks/1/run",
+            "/agents",
+            "/git_items",
+            "/agent_tasks/1/run",
             "/repos",
             "/terminals",
             "/terminals/abcd1234",
@@ -1333,8 +1342,8 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         }
         for path in [
             "/connections/1/revoke",
-            "/runs/1/remove",
-            "/tasks/1/run",
+            "/agent_task_runs/1/remove",
+            "/agent_tasks/1/run",
             "/terminals",
             "/terminals/abcd1234/close",
             "/terminals/clone",
@@ -1355,18 +1364,18 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         let res = list_tools(&request, &connected.refresh_token).await;
         assert_eq!(res.status_code(), 401);
         let res = request
-            .get("/api/runs")
+            .get("/api/agent_task_runs")
             .authorization_bearer(&connected.refresh_token)
             .await;
         assert_eq!(res.status_code(), 401);
         assert_eq!(connection_count(&ctx).await, 1);
 
         // A token of m8r's own opens the MCP endpoint, and the API.
-        let duet = token(&ctx, "duet", "watchlist_items,runs").await;
+        let duet = token(&ctx, "duet", "git_items,agent_task_runs").await;
         assert_eq!(tools(&request, &duet).await.len(), 6);
         assert_eq!(
             request
-                .get("/api/runs")
+                .get("/api/agent_task_runs")
                 .authorization_bearer(&duet)
                 .await
                 .status_code(),

@@ -9,9 +9,9 @@ use loco_rs::prelude::*;
 use m8r::{
     app::App,
     models::{
-        errors,
+        agent_task_runs, errors,
         repos::{self, Changes, Params},
-        runs, settings as record,
+        settings as record,
     },
 };
 use serial_test::serial;
@@ -232,7 +232,7 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
     // writes after it.
     sandbox.another_repo("old/project/.git");
     sandbox.another_repo("new/project/.git");
-    sandbox.tool("git", "sleep 1");
+    sandbox.tool("git", "touch \"$(dirname \"$0\")/../asked\"; sleep 1");
     keep_repos_in(db, &old).await.unwrap();
 
     // The repos dir changes while git answers. `project` is another directory then, which
@@ -279,10 +279,16 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
         url: Some(String::new()),
         ..Changes::default()
     };
-    let (repo, settings) = tokio::join!(
-        repos::Model::change(db, &shell, saved.id, again),
-        keep_repos_in(db, &old),
-    );
+    // The change looks at the repos dir before it asks git, so the save waits for git.
+    let asked = sandbox.path("asked");
+    std::fs::remove_file(&asked).unwrap();
+    let moved = async {
+        while !asked.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        keep_repos_in(db, &old).await
+    };
+    let (repo, settings) = tokio::join!(repos::Model::change(db, &shell, saved.id, again), moved,);
     assert_eq!(settings.unwrap().repos_dir, old.to_string_lossy());
     // A path that says its whole place is the same directory with any repos dir.
     let stays = saved.path.starts_with('/');
@@ -416,16 +422,19 @@ async fn a_repo_that_is_in_use_stays() {
     let refused = repo.clone().removed(db).await.unwrap();
     assert_eq!(
         refused.unwrap_err(),
-        "\"/clones/r\" is in use: by 1 watchlist items and 1 tasks. Take them off it first."
+        "\"/clones/r\" is in use: by 1 git items and 1 tasks. Take them off it first."
     );
     item.delete(db).await.unwrap();
     assert!(repo.clone().removed(db).await.unwrap().is_err());
 
-    // With nothing in it, it goes. Its runs stay in the history, with the clone's path.
-    task.delete(db).await.unwrap();
+    // With nothing in it, it goes: here the task runs in it no more. Its runs stay in the
+    // history, with the clone's path.
+    let own = m8r::models::agent_task_repos::Entity::delete_many()
+        .filter(m8r::models::agent_task_repos::Column::AgentTaskId.eq(task.id));
+    own.exec(db).await.unwrap();
     repo.removed(db).await.unwrap().unwrap();
     assert!(repos::Model::list(db).await.unwrap().is_empty());
-    let kept = runs::Model::find(db, run.id).await.unwrap();
+    let kept = agent_task_runs::Model::find(db, run.id).await.unwrap();
     assert_eq!((kept.repo.as_str(), kept.repo_id), ("/clones/r", None));
 }
 

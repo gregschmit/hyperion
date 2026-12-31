@@ -4,7 +4,10 @@ use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
 use crate::{
-    models::{repos, runs, settings as record, tasks, watchlist_items},
+    models::{
+        agent_session_turns, agent_sessions, agent_task_runs, agent_tasks, agents, git_items,
+        repos, settings as record,
+    },
     restart::Pending,
 };
 
@@ -35,7 +38,7 @@ pub fn settings(record: &record::Model, restart: Pending) -> Value {
 }
 
 #[must_use]
-pub fn watchlist_item((item, repo): &watchlist_items::Listed) -> Value {
+pub fn git_item((item, repo): &git_items::Listed) -> Value {
     json!({
         "id": item.id,
         "url": item.url,
@@ -53,7 +56,66 @@ pub fn watchlist_item((item, repo): &watchlist_items::Listed) -> Value {
 }
 
 #[must_use]
-pub fn task((task, repos): &tasks::Listed) -> Value {
+pub fn agent(agent: &agents::Model) -> Value {
+    json!({
+        "id": agent.id,
+        "name": agent.name,
+        "tool": agent.tool,
+        "model": agent.model,
+        "effort": agent.effort,
+        "prompt": agent.prompt,
+        // The one that a session starts with when it names none.
+        "default": agent.default,
+    })
+}
+
+/// A session in a list. `status` is where its last turn is.
+#[must_use]
+pub fn session((session, last): &agent_sessions::Listed) -> Value {
+    json!({
+        "id": session.id,
+        "agent_id": session.agent_id,
+        // None: it works in the directory of the clones.
+        "repo_id": session.repo_id,
+        // The start of its first prompt.
+        "name": session.name,
+        "tool": session.tool,
+        "status": last.as_ref().map(|turn| turn.status.as_str()),
+        "created_at": time(Some(&session.created_at)),
+        "updated_at": time(Some(&session.updated_at)),
+    })
+}
+
+/// One session, with its turns, the oldest first.
+#[must_use]
+pub fn session_whole(
+    session: &agent_sessions::Model,
+    turns: &[agent_session_turns::Model],
+) -> Value {
+    let mut whole = self::session(&(session.clone(), turns.last().cloned()));
+    whole["turns"] = json!(turns.iter().map(turn).collect::<Vec<_>>());
+    whole
+}
+
+/// A turn: what someone typed, what the agent got, and what it said and did.
+#[must_use]
+pub fn turn(turn: &agent_session_turns::Model) -> Value {
+    json!({
+        "id": turn.id,
+        "agent_session_id": turn.agent_session_id,
+        "status": turn.status,
+        "command": turn.command,
+        "prompt": turn.prompt,
+        "input": turn.input,
+        "output": turn.output,
+        "error": turn.error,
+        "created_at": time(Some(&turn.created_at)),
+        "finished_at": time(turn.finished_at.as_ref()),
+    })
+}
+
+#[must_use]
+pub fn task((task, repos): &agent_tasks::Listed) -> Value {
     let next = task
         .next(&jiff::Zoned::now())
         .map(|at| at.timestamp().to_string());
@@ -67,10 +129,7 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
         "schedule": task.times().collect::<Vec<_>>(),
         "enabled": task.enabled,
-        // m8r keeps a builtin task by its name: only its schedule, and whether it's enabled,
-        // change here.
-        "builtin": task.builtin,
-        "command": task.command,
+        "agent_id": task.agent_id,
         "prompt": task.prompt,
         // The first of its times to come. None while it's off, and with no times.
         "next": next,
@@ -79,10 +138,10 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
 
 /// A run in a list: all but what its command got and what it printed, which are long.
 #[must_use]
-pub fn run(run: &runs::Model) -> Value {
+pub fn run(run: &agent_task_runs::Model) -> Value {
     json!({
         "id": run.id,
-        "task_id": run.task_id,
+        "agent_task_id": run.agent_task_id,
         "name": run.name,
         "repo_id": run.repo_id,
         "repo": run.repo,
@@ -99,7 +158,7 @@ pub fn run(run: &runs::Model) -> Value {
 
 /// One run, whole.
 #[must_use]
-pub fn run_whole(run: &runs::Model) -> Value {
+pub fn run_whole(run: &agent_task_runs::Model) -> Value {
     let mut whole = self::run(run);
     whole["input"] = json!(run.input);
     whole["output"] = json!(run.output);

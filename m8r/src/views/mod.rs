@@ -14,9 +14,9 @@ use crate::{
     dotfiles,
     initializers::access::Caller,
     models::{
-        artifacts, errors, repos, runs,
+        agent_session_turns, agent_sessions, agent_task_runs, agent_tasks, agents, artifacts,
+        errors, git_items, repos,
         settings::{self as record, Managed},
-        tasks, watchlist_items,
     },
     restart::Pending,
     settings::Settings,
@@ -272,15 +272,15 @@ pub fn guest_page(v: &TeraView, key: &str, mut data: Value) -> Result<Response> 
 pub fn error(error: &errors::Model) -> Value {
     // Where the error can be looked into, or put right.
     let href = match error.subject.as_str() {
-        errors::TASKS => "/tasks/new".to_string(),
+        errors::TASKS => "/agent_tasks/new".to_string(),
         errors::ACCOUNT => "/settings".to_string(),
-        errors::DOTFILES | errors::FILE | errors::FILE_TASKS => "/tools".to_string(),
+        errors::DOTFILES | errors::FILE => "/tools".to_string(),
         errors::INSTALL | errors::UPDATE | errors::AUTH => "/tools".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         subject if subject.starts_with("passkey ") => "/passkeys".to_string(),
         _ => error
-            .run_id
-            .map(|id| format!("/runs/{id}"))
+            .agent_task_run_id
+            .map(|id| format!("/agent_task_runs/{id}"))
             .unwrap_or_default(),
     };
     json!({
@@ -296,7 +296,7 @@ pub fn error(error: &errors::Model) -> Value {
 }
 
 #[must_use]
-pub fn run(run: &runs::Model) -> Value {
+pub fn run(run: &agent_task_runs::Model) -> Value {
     // On the server's clock, like every time on the pages.
     let local = |at: &DateTimeWithTimeZone| at.with_timezone(&Local).fixed_offset();
     let at = run_times(
@@ -306,6 +306,7 @@ pub fn run(run: &runs::Model) -> Value {
     );
     json!({
         "id": run.id,
+        "agent_task_id": run.agent_task_id,
         "name": run.name,
         "repo": run.repo,
         "command": run.command,
@@ -371,7 +372,7 @@ pub fn gb(bytes: u64) -> String {
     }
 }
 
-/// A repo, and how many watchlist items and tasks it has.
+/// A repo, and how many git items and tasks it has.
 #[must_use]
 pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64), record: &record::Model) -> Value {
     json!({
@@ -406,10 +407,6 @@ pub fn dotfiles(state: &dotfiles::State) -> Value {
         "auth": text(file.and_then(|file| file.auth.as_ref())),
         "auth_check": text(file.and_then(|file| file.auth_check.as_ref())),
         "tools": file.map_or_else(Vec::new, |file| file.tools.clone()),
-        // The names of the tasks that the file declares.
-        "tasks": file.map_or_else(Vec::new, |file| {
-            file.tasks.iter().map(|task| task.name.as_str()).collect()
-        }),
     })
 }
 
@@ -445,10 +442,10 @@ pub fn terminal(terminal: &terminals::Terminal) -> Value {
     })
 }
 
-/// A watchlist item. Its URL names its repo's project, so the page shows no repo beside it.
+/// A git item. Its URL names its repo's project, so the page shows no repo beside it.
 #[must_use]
-pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
-    let category = watchlist_items::Category::parse(&item.category);
+pub fn git_item((item, _): &git_items::Listed) -> Value {
+    let category = git_items::Category::parse(&item.category);
     json!({
         "id": item.id,
         "url": item.url,
@@ -458,17 +455,83 @@ pub fn watchlist_item((item, _): &watchlist_items::Listed) -> Value {
         "priority": item.priority,
         "note": item.note,
         "action": item.action,
-        "actions": watchlist_items::Action::choices(category).collect::<Vec<_>>(),
+        "actions": git_items::Action::choices(category).collect::<Vec<_>>(),
         "checked_at": time_or_blank(item.checked_at.as_ref()),
     })
 }
 
+/// An agent in the list. `tasks` are the names of the tasks that it's the agent of.
 #[must_use]
-pub fn task((task, repos): &tasks::Listed) -> Value {
+pub fn agent(agent: &agents::Model, tasks: &[&str]) -> Value {
+    json!({
+        "id": agent.id,
+        "name": agent.name,
+        "tool": agent.tool,
+        "model": agent.model,
+        "effort": agent.effort,
+        "default": agent.default,
+        "tasks": tasks,
+    })
+}
+
+/// What the box that starts a session needs: the agent's id, or none for the default one,
+/// what the box calls the agent, the repos to choose from (none: the box doesn't ask), and
+/// how many lines the box has.
+#[must_use]
+pub fn start(agent_id: Option<i64>, agent: &str, repos: Vec<Value>, rows: u8) -> Value {
+    json!({
+        "agent_id": agent_id,
+        "agent": agent,
+        "repos": repos,
+        "rows": rows,
+        "prompt": "",
+        "autofocus": true,
+    })
+}
+
+/// A session in a list: its name, where it works, and where its last turn is. `repos` are
+/// the ones that m8r has.
+#[must_use]
+pub fn session((session, last): &agent_sessions::Listed, repos: &[repos::Model]) -> Value {
+    let repo = repos.iter().find(|repo| Some(repo.id) == session.repo_id);
+    json!({
+        "id": session.id,
+        "name": session.name,
+        "tool": session.tool,
+        "repo": repo.map(|repo| repo.path.as_str()).unwrap_or_default(),
+        "status": last.as_ref().map(|turn| turn.status.as_str()).unwrap_or_default(),
+        "created_at": time(&session.created_at),
+        "updated_at": time(&session.updated_at),
+    })
+}
+
+/// A turn on its session's page: the prompt, and the answer as markdown.
+#[must_use]
+pub fn turn(turn: &agent_session_turns::Model) -> Value {
+    let took = turn.finished_at.map(|at| duration(at - turn.created_at));
+    json!({
+        "id": turn.id,
+        "status": turn.status,
+        "live": !turn.is_over(),
+        "prompt": turn.prompt,
+        "command": turn.command,
+        "input": turn.input,
+        "output": turn.output,
+        "output_html": markdown::render(&turn.output),
+        "error": turn.error,
+        "created_at": time(&turn.created_at),
+        "duration": took.unwrap_or_default(),
+    })
+}
+
+/// A task in the list, with its agent's name from `agents`.
+#[must_use]
+pub fn task((task, repos): &agent_tasks::Listed, agents: &[agents::Model]) -> Value {
+    let agent = agents.iter().find(|agent| agent.id == task.agent_id);
     let mut schedule = Vec::new();
     let mut unreadable = false;
     for text in task.times() {
-        let time = tasks::parse(text).ok();
+        let time = agent_tasks::parse(text).ok();
         // A valid time can have no cron equivalent. Cron also omits the time zone.
         unreadable |= time.is_none();
         schedule.push(json!({
@@ -491,9 +554,8 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
         "schedule": schedule,
         "enabled": task.enabled,
-        // m8r keeps it by its name: the dotfiles repo's file declares it.
-        "builtin": task.builtin,
-        "command": task.command,
+        "agent_id": task.agent_id,
+        "agent": agent.map(|agent| agent.name.as_str()).unwrap_or_default(),
         // The first of its times to come. Blank while it's off, and with no times.
         "next": next,
         "unreadable": unreadable,
@@ -506,8 +568,8 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
 #[must_use]
 pub fn run_form(
     record: &record::Model,
-    (task, repos): &tasks::Listed,
-    params: &runs::Params,
+    (task, repos): &agent_tasks::Listed,
+    params: &agent_task_runs::Params,
 ) -> Value {
     let repos: Vec<Value> = repos
         .iter()

@@ -13,8 +13,9 @@ use loco_rs::{app::AppContext, prelude::*, TestServer};
 use m8r::{
     initializers::access,
     models::{
-        passkeys, repos, runs, sessions, sign_in_codes, task_repos, tasks, tokens,
-        watchlist_items::{self, Forge},
+        agent_task_repos, agent_task_runs, agent_tasks, agents,
+        git_items::{self, Forge},
+        passkeys, repos, sessions, sign_in_codes, tokens,
     },
     settings::Settings,
 };
@@ -101,71 +102,127 @@ pub async fn repo(db: &DatabaseConnection, path: &str, url: &str) -> repos::Mode
     repo.insert(db).await.unwrap()
 }
 
-/// Put what's at `url` on the watchlist. If m8r has no repo for its project, it gets one
+/// Put what's at `url` on the git items. If m8r has no repo for its project, it gets one
 /// first, whose clone isn't there: `/clones/<host>/<project>`.
-pub async fn watch(ctx: &AppContext, url: &str) -> watchlist_items::Model {
+pub async fn watch(ctx: &AppContext, url: &str) -> git_items::Model {
     let project = Forge::parse(url).unwrap().project;
     let known = repos::Model::of_project(&ctx.db, &project).await.unwrap();
     if known.is_none() {
         let path = project.replace("https://", "/clones/");
         repo(&ctx.db, &path, &project).await;
     }
-    let params = watchlist_items::Params {
+    let params = git_items::Params {
         url: url.to_string(),
-        ..watchlist_items::Params::default()
+        ..git_items::Params::default()
     };
-    let listed = watchlist_items::Model::create(&ctx.db, &params).await;
+    let listed = git_items::Model::create(&ctx.db, &params).await;
     listed.unwrap().unwrap().0
 }
 
 /// What a task needs, for a test to change: one called `triage` in the clone at `repo`, on
-/// weekdays, with `cat` for a command, which prints the prompt back. It takes no items.
-pub fn task_params(repo: &Path, prompt: &str) -> tasks::Params {
-    tasks::Params {
+/// weekdays. It names no agent, so it gets the default one (see `task`), and it takes no
+/// items.
+pub fn task_params(repo: &Path, prompt: &str) -> agent_tasks::Params {
+    agent_tasks::Params {
         name: "triage".to_string(),
         repos: (&*repo.to_string_lossy()).into(),
         schedule: "every weekday at 06:00".into(),
-        command: "cat".to_string(),
         prompt: prompt.to_string(),
-        ..tasks::Params::default()
+        ..agent_tasks::Params::default()
     }
 }
 
+/// The agent that a test's tasks get when they name none: `claude`, with the tool's own
+/// model and effort, and no prompt. It's the default one. A sandbox's stand-in for
+/// `claude` runs the sandbox's own command for it (see `Sandbox::context`).
+pub async fn agent(db: &DatabaseConnection) -> agents::Model {
+    if let Some(agent) = agents::Model::default(db).await.unwrap() {
+        return agent;
+    }
+    let params = agents::Params {
+        name: "claude".to_string(),
+        tool: "claude".to_string(),
+        ..agents::Params::default()
+    };
+    agents::Model::create(db, &params).await.unwrap().unwrap()
+}
+
+/// An agent that runs `command`: `claude` with the command for its model, which a sandbox's
+/// stand-in for `claude` runs in the model's place. It skips its form's checks, which take
+/// no model of several words.
+pub async fn agent_that_runs(db: &DatabaseConnection, command: &str) -> agents::Model {
+    // The default one is there first, so this one isn't it.
+    agent(db).await;
+    let found = agents::Entity::find()
+        .filter(agents::Column::Model.eq(command))
+        .one(db)
+        .await
+        .unwrap();
+    if let Some(agent) = found {
+        return agent;
+    }
+    let mut agent = agents::ActiveModel::new();
+    agent.name = Set(format!("runs {command}"));
+    agent.tool = Set("claude".to_string());
+    agent.model = Set(command.to_string());
+    agent.insert(db).await.unwrap()
+}
+
+/// The line that m8r starts an agent with that runs `command` (see `agent_that_runs`).
+pub fn line_of(command: &str) -> String {
+    agents::Tool::Claude.line(command, "", None)
+}
+
+/// Text as a page shows it: a template escapes what could be HTML.
+pub fn shown(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
 /// Make the task. Each of its repos that m8r doesn't have yet gets a row first, with no
-/// project.
-pub async fn task(ctx: &AppContext, params: &tasks::Params) -> tasks::Model {
+/// project. A task that names no agent gets the default one.
+pub async fn task(ctx: &AppContext, params: &agent_tasks::Params) -> agent_tasks::Model {
     for path in params.repos.iter() {
         if repos::Model::at(&ctx.db, path).await.unwrap().is_none() {
             repo(&ctx.db, path, "").await;
         }
     }
-    let made = tasks::Model::create(&ctx.db, params).await;
+    agent(&ctx.db).await;
+    let made = agent_tasks::Model::create(&ctx.db, params).await;
     made.unwrap().unwrap().0
 }
 
 /// Queue a run of a task that's made for it: `name` in `repo`, with `command`. The
 /// task skips its form's checks, so the repo's clone needn't be there.
-pub async fn queue(db: &DatabaseConnection, name: &str, repo: &str, command: &str) -> runs::Model {
+pub async fn queue(
+    db: &DatabaseConnection,
+    name: &str,
+    repo: &str,
+    command: &str,
+) -> agent_task_runs::Model {
     let task = unchecked(db, name, repo, command).await;
     queue_one(db, &task).await
 }
 
 /// A task that skips its form's checks: `name` in `repos`, the paths of their clones, one
-/// to a line, with `command`.
+/// to a line, with an agent that runs `command` (see `agent_that_runs`).
 pub async fn unchecked(
     db: &DatabaseConnection,
     name: &str,
     repos: &str,
     command: &str,
-) -> tasks::Model {
-    let mut task = tasks::ActiveModel::new();
+) -> agent_tasks::Model {
+    let mut task = agent_tasks::ActiveModel::new();
     task.name = Set(name.to_string());
     task.schedule = Set("every day at 06:00".to_string());
-    task.command = Set(command.to_string());
+    task.agent_id = Set(agent_that_runs(db, command).await.id);
     let task = task.insert(db).await.unwrap();
     for path in repos.lines() {
-        let row = task_repos::ActiveModel {
-            task_id: Set(task.id),
+        let row = agent_task_repos::ActiveModel {
+            agent_task_id: Set(task.id),
             repo_id: Set(repo(db, path, "").await.id),
         };
         row.insert(db).await.unwrap();
@@ -175,18 +232,27 @@ pub async fn unchecked(
 
 /// Queue the runs of a task, as its time does: one for each of its repos, with no prompt of
 /// their own.
-pub async fn queue_all(db: &DatabaseConnection, task: &tasks::Model) -> Vec<runs::Model> {
+pub async fn queue_all(
+    db: &DatabaseConnection,
+    task: &agent_tasks::Model,
+) -> Vec<agent_task_runs::Model> {
     let repos = task.repos(db).await.unwrap();
-    runs::Model::queue(db, task, &repos, "").await.unwrap()
+    agent_task_runs::Model::queue(db, task, &repos, "")
+        .await
+        .unwrap()
 }
 
 /// Ask for a run of a task that has one repo, with `prompt` for the run's own, as "Run" does.
-pub async fn ask(db: &DatabaseConnection, task: &tasks::Model, prompt: &str) -> runs::Model {
-    let params = runs::Params {
+pub async fn ask(
+    db: &DatabaseConnection,
+    task: &agent_tasks::Model,
+    prompt: &str,
+) -> agent_task_runs::Model {
+    let params = agent_task_runs::Params {
         prompt: prompt.to_string(),
         repos: None,
     };
-    let mut queued = tasks::Model::run(db, task.id, &params)
+    let mut queued = agent_tasks::Model::run(db, task.id, &params)
         .await
         .unwrap()
         .unwrap();
@@ -195,18 +261,29 @@ pub async fn ask(db: &DatabaseConnection, task: &tasks::Model, prompt: &str) -> 
 }
 
 /// Queue the run of a task that has one repo.
-pub async fn queue_one(db: &DatabaseConnection, task: &tasks::Model) -> runs::Model {
+pub async fn queue_one(
+    db: &DatabaseConnection,
+    task: &agent_tasks::Model,
+) -> agent_task_runs::Model {
     let mut queued = queue_all(db, task).await;
     assert_eq!(queued.len(), 1);
     queued.remove(0)
 }
 
-/// Start `run` with `input` for its command, as a tick does.
-pub async fn start(db: &DatabaseConnection, run: runs::Model, input: &str) -> runs::Model {
-    let (task, _) = tasks::Model::find(db, run.task_id.unwrap()).await.unwrap();
+/// Start `run` with `input` for its agent, as a tick does.
+pub async fn start(
+    db: &DatabaseConnection,
+    run: agent_task_runs::Model,
+    input: &str,
+) -> agent_task_runs::Model {
+    let (task, _) = agent_tasks::Model::find(db, run.agent_task_id)
+        .await
+        .unwrap();
     let repo = repos::Model::find(db, run.repo_id.unwrap()).await.unwrap();
+    let agent = agents::Model::find(db, task.agent_id).await.unwrap();
+    let line = agent.line(None).unwrap();
     let run = run.into_active_model();
-    run.started(db, &task, &repo, input.to_string())
+    run.started(db, &task, &repo, &line, input.to_string())
         .await
         .unwrap()
 }
@@ -301,20 +378,58 @@ impl Sandbox {
         listener.local_addr().unwrap().port()
     }
 
-    /// The app's context, with settings that use this sandbox and the agent command `agent`.
+    /// The app's context, with settings that use this sandbox. Its stand-in for `claude`
+    /// runs `agent`, a line for the shell, in place of the tool: so an agent's run is that
+    /// command with the run's input on stdin. An agent that has a model runs the model as
+    /// its command (see `agent_that_runs`).
     pub fn context(&self, ctx: &AppContext, agent: &str) -> AppContext {
+        self.stand_in(agent);
         let mut ctx = ctx.clone();
-        ctx.config.settings = Some(self.settings(agent));
+        ctx.config.settings = Some(self.settings());
         ctx.config.server.binding = "127.0.0.1".to_string();
         ctx.config.server.port = self.pages.local_addr().unwrap().port().into();
         ctx
     }
 
-    fn settings(&self, agent: &str) -> Value {
+    /// The stand-in for `claude` that runs `agent` (see `context`).
+    pub fn stand_in(&self, agent: &str) {
+        self.tool(
+            "claude",
+            &format!(
+                "line={}\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in --model) line=$2; shift ;; esac\n  \
+                 shift\ndone\neval \"$line\"",
+                m8r::tools::quote(agent)
+            ),
+        );
+    }
+
+    /// The app, booted with settings that use this sandbox, and served where the sandbox's
+    /// stand-in for the pages listens. The pages' process starts a session's agent, so a
+    /// test of a session needs the app itself with the sandbox's shell, and its agent can
+    /// use the API. The stand-in for `claude` is as `context` makes it. The server keeps
+    /// cookies.
+    pub async fn served(&self, agent: &str) -> (TestServer, AppContext) {
+        use loco_rs::{app::Hooks, boot::StartMode, environment::Environment};
+        self.stand_in(agent);
+        let mut config = m8r::app::App::load_config(&Environment::Test)
+            .await
+            .unwrap();
+        config.settings = Some(self.settings());
+        config.server.binding = "127.0.0.1".to_string();
+        config.server.port = self.pages.local_addr().unwrap().port().into();
+        let boot = m8r::app::App::boot(StartMode::ServerOnly, &Environment::Test, config)
+            .await
+            .unwrap();
+        let router = boot.router.clone().unwrap();
+        self.serve(router.clone());
+        let server = TestServer::builder().save_cookies().build(router).unwrap();
+        (server, boot.app_context.clone())
+    }
+
+    fn settings(&self) -> Value {
         json!({
             "url": "http://localhost:5150",
             "shell": self.shell(),
-            "agent": agent,
             "run_limit": 1,
             "data": self.path("data"),
             "managed": false,

@@ -17,12 +17,14 @@ use std::path::Path;
 use crate::{
     controllers, fetch, initializers,
     models::{
-        artifacts, connections, dashboards, errors, oauth_clients, passkeys, repos, runs, sessions,
-        settings as record, sign_in_codes, task_repos, tokens, watchlist_items,
+        agent_session_turns, agent_sessions, agent_task_repos, agent_task_runs, agents, artifacts,
+        connections, dashboards, errors, git_items, oauth_clients, passkeys, repos, sessions,
+        settings as record, sign_in_codes, tokens,
     },
     restart::Restart,
     tasks,
     terminals::Terminals,
+    turns::Turns,
 };
 
 pub struct App;
@@ -65,6 +67,9 @@ impl Hooks for App {
     async fn before_run(ctx: &AppContext) -> Result<()> {
         ctx.shared_store.insert(Restart::default());
         // After the migrations, and only in the pages' process: a tick never comes here.
+        // This process keeps the turns of the sessions, so whatever answered one that's
+        // marked as in progress is gone.
+        agent_session_turns::Model::fail_running(&ctx.db).await?;
         record::start(ctx).await
     }
 
@@ -76,8 +81,9 @@ impl Hooks for App {
 
     async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
         // Only a process that serves the pages keeps terminals (see `terminals`): a task has
-        // none, and can open none.
+        // none, and can open none. The same goes for the turns of the sessions (see `turns`).
         ctx.shared_store.insert(Terminals::default());
+        ctx.shared_store.insert(Turns::default());
         Ok(router)
     }
 
@@ -96,9 +102,11 @@ impl Hooks for App {
             .add_route(controllers::passkeys::routes())
             .add_route(controllers::sessions::routes())
             .add_route(controllers::sign_in_codes::routes())
-            .add_route(controllers::runs::routes())
-            .add_route(controllers::watchlist::routes())
-            .add_route(controllers::tasks::routes())
+            .add_route(controllers::agents::routes())
+            .add_route(controllers::agent_sessions::routes())
+            .add_route(controllers::agent_tasks::routes())
+            .add_route(controllers::agent_task_runs::routes())
+            .add_route(controllers::git_items::routes())
             .add_route(controllers::repos::routes())
             .add_route(controllers::terminals::routes())
             .add_route(controllers::settings::routes())
@@ -106,10 +114,12 @@ impl Hooks for App {
             .add_route(controllers::errors::routes())
             .add_route(controllers::connections::routes())
             .add_route(controllers::oauth::routes())
-            .add_route(controllers::api::watchlist_items::routes())
+            .add_route(controllers::api::git_items::routes())
             .add_route(controllers::api::repos::routes())
-            .add_route(controllers::api::tasks::routes())
-            .add_route(controllers::api::runs::routes())
+            .add_route(controllers::api::agents::routes())
+            .add_route(controllers::api::agent_sessions::routes())
+            .add_route(controllers::api::agent_tasks::routes())
+            .add_route(controllers::api::agent_task_runs::routes())
             .add_route(controllers::api::settings::routes())
             .add_route(controllers::api::terminals::routes())
             .add_route(controllers::mcp::routes(ctx))
@@ -138,11 +148,14 @@ impl Hooks for App {
         truncate_table(&ctx.db, sessions::Entity).await?;
         truncate_table(&ctx.db, passkeys::Entity).await?;
         truncate_table(&ctx.db, sign_in_codes::Entity).await?;
-        truncate_table(&ctx.db, runs::Entity).await?;
-        truncate_table(&ctx.db, watchlist_items::Entity).await?;
-        truncate_table(&ctx.db, task_repos::Entity).await?;
-        // By its path: `tasks` alone is Loco's command-line tasks here.
-        truncate_table(&ctx.db, crate::models::tasks::Entity).await?;
+        truncate_table(&ctx.db, agent_task_runs::Entity).await?;
+        truncate_table(&ctx.db, git_items::Entity).await?;
+        truncate_table(&ctx.db, agent_task_repos::Entity).await?;
+        truncate_table(&ctx.db, crate::models::agent_tasks::Entity).await?;
+        // After the tasks that use them, and a session's turns go before it.
+        truncate_table(&ctx.db, agent_session_turns::Entity).await?;
+        truncate_table(&ctx.db, agent_sessions::Entity).await?;
+        truncate_table(&ctx.db, agents::Entity).await?;
         // Last of these: a repo that has items or tasks stays.
         truncate_table(&ctx.db, repos::Entity).await?;
         truncate_table(&ctx.db, tokens::Entity).await?;
@@ -164,6 +177,10 @@ impl Hooks for App {
         // a shell's jobs would go on with no terminal.
         if let Ok(terminals) = Terminals::of(ctx) {
             terminals.close_all().await;
+        }
+        // An agent that answers in a session ends with the pages too, and its turn says so.
+        if let Ok(turns) = Turns::of(ctx) {
+            turns.stop_all().await;
         }
     }
 }

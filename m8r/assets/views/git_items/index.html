@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Git items · m8r{% endblock title %}
+{% block content %}
+<h1>Git items</h1>
+<p class="muted">An action tells a task's agent what to do next. Choose <strong>done</strong>
+  to clear the action. Done items leave the list at midnight. Closed and merged items leave
+  automatically.</p>
+
+{% if has_problem %}<div class="problem" role="alert">{{ problem }}</div>{% endif %}
+<details class="watch-add"{% if form.url %} open{% endif %}>
+  <summary>Add item</summary>
+  <p class="muted">Paste a link to an issue or PR/MR in a <a href="/repos">repo</a> that m8r knows.
+    Use triage for issues, review for PRs/MRs and work for changes to either.
+    The default is done, so choose an action to keep the item past midnight.</p>
+  <form class="row" method="post" action="/git_items{{ query }}">
+    <input type="url" name="url" value="{{ form.url }}" placeholder="Issue or PR/MR URL" aria-label="URL" required>
+    <select name="priority" aria-label="Priority">
+      {% for priority in priorities %}
+      <option value="{{ priority }}"{% if priority == form.priority %} selected{% endif %}>{{ priority }}</option>
+      {% endfor %}
+    </select>
+    <select name="action" aria-label="Action">
+      {% for choice in all_actions %}
+      <option value="{{ choice }}"{% if choice == form.action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="note" value="{{ form.note }}" placeholder="Why you follow it" aria-label="Note">
+    <button class="primary">Add</button>
+  </form>
+</details>
+
+<nav class="tabs" aria-label="git_items categories">
+  {% for tab in tabs %}<a href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.name }}</a>{% endfor %}
+  <span class="muted">{{ items | length }} {% if items | length == 1 %}item{% else %}items{% endif %}</span>
+</nav>
+<form class="row watch-filters" method="get" action="/git_items">
+  {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  <select name="repo_id" aria-label="Filter by repo">
+    <option value="">All repos</option>
+    {% for repo in repos %}
+    <option value="{{ repo.id }}"{% if repo.shown %} selected{% endif %}>{{ repo.path }}</option>
+    {% endfor %}
+  </select>
+  <select name="priority" aria-label="Filter by priority">
+    <option value="">All priorities</option>
+    {% for choice in priorities %}
+    <option value="{{ choice }}"{% if choice == priority %} selected{% endif %}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+  <select name="action" aria-label="Filter by action">
+    <option value="all">All actions</option>
+    {% for choice in actions %}
+    <option value="{{ choice }}"{% if choice == action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+    {% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ q }}" placeholder="Search title, URL or note" aria-label="Search git_items">
+  <button class="primary">Filter</button>
+  <a href="{{ reset }}">Reset</a>
+</form>
+
+<table class="watch-items">
+  <thead><tr><th>Item</th><th>Priority</th><th>Action</th><th>Note</th><th></th></tr></thead>
+  <tbody>
+  {% for item in items %}
+  <tr>
+    <td class="watch-title">
+      <a href="{{ item.url }}">{{ item.label }}</a>
+      {% if not category %}<small>{% if item.category == "issues" %}Issue{% else %}PR/MR{% endif %}</small>{% endif %}
+      <div>{% if item.title %}{{ item.title }}{% else %}<span class="muted">not checked yet</span>{% endif %}</div>
+    </td>
+    <td>
+      <select name="priority" form="item-{{ item.id }}" aria-label="Priority">
+        {% for priority in priorities %}
+        <option value="{{ priority }}"{% if priority == item.priority %} selected{% endif %}>{{ priority }}</option>
+        {% endfor %}
+      </select>
+    </td>
+    <td>
+      <select name="action" form="item-{{ item.id }}" aria-label="Action">
+        {% for choice in item.actions %}
+        <option value="{{ choice }}"{% if choice == item.action %} selected{% endif %}>{% if choice %}{{ choice }}{% else %}done{% endif %}</option>
+        {% endfor %}
+      </select>
+    </td>
+    <td class="watch-note">{{ item.note }}</td>
+    <td class="actions">
+      <form id="item-{{ item.id }}" method="post" action="/git_items/{{ item.id }}{{ query }}"><button>Save</button></form>
+      <form method="post" action="/git_items/{{ item.id }}/remove{{ query }}"><button class="danger">Remove</button></form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">Nothing here.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock content %}

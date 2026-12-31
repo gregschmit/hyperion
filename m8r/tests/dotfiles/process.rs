@@ -11,8 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use m8r::models::{errors, repos, runs, tokens};
-use sea_orm::Database;
+use m8r::models::{
+    agent_session_turns, agent_sessions, agent_task_runs, agent_tasks, agents, errors, repos,
+    tokens,
+};
+use sea_orm::{Database, IntoActiveModel};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -34,6 +37,7 @@ struct Install {
 impl Install {
     fn new(name: &str) -> Self {
         let sandbox = Sandbox::new(name);
+        sandbox.stand_in("cat");
         fs::create_dir_all(sandbox.path("data")).unwrap();
         Self {
             port: sandbox.closed_port(),
@@ -218,7 +222,7 @@ async fn the_tools_page_runs_the_files_commands_in_terminals() {
     let repos_dir = sandbox.path("git");
 
     // A new m8r says how to set its account up, and the pages do that here.
-    let page = install.page(&token, "/runs").await;
+    let page = install.page(&token, "/agent_tasks").await;
     assert!(page.contains("has nothing to do yet"), "{page}");
     let by_itself = r#"On <a href="/tools">Tools</a>, m8r clones the dotfiles repo and runs its install by itself"#;
     assert!(page.contains(by_itself), "{page}");
@@ -391,7 +395,7 @@ async fn no_run_starts_in_a_repos_clone_while_git_makes_it() {
     assert!(repos_dir.join("group/slow.cloning/.git").is_dir());
     let tick = install.m8r(&["task", "tick"]).output().await.unwrap();
     assert!(tick.status.success());
-    let during = runs::Model::find(&db, run.id).await.unwrap();
+    let during = agent_task_runs::Model::find(&db, run.id).await.unwrap();
     assert_eq!(
         (during.status.as_str(), during.error),
         ("failed", format!("{} isn't a directory.", dir.display()))
@@ -414,7 +418,7 @@ async fn no_run_starts_in_a_repos_clone_while_git_makes_it() {
     let run = queue_one(&db, &task).await;
     let tick = install.m8r(&["task", "tick"]).output().await.unwrap();
     assert!(tick.status.success());
-    let after = runs::Model::find(&db, run.id).await.unwrap();
+    let after = agent_task_runs::Model::find(&db, run.id).await.unwrap();
     assert_eq!((after.status.as_str(), after.error.as_str()), ("done", ""));
     assert_eq!(read(sandbox, "marks/seen"), ".git\nREADME\n");
     pages.kill().await.unwrap();
@@ -509,7 +513,7 @@ async fn a_stop_of_m8r_ends_what_a_tick_runs_and_the_next_tick_runs_it_again() {
     // It ended at the stop, and not when the command's time was over.
     assert!(told_at.elapsed() < Duration::from_secs(10));
     assert_eq!(message(&db, errors::UPDATE).await, "");
-    let waits = runs::Model::find(&db, run.id).await.unwrap();
+    let waits = agent_task_runs::Model::find(&db, run.id).await.unwrap();
     assert_eq!(waits.status, "queued");
 
     // The next tick updates, and then starts the run.
@@ -517,9 +521,44 @@ async fn a_stop_of_m8r_ends_what_a_tick_runs_and_the_next_tick_runs_it_again() {
     let fourth = tick(&install).output().await.unwrap();
     assert!(fourth.status.success(), "{fourth:?}");
     assert_eq!(read(sandbox, "marks/updates"), "update\nupdate\n");
-    let ran = runs::Model::find(&db, run.id).await.unwrap();
+    let ran = agent_task_runs::Model::find(&db, run.id).await.unwrap();
     assert_eq!(
         (ran.status.as_str(), ran.output.as_str()),
         ("done", "ran\n")
     );
+
+    // An agent answers in a session. The pages' process has that agent, and a restart
+    // would end it, so `task runs` has a line for it too.
+    let agent = agents::Model::default(&db).await.unwrap().unwrap();
+    let started = agent_sessions::Model::start(&db, &agent, None, "Hello.").await;
+    let (session, turn) = started.unwrap().unwrap();
+    let list = listed(&install).await;
+    let line = format!("0\trunning\tan answer in session {}\t\t", session.id);
+    assert!(list.contains(&line), "{list}");
+    // The update could change the tools under that agent. So it waits for a later tick,
+    // and the run starts without it.
+    let (task, _) = agent_tasks::Model::find(&db, ran.agent_task_id)
+        .await
+        .unwrap();
+    let run = queue_one(&db, &task).await;
+    let fifth = tick(&install).output().await.unwrap();
+    assert!(fifth.status.success(), "{fifth:?}");
+    assert_eq!(read(sandbox, "marks/updates"), "update\nupdate\n");
+    let ran = agent_task_runs::Model::find(&db, run.id).await.unwrap();
+    assert_eq!(ran.status, "done");
+
+    // The answer is out. The next tick that has a run updates first, as before.
+    let turn = turn.into_active_model();
+    let done = agent_session_turns::Status::Done;
+    let over = turn.finished(&db, done, "Hi.".to_string(), String::new());
+    over.await.unwrap();
+    let list = listed(&install).await;
+    assert!(
+        list.contains("No run is in progress, and none waits."),
+        "{list}"
+    );
+    queue_one(&db, &task).await;
+    let sixth = tick(&install).output().await.unwrap();
+    assert!(sixth.status.success(), "{sixth:?}");
+    assert_eq!(read(sandbox, "marks/updates"), "update\nupdate\nupdate\n");
 }

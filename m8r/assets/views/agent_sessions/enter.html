@@ -1,0 +1,15 @@
+<script>
+  {
+    // In a box for a prompt, Enter sends it. Shift+Enter starts a new line, and so does
+    // Enter while a keyboard composes a character.
+    for (const box of document.querySelectorAll('form.start textarea, form.reply textarea')) {
+      if (box.dataset.enter) continue;
+      box.dataset.enter = 'sends';
+      box.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+        event.preventDefault();
+        box.form.requestSubmit();
+      });
+    }
+  }
+</script>

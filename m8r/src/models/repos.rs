@@ -1,6 +1,6 @@
 //! The repos that m8r works in. A repo is a clone, and the project on its forge. Its path is
 //! from the settings record's `repos_dir`, unless it says its whole place. A task runs in
-//! repos, and a watchlist item is in the repo whose project its URL names.
+//! repos, and a git item is in the repo whose project its URL names.
 //!
 //! Where m8r manages its account, the clone needn't be there: m8r knows where the repos are
 //! and where a project is cloned from, so it clones a repo that it has itself (see
@@ -17,7 +17,7 @@ pub use super::_entities::repos::{ActiveModel, Column, Entity, Model};
 use loco_rs::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{errors, settings, task_repos, watchlist_items, Checked};
+use super::{agent_task_repos, errors, git_items, settings, Checked};
 use crate::{
     dotfiles,
     settings::Settings,
@@ -869,23 +869,23 @@ impl Model {
         repo.revised(db, git, &params).await
     }
 
-    /// How many watchlist items are in the repo, and how many tasks run in it.
+    /// How many git items are in the repo, and how many tasks run in it.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn uses(&self, db: &DatabaseConnection) -> ModelResult<(u64, u64)> {
-        let items = watchlist_items::Entity::find()
-            .filter(watchlist_items::Column::RepoId.eq(self.id))
+        let items = git_items::Entity::find()
+            .filter(git_items::Column::RepoId.eq(self.id))
             .count(db)
             .await?;
-        let tasks = task_repos::Entity::find()
-            .filter(task_repos::Column::RepoId.eq(self.id))
+        let tasks = agent_task_repos::Entity::find()
+            .filter(agent_task_repos::Column::RepoId.eq(self.id))
             .count(db)
             .await?;
         Ok((items, tasks))
     }
 
-    /// Remove the repo, unless a watchlist item is in it or a task runs in it. Its runs
+    /// Remove the repo, unless a git item is in it or a task runs in it. Its runs
     /// stay in the history.
     ///
     /// # Errors
@@ -894,7 +894,7 @@ impl Model {
         let (items, tasks) = self.uses(db).await?;
         if items + tasks > 0 {
             return Ok(Err(format!(
-                "\"{}\" is in use: by {items} watchlist items and {tasks} tasks. Take \
+                "\"{}\" is in use: by {items} git items and {tasks} tasks. Take \
                  them off it first.",
                 self.path
             )));

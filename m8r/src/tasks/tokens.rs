@@ -17,7 +17,7 @@ impl Task for Tokens {
     async fn run(&self, ctx: &AppContext, _vars: &task::Vars) -> Result<()> {
         let tokens = tokens::Model::list(&ctx.db).await?;
         if tokens.is_empty() {
-            println!("No tokens. Make one: task token name:duet scope:watchlist_items");
+            println!("No tokens. Make one: task token name:duet scope:git_items");
         }
         for token in tokens {
             let made = views::time(&token.created_at);

@@ -714,11 +714,11 @@ async fn a_share_links_token_is_in_no_line_of_the_log() {
     let db = Database::connect(install.database()).await.unwrap();
     queue(&db, "review", "/home/m8r/git/rxg", "claude -p").await;
     let token = install.token().await;
-    let (status, page) = install.get(&token, "/runs/1").await;
+    let (status, page) = install.get(&token, "/agent_task_runs/1").await;
     assert_eq!(status, 200, "{page}");
     let shown = page.split_once(r#"value="https://m8r.example.com"#);
     let link = shown.unwrap().1.split_once('"').unwrap().0;
-    let share = link.strip_prefix("/runs/1?token=").unwrap();
+    let share = link.strip_prefix("/agent_task_runs/1?token=").unwrap();
     assert_eq!(share.len(), 27, "the link's token has another length");
 
     // A guest reads the run's page, with and without more in the address, and asks for an
@@ -726,20 +726,20 @@ async fn a_share_links_token_is_in_no_line_of_the_log() {
     let (status, page) = install.get("", link).await;
     assert_eq!(status, 200, "{page}");
     assert!(page.contains("<h1>Run 1: review in"), "{page}");
-    let kept = format!("/runs/1?remove=refused&token={share}");
+    let kept = format!("/agent_task_runs/1?remove=refused&token={share}");
     assert_eq!(install.get("", &kept).await.0, 200);
-    let none = format!("/runs/1/artifacts/999?token={share}&after=it");
+    let none = format!("/agent_task_runs/1/artifacts/999?token={share}&after=it");
     assert_eq!(install.get("", &none).await.0, 404);
-    let log = plain(&install.printed("/runs/1/artifacts/999").await);
+    let log = plain(&install.printed("/agent_task_runs/1/artifacts/999").await);
     pages.kill().await.unwrap();
 
     // The log has each request at `trace`, by its address without the token. The rest of
     // the address is as it was.
     assert!(log.contains("TRACE"), "m8r logged nothing at trace");
     for address in [
-        "/runs/1",
-        "/runs/1?remove=refused",
-        "/runs/1/artifacts/999?after=it",
+        "/agent_task_runs/1",
+        "/agent_task_runs/1?remove=refused",
+        "/agent_task_runs/1/artifacts/999?after=it",
     ] {
         let line = format!("http.uri={address} ");
         assert!(log.contains(&line), "no line for {address}");

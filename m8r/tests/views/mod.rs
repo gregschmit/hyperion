@@ -292,7 +292,7 @@ fn a_link_goes_to_a_web_address_in_a_new_window_or_to_a_mail_address_or_it_is_te
     // Nothing that a browser would run, and no path on m8r itself: only the words stay.
     assert_eq!(
         render(
-            "[bad](javascript:alert(1)) [JS](JaVaScRiPt:alert(1)) [rel](/tasks/1/remove) \
+            "[bad](javascript:alert(1)) [JS](JaVaScRiPt:alert(1)) [rel](/agent_tasks/1/remove) \
              [data](data:text/html,<script>alert(1)</script>) [ref]\n\n[ref]: vbscript:msgbox(1)"
         ),
         "<p>bad JS rel data ref</p>\n"

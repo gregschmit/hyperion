@@ -9,7 +9,10 @@ use std::{
 use loco_rs::{boot::ServeParams, prelude::*};
 use m8r::{
     app::App,
-    models::settings::{self as record, Changes, Limit},
+    models::{
+        agent_session_turns, agent_sessions,
+        settings::{self as record, Changes, Limit},
+    },
     restart::{Pending, Restart},
     settings::Settings,
     terminals::Terminals,
@@ -22,7 +25,7 @@ use tokio::{
 };
 
 use crate::{
-    support::{queue, start, Sandbox},
+    support::{agent, queue, start, Sandbox},
     terminals::shell,
 };
 
@@ -131,6 +134,41 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
     // tick that a scheduler in this process started still finds it taken.
     drop(restart);
     assert!(taken());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restart_is_refused_while_an_agent_answers_in_a_session() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+    let sandbox = Sandbox::new("restart-answer");
+    let settings = managed(&sandbox, ctx);
+    fs::create_dir_all(&settings.data).unwrap();
+    let restart = Restart::default();
+
+    // A session's turn is in progress from its start. The pages' process has its agent, so
+    // a restart would end the answer: no tick holds a lock for it, and the row says it.
+    let agent = agent(db).await;
+    let started = agent_sessions::Model::start(db, &agent, None, "Hello.").await;
+    let (session, turn) = started.unwrap().unwrap();
+    assert_eq!(
+        restart.ask(db, &settings).await.unwrap().unwrap_err(),
+        format!(
+            "An agent is answering in session {}, and a restart would end that. Restart m8r \
+             when nothing is in progress.",
+            session.id
+        )
+    );
+    assert!(!restart.is_asked());
+
+    // The answer is out, however it ended, and the restart goes on.
+    let turn = turn.into_active_model();
+    let stopped = agent_session_turns::Status::Stopped;
+    let over = turn.finished(db, stopped, "So far.".to_string(), String::new());
+    over.await.unwrap();
+    assert_eq!(restart.ask(db, &settings).await.unwrap(), Ok(()));
+    assert!(restart.is_asked());
 }
 
 #[tokio::test]
@@ -401,7 +439,7 @@ async fn waiting(ctx: &AppContext, sandbox: &Sandbox, name: &str) -> i64 {
 
 /// The status of run `id`.
 async fn state(ctx: &AppContext, id: i64) -> String {
-    let run = m8r::models::runs::Model::find(&ctx.db, id).await;
+    let run = m8r::models::agent_task_runs::Model::find(&ctx.db, id).await;
     run.unwrap().status
 }
 

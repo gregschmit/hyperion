@@ -10,7 +10,7 @@ impl Task for Token {
             name: "token".to_string(),
             detail: format!(
                 "Make a token for the API and the MCP endpoint, and print it. It shows this one \
-                 time.\nname:duet says what will use it. scope:watchlist_items says what it \
+                 time.\nname:duet says what will use it. scope:git_items says what it \
                  covers: {}, or one or more of {}, with commas between them.",
                 tokens::ALL,
                 tokens::RESOURCES.join(", ")
@@ -23,7 +23,7 @@ impl Task for Token {
             .cli_arg("name")
             .map_err(|_| Error::string("say what will use the token, such as name:duet"))?;
         let scope = vars.cli_arg("scope").map_err(|_| {
-            Error::string("say what the token covers, such as scope:watchlist_items or scope:all")
+            Error::string("say what the token covers, such as scope:git_items or scope:all")
         })?;
         let token = tokens::Model::create(&ctx.db, name, scope)
             .await?

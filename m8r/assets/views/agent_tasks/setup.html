@@ -1,0 +1,33 @@
+<section class="setup">
+  <h2>m8r is up, and has nothing to do yet</h2>
+  {% if managed %}
+  <p>m8r runs your agents as the account of its container, with the tools and logins in that
+    account's home. Set that account up here:</p>
+  <ol>
+    <li>On <a href="/settings">Settings</a>, copy the SSH public key to your account on each
+      forge. Give the address of your dotfiles repo: it brings the tools, and its
+      <code>m8r.toml</code> says where the repos are, and which commands install the tools,
+      update them and sign them in.</li>
+    <li>On <a href="/tools">Tools</a>, m8r clones the dotfiles repo and runs its install by
+      itself, within a few minutes. Then choose "Auth" to sign the tools in.</li>
+    <li>On <a href="/repos">Repos</a>, give each repo to maintain its project's URL. m8r
+      clones it by itself, within a minute.</li>
+    <li>On <a href="/agents">Agents</a>, add an agent: a tool with its model, its effort and
+      a prompt.</li>
+  </ol>
+  <p>For all else that the home needs, use a <a href="/terminals">terminal</a>, or a shell of
+    the account (<code>m8r shell</code>, on the host).</p>
+  <p>Then <a href="/agent_tasks/new">add a task</a>, and run it now.</p>
+  {% else %}
+  <p>m8r runs your agents as the account of its container, with the tools and logins in that
+    account's home. It installs none of them. Get a shell there (<code>m8r shell</code>, on the
+    host), and set the home up as you would a new computer:</p>
+  <ol>
+    <li>Install your dotfiles and tools: the agent CLI, <code>gh</code>, <code>glab</code>.</li>
+    <li>Log each of them in.</li>
+    <li>Clone the repos to maintain.</li>
+  </ol>
+  <p>Then <a href="/repos">add the repos</a>, <a href="/agents">add an agent</a> and
+    <a href="/agent_tasks/new">add a task</a>, and run it now.</p>
+  {% endif %}
+</section>

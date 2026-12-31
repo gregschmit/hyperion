@@ -1,6 +1,5 @@
 use std::{
     fs::{self, File, TryLockError},
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -14,17 +13,14 @@ use crate::{
     dotfiles::{self, Account, Limits},
     initializers::access,
     models::{
-        errors, repos, runs, sessions, settings as record, sign_in_codes, tasks, watchlist_items,
-        Checked,
+        agent_session_turns, agent_task_runs, agent_tasks, agents, errors, git_items, repos,
+        sessions, settings as record, sign_in_codes, Checked,
     },
     prompts,
     settings::{self, Settings},
-    stream::Printed,
+    stream::{self, Printed},
     tools::{self, Apart, Stop},
 };
-
-/// How much m8r reads of what a run printed.
-const OUTPUT_BYTES: u64 = 1024 * 1024;
 
 /// How long the pages get to take a connection.
 const PAGES_LIMIT: Duration = Duration::from_secs(3);
@@ -38,7 +34,7 @@ impl Task for Tick {
         TaskInfo {
             name: "tick".to_string(),
             detail: "Queue the tasks that are due, look at the repos and the dotfiles repo, \
-                     ask the forges about the watchlist, set the account's environment up \
+                     ask the forges about the git items, set the account's environment up \
                      from the dotfiles repo, clone the repos that have no clone, and start \
                      the runs of the task that has waited the longest, after the dotfiles \
                      repo's update. The scheduler runs this every minute."
@@ -55,7 +51,7 @@ impl Task for Tick {
         // The pages raise this error when the ticks stop.
         errors::Model::clear(&ctx.db, errors::SCHEDULER).await?;
         let now = Zoned::now();
-        watchlist_items::Model::clean_up(&ctx.db, &now).await?;
+        git_items::Model::clean_up(&ctx.db, &now).await?;
         errors::Model::check_setup(&ctx.db).await?;
         errors::Model::forget(&ctx.db).await?;
         sessions::Model::forget(&ctx.db).await?;
@@ -68,7 +64,7 @@ impl Task for Tick {
         // mustn't pile ticks up.
         let account = Account::of(ctx)?;
         if let Some(_checking) = lock(&settings.data.join("check.lock"))? {
-            watchlist_items::Model::refresh(&ctx.db, &settings.shell).await?;
+            git_items::Model::refresh(&ctx.db, &settings.shell).await?;
             check_api(ctx).await?;
             dotfiles::look(&ctx.db, &account, false).await?;
         }
@@ -78,7 +74,8 @@ impl Task for Tick {
             return Ok(());
         };
         // So nothing is running now, whatever the rows say.
-        runs::Model::fail_running(&ctx.db, "m8r stopped while the run was in progress").await?;
+        agent_task_runs::Model::fail_running(&ctx.db, "m8r stopped while the run was in progress")
+            .await?;
 
         // From here on the tick runs commands, and one listener hears a stop of m8r for all
         // of them: one that comes between two commands ends the next one too.
@@ -99,13 +96,20 @@ impl Task for Tick {
             return Ok(());
         }
 
-        let batch = runs::Model::next_batch(&ctx.db).await?;
+        let batch = agent_task_runs::Model::next_batch(&ctx.db).await?;
         if batch.is_empty() {
             return Ok(());
         }
         // The dotfiles repo updates the environment before the runs start, and never under
-        // one. Its own command decides whether there's something to do.
-        dotfiles::update(&ctx.db, &account, Limits::default(), &mut stop.clone()).await?;
+        // one. Its own command decides whether there's something to do. Nor under an agent
+        // that answers in a session, which the pages' process has: the update then waits for
+        // a later tick.
+        if agent_session_turns::Model::running(&ctx.db)
+            .await?
+            .is_empty()
+        {
+            dotfiles::update(&ctx.db, &account, Limits::default(), &mut stop.clone()).await?;
+        }
         if stop.came() {
             return Ok(());
         }
@@ -151,16 +155,16 @@ pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
 /// Queue the runs of each task whose time has come: one for each of its repos. A time asks
 /// for nothing of its own, so they have no prompt.
 async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
-    for (task, repos) in tasks::Model::list(&ctx.db).await? {
+    for (task, repos) in agent_tasks::Model::list(&ctx.db).await? {
         if task.is_due(now) {
-            runs::Model::queue(&ctx.db, &task, &repos, "").await?;
+            agent_task_runs::Model::queue(&ctx.db, &task, &repos, "").await?;
         }
     }
     Ok(())
 }
 
 /// See whether a run can reach m8r's API: a tick runs as the same user, on the same host. If
-/// it can't, an agent can't change the watchlist, and nothing else would say so.
+/// it can't, an agent can't change the git items, and nothing else would say so.
 async fn check_api(ctx: &AppContext) -> Result<()> {
     let address = (
         settings::local_host(ctx),
@@ -174,7 +178,7 @@ async fn check_api(ctx: &AppContext) -> Result<()> {
     };
     let message = problem.map(|problem| {
         format!(
-            "A run can't reach m8r's API at {}, so its agent can't change the watchlist: \
+            "A run can't reach m8r's API at {}, so its agent can't change the git items: \
              {problem}. The pages are down, or they don't listen there.",
             settings::local_url(ctx)
         )
@@ -187,16 +191,16 @@ async fn execute(
     ctx: AppContext,
     settings: Settings,
     record: Arc<record::Model>,
-    run: runs::Model,
+    run: agent_task_runs::Model,
     mut stop: Stop,
 ) -> Result<()> {
     let ctx = &ctx;
-    let (task, repo, dir, input) = match prepare(ctx, &record, &run).await? {
+    let (task, repo, dir, line, input) = match prepare(ctx, &record, &run).await? {
         Ok(ready) => ready,
         Err(why) => {
             let failed = run
                 .into_active_model()
-                .finished(&ctx.db, runs::Status::Failed, String::new(), why)
+                .finished(&ctx.db, agent_task_runs::Status::Failed, String::new(), why)
                 .await;
             return still_there(failed).map(|_| ());
         }
@@ -208,7 +212,7 @@ async fn execute(
     }
     let started = run
         .into_active_model()
-        .started(&ctx.db, &task, &repo, input.clone())
+        .started(&ctx.db, &task, &repo, &line, input.clone())
         .await;
     let Some(run) = still_there(started)? else {
         return Ok(());
@@ -248,7 +252,7 @@ async fn execute(
     let output = match Printed::read_file(&printed) {
         // The report of an agent that printed a stream is its answer, and not lines of JSON.
         Some(Printed::Stream(stream)) => stream.report(),
-        _ => read_start(&printed),
+        _ => stream::text_start(&printed),
     };
 
     let problem = match end {
@@ -256,9 +260,9 @@ async fn execute(
         Err(err) => Some(format!("m8r couldn't start the command: {err}")),
     };
     let status = if problem.is_some() {
-        runs::Status::Failed
+        agent_task_runs::Status::Failed
     } else {
-        runs::Status::Done
+        agent_task_runs::Status::Done
     };
     run.into_active_model()
         .finished(&ctx.db, status, output, problem.unwrap_or_default())
@@ -270,34 +274,41 @@ async fn execute(
 
 /// The run as `saved` left it. None when its row is gone: someone removed the run while this
 /// tick got it ready, so there's nothing to start, and nothing to fail.
-fn still_there(saved: ModelResult<runs::Model>) -> Result<Option<runs::Model>> {
+fn still_there(
+    saved: ModelResult<agent_task_runs::Model>,
+) -> Result<Option<agent_task_runs::Model>> {
     match saved {
         Err(ModelError::DbErr(DbErr::RecordNotUpdated)) => Ok(None),
         saved => Ok(Some(saved?)),
     }
 }
 
+/// What a run starts with: its task and its repo as they are now, the directory of the
+/// repo's clone, its agent's command line, and its input.
+type Ready = (agent_tasks::Model, repos::Model, PathBuf, String, String);
+
 /// The run's task and its repo as they are now, the directory of the repo's clone with the
-/// settings `record`, and its input: the task's prompt compiled, with the run's own, which
-/// the command gets on stdin. Or why the run can't start.
+/// settings `record`, the command line of the task's agent, and its input: the agent's
+/// prompt and the task's compiled, with the run's own, which the agent gets on stdin. Or
+/// why the run can't start.
 async fn prepare(
     ctx: &AppContext,
     record: &record::Model,
-    run: &runs::Model,
-) -> Result<Checked<(tasks::Model, repos::Model, PathBuf, String)>> {
-    let Some(task_id) = run.task_id else {
-        return Ok(Err(
-            "The run's task was removed before the run started.".to_string()
-        ));
-    };
+    run: &agent_task_runs::Model,
+) -> Result<Checked<Ready>> {
     let Some(repo_id) = run.repo_id else {
         return Ok(Err(
             "The run's repo was removed before the run started.".to_string()
         ));
     };
-    let (task, repos) = tasks::Model::find(&ctx.db, task_id).await?;
+    let (task, repos) = agent_tasks::Model::find(&ctx.db, run.agent_task_id).await?;
+    let agent = agents::Model::find(&ctx.db, task.agent_id).await?;
+    let line = match agent.line(None) {
+        Ok(line) => line,
+        Err(why) => return Ok(Err(why)),
+    };
     // A change to the task drops its runs that wait in a repo that it leaves. This is for a
-    // run that was queued at that same moment: the task's command never starts in a repo
+    // run that was queued at that same moment: the task's agent never starts in a repo
     // that isn't the task's.
     let Some(repo) = repos.into_iter().find(|repo| repo.id == repo_id) else {
         return Ok(Err(
@@ -314,18 +325,10 @@ async fn prepare(
         task.items(),
         &task.action,
         task.max_items(),
+        &agent.prompt,
         &task.prompt,
         &run.prompt,
     )
     .await?;
-    Ok(compiled.map(|input| (task, repo, dir, input)))
-}
-
-/// The start of what the run printed: all of it, unless it's huge.
-fn read_start(path: &Path) -> String {
-    let mut bytes = Vec::new();
-    if let Ok(file) = File::open(path) {
-        let _ = file.take(OUTPUT_BYTES).read_to_end(&mut bytes);
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
+    Ok(compiled.map(|input| (task, repo, dir, line, input)))
 }

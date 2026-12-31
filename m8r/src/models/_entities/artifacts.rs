@@ -15,11 +15,19 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub html: String,
     pub dashboard_id: Option<i64>,
-    pub run_id: Option<i64>,
+    pub agent_task_run_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::agent_task_runs::Entity",
+        from = "Column::AgentTaskRunId",
+        to = "super::agent_task_runs::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Cascade"
+    )]
+    AgentTaskRuns,
     #[sea_orm(
         belongs_to = "super::dashboards::Entity",
         from = "Column::DashboardId",
@@ -28,24 +36,16 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Dashboards,
-    #[sea_orm(
-        belongs_to = "super::runs::Entity",
-        from = "Column::RunId",
-        to = "super::runs::Column::Id",
-        on_update = "NoAction",
-        on_delete = "Cascade"
-    )]
-    Runs,
+}
+
+impl Related<super::agent_task_runs::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentTaskRuns.def()
+    }
 }
 
 impl Related<super::dashboards::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Dashboards.def()
-    }
-}
-
-impl Related<super::runs::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Runs.def()
     }
 }

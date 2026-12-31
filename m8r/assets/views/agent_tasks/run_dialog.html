@@ -1,0 +1,7 @@
+{# "Run" asks in place: the form of the task in `run_form`, in a dialog that the page's script
+   opens (see `tasks/run_script.html`). #}
+{% set in_dialog = true %}
+<dialog id="run-{{ run_form.id }}" class="run" aria-labelledby="run-title-{{ run_form.id }}">
+  <h2 id="run-title-{{ run_form.id }}">Run {{ run_form.name }}</h2>
+  {% include "agent_tasks/run_form.html" %}
+</dialog>

@@ -205,11 +205,6 @@ HOST=https://m8r.schmit.net
 # The name of the account that m8r and its agents run as in the container, at its first
 # start. From then on the Settings page rules here too.
 M8R_USERNAME=$username
-# The agent's command, which a new task's form starts with. Each task then keeps a command
-# of its own, and a run pipes its prompt to that one, as the account. Nobody is there to
-# approve a tool call, so the agent skips the asking. For less, give it an --allowedTools
-# list here or in a task's command: to keep the watchlist, an agent runs curl.
-M8R_AGENT=claude -p --dangerously-skip-permissions
 # More Debian packages for the image, with spaces between them: what your tools need and the
 # image lacks (see $REPO/m8r/Containerfile). After a change, run install.
 M8R_PACKAGES=

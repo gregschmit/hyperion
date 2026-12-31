@@ -1,7 +1,7 @@
 use loco_rs::{boot::run_task, prelude::*, task};
 use m8r::{
     app::App,
-    models::runs::{self, Status},
+    models::agent_task_runs::{self, Status},
 };
 use serial_test::serial;
 
@@ -18,7 +18,10 @@ async fn the_runs_that_are_not_over_are_listed_on_the_command_line() {
 
     // With none, it says so.
     assert!(list().await.is_ok());
-    assert!(runs::Model::unfinished(db).await.unwrap().is_empty());
+    assert!(agent_task_runs::Model::unfinished(db)
+        .await
+        .unwrap()
+        .is_empty());
 
     // One run is over, one is in progress, and one waits.
     let over = start(db, queue(db, "docs", "/a", "cat").await, "p").await;
@@ -31,7 +34,7 @@ async fn the_runs_that_are_not_over_are_listed_on_the_command_line() {
 
     assert!(list().await.is_ok());
     // The list has the last two, oldest first.
-    let listed: Vec<_> = runs::Model::unfinished(db)
+    let listed: Vec<_> = agent_task_runs::Model::unfinished(db)
         .await
         .unwrap()
         .into_iter()

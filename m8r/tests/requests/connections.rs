@@ -47,9 +47,9 @@ async fn the_page_lists_the_connections_and_the_owner_revokes_one() {
         assert!(!header.contains(r#"<a href="/connections""#), "{page}");
 
         let site = site(&ctx).await;
-        let scopes = ["watchlist_items", "repos"];
+        let scopes = ["git_items", "repos"];
         let first = connect(&request, &site, "/first.json", &scopes).await;
-        let second = connect(&request, &site, "/second.json", &["runs"]).await;
+        let second = connect(&request, &site, "/second.json", &["agent_task_runs"]).await;
         let page = request.get("/connections").await.text();
         // A column goes by its name.
         let head = "<th>Client name</th><th>Scope</th><th>Created at</th>\
@@ -69,14 +69,17 @@ async fn the_page_lists_the_connections_and_the_owner_revokes_one() {
             "{page}"
         );
         // On a narrow screen a row has no head over it, so each cell says its column's name.
-        let scope = r#"<td class="mono" data-label="Scope">watchlist_items, repos</td>"#;
+        let scope = r#"<td class="mono" data-label="Scope">git_items, repos</td>"#;
         assert!(page.contains(scope), "{page}");
         for label in ["Created at", "Last used at"] {
             let cell = format!(r#"<td class="nowrap" data-label="{label}">"#);
             assert_eq!(page.matches(&cell).count(), 2, "{page}");
         }
         // The newest first.
-        let (runs, repos) = (page.find(">runs<").unwrap(), page.find(", repos<").unwrap());
+        let (runs, repos) = (
+            page.find(">agent_task_runs<").unwrap(),
+            page.find(", repos<").unwrap(),
+        );
         assert!(runs < repos, "{page}");
         assert_eq!(
             page.matches(r#"<span class="muted">never</span>"#).count(),
@@ -86,7 +89,7 @@ async fn the_page_lists_the_connections_and_the_owner_revokes_one() {
         // A use shows.
         assert_eq!(
             tools(&request, &second.access_token).await,
-            ["list_runs", "get_run"]
+            ["list_agent_task_runs", "get_agent_task_run"]
         );
         let page = request.get("/connections").await.text();
         assert_eq!(
@@ -95,7 +98,7 @@ async fn the_page_lists_the_connections_and_the_owner_revokes_one() {
         );
 
         // Revoke the first: its tokens stop at once, and the other connection goes on.
-        let id = id_of(&ctx.db, "watchlist_items,repos").await;
+        let id = id_of(&ctx.db, "git_items,repos").await;
         assert!(
             page.contains(&format!(r#"action="/connections/{id}/revoke""#)),
             "{page}"
@@ -146,7 +149,7 @@ async fn the_page_takes_a_session_or_a_token_that_covers_everything() {
         let named = token(
             &ctx,
             "named",
-            "watchlist_items,repos,tasks,runs,dashboards,artifacts",
+            "git_items,repos,agent_tasks,agent_task_runs,dashboards,artifacts",
         )
         .await;
         // A run's own token, while the run is in progress.

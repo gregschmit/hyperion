@@ -7,12 +7,14 @@ use serde_json::Value;
 
 use crate::models::Checked;
 
+pub mod agent_sessions;
+pub mod agent_task_runs;
+pub mod agent_tasks;
+pub mod agents;
+pub mod git_items;
 pub mod repos;
-pub mod runs;
 pub mod settings;
-pub mod tasks;
 pub mod terminals;
-pub mod watchlist_items;
 
 /// What a change answers: the thing as it's saved, or a 400 with the reason, which is the
 /// caller's to fix.

@@ -1,0 +1,21 @@
+{# The box that starts a session, as `start` says (see `views::start`). #}
+<form class="start" method="post" action="/agent_sessions">
+  {% if start.agent_id %}<input type="hidden" name="agent_id" value="{{ start.agent_id }}">{% endif %}
+  <textarea name="prompt" rows="{{ start.rows }}" aria-label="Prompt"
+            placeholder="Ask {{ start.agent }} something. Enter starts a session, and Shift+Enter starts a new line."
+            required{% if start.autofocus %} autofocus{% endif %}>{{ start.prompt }}</textarea>
+  <div class="buttons">
+    {% if start.repos %}
+    <label class="check">in
+      <select name="repo_id" aria-label="Repo">
+        <option value="">the directory of the repos</option>
+        {% for repo in start.repos %}
+        <option value="{{ repo.id }}"{% if repo.selected %} selected{% endif %}>{{ repo.path }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <button class="primary">Start</button>
+  </div>
+</form>
+{% include "agent_sessions/enter.html" %}

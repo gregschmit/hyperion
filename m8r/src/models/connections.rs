@@ -27,14 +27,14 @@ pub type Connections = Entity;
 /// `tokens::RESOURCES`. Each with what a client does with it, for the owner to read.
 pub const SCOPES: [(&str, &str); 3] = [
     (
-        "watchlist_items",
-        "Read the watchlist, and add, change and remove its items.",
+        "git_items",
+        "Read the git items, and add, change and remove them.",
     ),
     ("repos", "Read the repos that m8r works in."),
     (
-        "runs",
-        "Read the runs, each with its own prompt, its input (what its command got) and its \
-         output (what its command printed).",
+        "agent_task_runs",
+        "Read the runs, each with its own prompt, its input (what its agent got) and its \
+         output (what its agent printed).",
     ),
 ];
 

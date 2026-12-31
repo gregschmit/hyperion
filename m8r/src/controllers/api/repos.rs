@@ -48,7 +48,7 @@ pub async fn update(
     saved(Model::change(&ctx.db, git, id, changes).await?, repo)
 }
 
-/// Remove it, unless a watchlist item is in it or a task runs in it.
+/// Remove it, unless a git item is in it or a task runs in it.
 #[debug_handler]
 pub async fn remove(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
     let found = Model::find(&ctx.db, id).await?;

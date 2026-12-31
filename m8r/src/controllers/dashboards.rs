@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{
     initializers::access::Caller,
-    models::{artifacts::Owner, dashboards::Model},
+    models::{agents, artifacts::Owner, dashboards::Model},
     views,
 };
 
@@ -40,13 +40,17 @@ async fn page(
             })
         })
         .collect();
+    // The box at the top starts a session with the default agent, if m8r has one.
+    let agent = agents::Model::default(&ctx.db).await?;
+    let start = agent.map(|agent| views::start(None, &agent.name, Vec::new(), 2));
     let data = json!({
+        "start": start,
         "dashboards": tabs,
         "current": current.map(|board| board.id),
         "artifacts": artifacts,
         "problem": problem,
     });
-    views::page(v, ctx, caller, "dashboards/index.html", "dashboards", data).await
+    views::page(v, ctx, caller, "dashboards/index.html", "home", data).await
 }
 
 #[debug_handler]
