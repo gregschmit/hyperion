@@ -1,0 +1,8 @@
+{# Voice: talk in place of typing, and hear what the agent says. The script shows this
+   where the browser has a microphone to give (see /static/voice.js). #}
+<span class="voice" hidden>
+  <label class="check"><input type="checkbox" data-voice="on"> Voice</label>
+  <button type="button" data-voice="talk" hidden>Talk</button>
+  <canvas data-voice="meter" hidden></canvas>
+  <small data-voice="says" role="status"></small>
+</span>

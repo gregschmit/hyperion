@@ -15,7 +15,9 @@
       </select>
     </label>
     {% endif %}
+    {% include "agent_sessions/voice.html" %}
     <button class="primary">Start</button>
   </div>
 </form>
 {% include "agent_sessions/enter.html" %}
+<script src="{{ voice_script }}"></script>

@@ -415,6 +415,11 @@ form.start .buttons, form.reply .buttons { display: flex; flex-wrap: wrap; gap: 
 form.start .buttons label { margin-right: auto; }
 form.start .buttons select { max-width: 100%; }
 form.start .buttons button, form.reply .buttons button { padding: 0.4rem 1.1rem; }
+/* Voice: its switch, the button that records, the meter, and what m8r says of it. */
+.voice { display: inline-flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; }
+.voice canvas { width: 9rem; height: 1.75rem; }
+.voice small:empty { display: none; }
+form.start .buttons .voice label { margin-right: 0; }
 /* On the home page it's small, above the dashboards. */
 .quick-start { margin: 1.25rem 0 0; }
 .agents, .sessions { overflow-x: auto; }

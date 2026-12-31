@@ -14,3 +14,4 @@ pub mod terminals;
 pub mod tools;
 pub mod turns;
 pub mod views;
+pub mod voice;

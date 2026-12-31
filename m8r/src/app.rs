@@ -25,6 +25,7 @@ use crate::{
     tasks,
     terminals::Terminals,
     turns::Turns,
+    voice,
 };
 
 pub struct App;
@@ -61,6 +62,8 @@ impl Hooks for App {
         }
         // Where m8r may read an OAuth client's document. A test puts its own here.
         ctx.shared_store.insert(fetch::Policy::web());
+        // Where the speech models listen. A test puts its own here too.
+        ctx.shared_store.insert(voice::Services::hyperion());
         Ok(ctx)
     }
 
@@ -109,6 +112,7 @@ impl Hooks for App {
             .add_route(controllers::git_items::routes())
             .add_route(controllers::repos::routes())
             .add_route(controllers::terminals::routes())
+            .add_route(controllers::voice::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::tools::routes())
             .add_route(controllers::errors::routes())

@@ -108,6 +108,8 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/terminals/clone", "terminals"),
     ("GET", "/terminals/{id}", "terminals"),
     ("POST", "/terminals/{id}/close", "terminals"),
+    ("POST", "/voice/transcriptions", "voice"),
+    ("POST", "/voice/speech", "voice"),
     ("GET", "/settings", "settings"),
     ("POST", "/settings", "settings"),
     ("POST", "/settings/restart", "settings"),

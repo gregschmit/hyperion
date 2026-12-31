@@ -159,6 +159,15 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         "{page}"
     );
     assert!(!page.contains(r#"name="repo_id""#), "{page}");
+    // The box has the switch for voice, and the page the script that works it.
+    for part in [
+        r#"<span class="voice" hidden>"#,
+        r#"<input type="checkbox" data-voice="on"> Voice"#,
+        r#"<button type="button" data-voice="talk" hidden>Talk</button>"#,
+        r#"<script src="/static/voice.js?v="#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
     // The menu: the name goes home, and "AI" has the agents, the tasks, and what both did.
     assert!(page.contains(r#"<a href="/agents">Agents</a>"#), "{page}");
     assert!(
@@ -227,6 +236,9 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         "<p>Hello <strong>there</strong>.</p>",
         r#"<span class="status done">done</span>"#,
         r#"<form class="reply" method="post" action="/agent_sessions/1/turns">"#,
+        // The box for a reply has the switch for voice too.
+        r#"<span class="voice" hidden>"#,
+        r#"<script src="/static/voice.js?v="#,
     ] {
         assert!(page.contains(part), "{part}: {page}");
     }
@@ -425,6 +437,11 @@ async fn an_answer_shows_as_it_comes_and_stop_ends_it() {
         "new EventSource('/api/agent_sessions/1/turns/1/output')",
         r#"<form class="row" method="post" action="/agent_sessions/1/stop">"#,
         r#"<span class="status running">running</span>"#,
+        // With voice on, the page says what the agent says, and waits for the end of it.
+        r#"<span class="voice" hidden>"#,
+        r#"<script src="/static/voice.js?v="#,
+        "if (!tool) window.m8rVoice?.tell(id, html, open);",
+        "await window.m8rVoice?.over();",
     ] {
         assert!(page.contains(part), "{part}: {page}");
     }

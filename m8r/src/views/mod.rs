@@ -51,6 +51,13 @@ static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
     format!("/static/m8r.css?v={}", &digest[..8])
 });
 
+/// The address of the script for voice, which changes when the script does.
+static VOICE_SCRIPT: LazyLock<String> = LazyLock::new(|| {
+    let script = include_str!("../../assets/static/voice.js");
+    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
+    format!("/static/voice.js?v={}", &digest[..8])
+});
+
 /// What `base.html` puts in a page's head for the brand: its colors, for the browser's own
 /// parts, and its icons and manifest. A page that stands alone gets the same files as text,
 /// so they hold plain HTML and nothing for the template engine.
@@ -231,6 +238,7 @@ pub async fn page(
     };
     data["shared"] = json!(false);
     data["stylesheet"] = json!(*STYLESHEET);
+    data["voice_script"] = json!(*VOICE_SCRIPT);
     data["section"] = json!(section);
     data["error_count"] = json!(open.len());
     data["open_errors"] = json!(open);

@@ -48,7 +48,7 @@ nobody on the host.
   nothing of its own: it runs the repo's commands (see [Tools](#tools)).
 - **Runs and sessions.** A task starts its agent at its times, with nobody there, and each
   start is a run with a report. A session is a talk with an agent that you start, and reply
-  in.
+  in: by typing, or by [voice](#voice).
 - **A terminal in the browser.** The pages open a shell as the account, to look after its
   home. A sign-in, a clone and an update that you start each run in one.
 - **Your prompts.** An agent's prompt and a task's prompt are yours. m8r's own part, the git
@@ -361,6 +361,46 @@ task's runs start with nobody there. A session is for work that you're there for
   pages. So m8r's own restart refuses while an agent answers, and `m8r restart` on the host
   waits (see [Settings](#settings)). If m8r stops anyway, the turn failed, and its error says
   that m8r stopped.
+
+### Voice
+
+With voice, you talk to an agent in place of typing, and m8r says the agent's answer. The
+text is on the page as before.
+
+- **Voice** is a switch in each box that starts a session, in the box for a reply, and on a
+  session's page while the agent answers. Your browser keeps the choice, so it holds from
+  page to page. A browser that has no microphone to give shows no switch.
+- **Talk** records you. The browser asks for the microphone the first time. A meter shows
+  what the microphone hears. Stay quiet for a moment and m8r sends what you said, or select
+  the button again, which is then **Done**. m8r writes your words into the box and sends
+  them, as Enter does. If you typed something first, your words go after it. A recording
+  with no speech in it sends nothing.
+- **m8r says what the agent says,** a part at a time, when the agent has written the part.
+  It doesn't say the tools that the agent uses, code, tables or folded parts: those are to
+  read. The meter shows the voice. The page loads again, with the box for your reply, when
+  the voice is done.
+- **m8r doesn't listen by itself.** After an answer, select **Talk** to reply. Words that
+  m8r heard wrong would go to an agent that can do anything as the account.
+- **Voice off** stops the recording and the voice at once.
+- **A browser plays no sound for a page that nobody touched.** After you start a session by
+  voice, the session's page is new: if it stays silent, m8r says so, and a click on the page
+  starts the voice.
+- **Two models do the work,** each in a container of its own beside m8r's: one writes what
+  it hears (`stt`), one speaks (`tts`). m8r asks them at `stt:8000` and `tts:8000`, by
+  OpenAI's API for sound: `/v1/audio/transcriptions` and `/v1/audio/speech`. The two names
+  are in [voice.rs](src/voice.rs), and no setting changes them. On hyperion they are the
+  speech models of [the router's README](../README.md#speech). Where the names find no
+  model, the page says that m8r couldn't connect.
+- **The voice** is in [voice.rs](src/voice.rs) too, twice. `VOICE` names a voice of the
+  model that speaks now, Kokoro: two of its American female voices, mixed. `INSTRUCTIONS`
+  says the voice in words: kind, female, clear, an engineer, a mix of green and pink. Kokoro
+  reads no words about its voice, so the words change nothing yet. m8r sends them for a
+  model that reads them.
+- **The page asks m8r, and m8r asks the models.** `POST /voice/transcriptions` takes a WAV
+  file as its body, 8 MiB at most, and answers `{"text": …}`. The page makes the file from
+  the recording: one channel at 16 kHz. `POST /voice/speech` takes `{"text": …}`, 4000
+  characters at most, and answers with the sound. Only a signed-in browser gets either, or a
+  token of scope `all` (see [Access](#access)). m8r keeps no recording and no sound.
 
 ### Tasks
 
@@ -1013,7 +1053,7 @@ logo and web manifest, and what an OAuth client needs before it has a token (see
   part of m8r: a page shows them to no other token. Only `all` covers the settings too: no
   scope names them. A run's own token and a share link never open them. Only `all` covers
   the terminals as well: a terminal is a shell of the account that m8r runs as. The same
-  goes for the tools, whose commands run as that account.
+  goes for the tools, whose commands run as that account, and for [voice](#voice).
 - **A share link** gives whoever opens it 72 hours to read one run's command, prompt, input,
   output and attached artifacts. The guest can open an HTML attachment in its own tab
   until the same link expires. The link starts no session, grants no access to dashboards
@@ -1057,8 +1097,8 @@ m8r task revoke name:duet                                        # ends one
   with commas between them. A token for `agents`, `agent_sessions` or `agent_tasks` can have
   an agent do anything as the account: it writes a prompt, or starts an agent with one. Give
   each token the least it needs. No scope names the errors, the settings, the tools, the
-  connections or the terminals: only `all` covers them. m8r keeps a SHA-256 digest of each
-  token.
+  connections, the terminals or voice: only `all` covers them. m8r keeps a SHA-256 digest of
+  each token.
 - **The API** takes and gives JSON:
 
   ```sh

@@ -21,3 +21,4 @@ mod settings;
 mod sign_in_codes;
 mod terminals;
 mod tools;
+mod voice;

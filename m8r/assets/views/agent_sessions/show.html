@@ -39,6 +39,8 @@
 <form class="row" method="post" action="/agent_sessions/{{ session.id }}/stop">
   <button class="danger">Stop</button> <small>the agent ends, and what it said so far stays</small>
 </form>
+<p>{% include "agent_sessions/voice.html" %}</p>
+<script src="{{ voice_script }}"></script>
 <script>
   {
     // While the agent answers, m8r sends what it says and does as it comes. The page keeps
@@ -61,20 +63,26 @@
       steps.replaceChildren();
       shown.clear();
     });
-    on('step', ({ id, html, tool, open }) => change(() => {
-      let step = shown.get(id);
-      if (!step) {
-        step = steps.appendChild(document.createElement('div'));
-        shown.set(id, step);
-      }
-      step.className = `${tool ? 'tool' : 'said'}${open ? ' open' : ''}`;
-      step.innerHTML = html;
-      // What the agent writes in a part that folds shows as it comes.
-      if (open) for (const fold of step.querySelectorAll('details')) fold.open = true;
-    }));
-    // The turn is over: the page has the whole answer, and the box for a reply.
-    on('over', () => {
+    on('step', ({ id, html, tool, open }) => {
+      change(() => {
+        let step = shown.get(id);
+        if (!step) {
+          step = steps.appendChild(document.createElement('div'));
+          shown.set(id, step);
+        }
+        step.className = `${tool ? 'tool' : 'said'}${open ? ' open' : ''}`;
+        step.innerHTML = html;
+        // What the agent writes in a part that folds shows as it comes.
+        if (open) for (const fold of step.querySelectorAll('details')) fold.open = true;
+      });
+      // With voice on, m8r says what the agent says, and not what it does.
+      if (!tool) window.m8rVoice?.tell(id, html, open);
+    });
+    // The turn is over: the page has the whole answer, and the box for a reply. With voice
+    // on, it waits until the answer is said: a new page would cut the voice off.
+    on('over', async () => {
       events.close();
+      await window.m8rVoice?.over();
       location.reload();
     });
     // A connection that drops comes back by itself. One that m8r refuses doesn't.
@@ -87,9 +95,10 @@
 <form class="reply" method="post" action="/agent_sessions/{{ session.id }}/turns">
   <textarea name="prompt" rows="3" aria-label="Reply" required autofocus
             placeholder="Reply. Enter sends it, and Shift+Enter starts a new line.">{{ reply }}</textarea>
-  <p class="buttons"><button class="primary">Send</button></p>
+  <p class="buttons">{% include "agent_sessions/voice.html" %}<button class="primary">Send</button></p>
 </form>
 {% include "agent_sessions/enter.html" %}
+<script src="{{ voice_script }}"></script>
 <form method="post" action="/agent_sessions/{{ session.id }}/remove"
       onsubmit="return confirm('Remove this session?')">
   <button class="danger">Remove</button> <small>the session goes, with all that it says</small>
