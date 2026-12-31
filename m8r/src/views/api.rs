@@ -75,7 +75,7 @@ pub fn session((session, last): &agent_sessions::Listed) -> Value {
     json!({
         "id": session.id,
         "agent_id": session.agent_id,
-        // None: it works in the directory of the clones.
+        // None: it works in the account's home.
         "repo_id": session.repo_id,
         // The start of its first prompt.
         "name": session.name,

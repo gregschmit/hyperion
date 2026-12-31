@@ -327,10 +327,9 @@ task's runs start with nobody there. A session is for work that you're there for
   new line. The box on Home starts a session with the default agent. The box on an agent's
   page, and the one on the list of its sessions, start one with that agent. Your browser goes
   to the session's page.
-- **The place.** The agent works in the directory of the repos, which the dotfiles repo's
-  `m8r.toml` says (`repos_dir`), so it can go into any clone. The box of an agent can name one
-  repo in place of that: the agent then works in that repo's clone. The box on Home names
-  none.
+- **The place.** The agent works in the account's home directory, so it can go anywhere in
+  it: into any clone, and into the dotfiles. The box of an agent can name one repo in place
+  of that: the agent then works in that repo's clone. The box on Home names none.
 - **The first turn** gets the agent's prompt, compiled for a session, and then what you typed
   (see [Prompts](#prompts)). A later turn gets only what you typed: m8r has the tool take up
   its own conversation again, by the name that the tool gave it in the first turn.
@@ -1109,7 +1108,7 @@ m8r task revoke name:duet                                        # ends one
   seconds. A guest's stream lasts as long as its run.
 - **A session** starts with `POST /api/agent_sessions` (see [Sessions](#sessions)). The body
   has the `prompt`, and can have `agent_id` (left out: the default agent) and `repo_id` (left
-  out: the directory of the repos). The agent starts at once, and the answer is the session
+  out: the account's home directory). The agent starts at once, and the answer is the session
   with its `turns`, of which the first is `running`. m8r refuses a field that it doesn't
   know.
 

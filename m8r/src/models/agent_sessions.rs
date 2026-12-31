@@ -3,7 +3,7 @@
 //!
 //! A session keeps the tool that it began with, and the tool's own name for the talk, so
 //! that a reply takes the talk up again. It works in one place from its start to its end:
-//! the clone of its repo, or the directory of the clones.
+//! the clone of its repo, or the account's home.
 
 use std::collections::HashMap;
 
@@ -29,7 +29,7 @@ const NAME_LENGTH: usize = 80;
 pub struct Params {
     /// The agent to talk with. None: the default one.
     pub agent_id: Option<i64>,
-    /// The repo whose clone the agent works in. None: the directory of the clones.
+    /// The repo whose clone the agent works in. None: the account's home.
     pub repo_id: Option<i64>,
     /// What the agent gets, after its own prompt.
     pub prompt: String,

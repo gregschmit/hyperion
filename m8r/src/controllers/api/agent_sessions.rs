@@ -55,7 +55,7 @@ pub async fn show(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<
 }
 
 /// Start a session: with the agent `agent_id`, or with the default one, in the clone of the
-/// repo `repo_id`, or in the directory of the clones. Its agent starts at once, and the
+/// repo `repo_id`, or in the account's home. Its agent starts at once, and the
 /// answer is the session with its first turn, which is in progress.
 #[debug_handler]
 pub async fn create(State(ctx): State<AppContext>, Json(params): Json<Params>) -> Result<Response> {

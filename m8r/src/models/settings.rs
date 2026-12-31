@@ -677,12 +677,6 @@ impl Model {
         Ok(record.insert(db).await?)
     }
 
-    /// The directory of the clones: `repos_dir`, written whole.
-    #[must_use]
-    pub fn repos_place(&self) -> PathBuf {
-        place(self.repos_dir.trim(), &home())
-    }
-
     /// The directory of a repo's `path`. The path is from `repos_dir`, unless it says its
     /// whole place: one that starts with `/` or `~`.
     #[must_use]

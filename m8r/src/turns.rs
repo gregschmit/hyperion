@@ -257,13 +257,15 @@ async fn fail(ctx: &AppContext, turn: turns::Model, why: String) -> Result<Check
     Ok(Err(why))
 }
 
-/// Where the session's agent works: the clone of its repo, or the directory of the clones.
-/// Or why it has no place.
+/// Where the session's agent works: the clone of its repo, or the account's home. Or why it
+/// has no place.
 async fn place(ctx: &AppContext, session: &sessions::Model) -> Result<Checked<PathBuf>> {
-    let record = record::Model::get(&ctx.db).await?;
     let dir = match session.repo_id {
-        Some(id) => repos::Model::find(&ctx.db, id).await?.dir(&record),
-        None => record.repos_place(),
+        Some(id) => {
+            let record = record::Model::get(&ctx.db).await?;
+            repos::Model::find(&ctx.db, id).await?.dir(&record)
+        }
+        None => record::home(),
     };
     if !dir.is_dir() {
         return Ok(Err(format!("{} isn't a directory.", dir.display())));

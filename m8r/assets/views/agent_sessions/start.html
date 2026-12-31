@@ -8,7 +8,7 @@
     {% if start.repos %}
     <label class="check">in
       <select name="repo_id" aria-label="Repo">
-        <option value="">the directory of the repos</option>
+        <option value="">the home directory</option>
         {% for repo in start.repos %}
         <option value="{{ repo.id }}"{% if repo.selected %} selected{% endif %}>{{ repo.path }}</option>
         {% endfor %}

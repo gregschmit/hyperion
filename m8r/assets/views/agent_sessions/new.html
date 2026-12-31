@@ -14,7 +14,7 @@
   </select>
   <label for="repo_id">Repo <small>where the agent works: the repo's clone</small></label>
   <select id="repo_id" name="repo_id">
-    <option value="">the directory of the repos</option>
+    <option value="">the home directory</option>
     {% for repo in repos %}
     <option value="{{ repo.id }}"{% if repo.selected %} selected{% endif %}>{{ repo.path }}</option>
     {% endfor %}

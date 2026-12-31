@@ -45,7 +45,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello **th
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The app with a sandbox's shell, whose `claude` is `CLAUDE`, and a browser that's signed
-/// in. The clones are in the sandbox, so an agent with no repo works there.
+/// in. The clones are in the sandbox.
 async fn served(name: &str) -> (Sandbox, TestServer, AppContext) {
     let sandbox = Sandbox::new(name);
     let (mut request, ctx) = sandbox.served("cat").await;
@@ -147,8 +147,7 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
     assert!(page.contains(">Hello?</textarea>"), "{page}");
 
     // With one, the box is first on the page, and the dashboards are under it. It asks
-    // for a prompt and nothing else: the default agent answers, in the directory of the
-    // repos.
+    // for a prompt and nothing else: the default agent answers, in the home directory.
     agent(db, "opus").await;
     support::repo(db, "group/project", "").await;
     let page = request.get("/").await.text();
@@ -190,8 +189,8 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
     let first = over(db, 1).await;
     assert_eq!((first.status.as_str(), first.error.as_str()), ("done", ""));
     assert_eq!(first.output, "Hello **there**.");
-    // The agent started with the line that m8r wrote, in the directory of the repos, and
-    // got its own prompt and then what was typed.
+    // The agent started with the line that m8r wrote, in the home directory, and got its
+    // own prompt and then what was typed.
     assert_eq!(
         read(&sandbox, "args"),
         "-p --dangerously-skip-permissions --model opus --output-format stream-json --verbose \
@@ -202,7 +201,7 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
     assert!(input.ends_with(&format!("\n\n{typed}")), "{input}");
     assert_eq!(
         fs::canonicalize(read(&sandbox, "cwd").trim()).unwrap(),
-        fs::canonicalize(sandbox.path("git")).unwrap()
+        fs::canonicalize(std::env::home_dir().unwrap()).unwrap()
     );
     // The session has the tool's name for the talk. The file that the agent printed to is
     // gone: the turn's row has the answer.
@@ -218,7 +217,7 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
     for part in [
         "<h1>Session 1: What changed in !12?</h1>",
         r#"with <a href="/agents/1">opus</a>"#,
-        "the directory of the repos",
+        "the home directory",
         r#"<a href="/agents/1/sessions">Sessions</a>"#,
         "<pre>What changed in !12?\nSay it briefly.</pre>",
         "<p>Hello <strong>there</strong>.</p>",
