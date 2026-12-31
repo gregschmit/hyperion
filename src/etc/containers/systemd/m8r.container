@@ -39,15 +39,21 @@ Timezone=local
 # /etc/containers/networks/lan.json, a file with no room for a comment. install links that
 # file: podman makes no network itself for a subnet that the router has an interface in.
 #
-# The IPv4 address is set here, outside the pool of the LAN's DHCP (see dnsmasq.d/lan.conf).
-# nginx, the firewall and the m8r command know the container by it (see
+# The addresses are set here: the IPv4 one outside the pool of the LAN's DHCP (see
+# dnsmasq.d/lan.conf), and the IPv6 one with the same end (see 20-lan.network). nginx, the
+# firewall and the m8r command know the container by them (see
 # nginx/conf.d/m8r.schmit.net.conf, /etc/nftables.conf and /usr/bin/m8r). Podman's own DHCP
-# can't get one from the router: it sends its request out by the bridge, and what the bridge
-# sends doesn't come back to the router's DHCP server.
+# can't get an address from the router: it sends its request out by the bridge, and what the
+# bridge sends doesn't come back to the router's DHCP server.
 #
-# The IPv6 address is from the router's advertisements (SLAAC), like any LAN host's. Its last
-# half is from the MAC address, so it stays what it is. The firewall knows the MAC address too.
-Network=lan:ip=172.31.0.2,mac=02:6d:38:72:00:01
+# Only the router and its other containers open a connection to this one: the firewall keeps
+# out the LAN and all else, the same for each container.
+Network=lan:ip=172.31.0.2,ip6=2603:300a:2161:ca01::2,mac=02:6d:38:72:00:01
+# Nothing from the router's advertisements (SLAAC): the address above is the only one, and
+# the route by the router is fixed too. So `ipv6 off` on the router doesn't turn IPv6 off here.
+# "default", not "eth0": the container has ids of its own (UIDMap= above), so podman plugs
+# the interface in after this is set, and a start with "eth0" fails.
+Sysctl=net.ipv6.conf.default.accept_ra=0
 # For names, the router's dnsmasq and the LAN's domain, as DHCP gives them to a LAN host: `nas`
 # resolves, and `nas.home.arpa`.
 DNS=172.31.0.1

@@ -14,9 +14,10 @@
 #     (lan-port)---(rtr)       (c5)---(eth0) c5, a guest on guest6
 #                              (c6)---(eth0) c6, on the rXg's network
 #     (veth-m8r)---(eth0) m8r, in place of m8r's container
+#     (veth-stt)---(eth0) stt, in place of a speech model's container
 #
-# lan-port and veth-m8r are the ports of lan, the router's bridge, which has the router's LAN
-# addresses.
+# lan-port, veth-m8r and veth-stt are the ports of lan, the router's bridge, which has the router's
+# LAN addresses.
 # The ISPs' ports are in VLANs 2 and 3, which reach the router tagged on wan, as wan4 and wan6.
 #
 # Prints a PASS or FAIL line per check, and exits non-zero if any check fails. The fake hosts'
@@ -673,7 +674,7 @@ check $? "isp6 can't reach c1 on TCP 80"
 # Uncomment the example rules in nftables.conf: the IPv6 server rule and the port forward, both
 # for c1.
 c1_iid=::$(echo "$c1_ip6" | cut -d: -f5-8)
-sed -e "s|# \(iifname .*ip6 daddr .* == \)::2 |\1$c1_iid |" \
+sed -e "s|# \(iifname .*ip6 daddr .* == \)::10 |\1$c1_iid |" \
   -e "s|# \(iifname .*dnat to\) 172\.31\.0\.10:|\1 $c1_ip:|" /etc/nftables.conf >$LOG/nftables.conf
 nft list ruleset >$LOG/ruleset
 [ "$(diff /etc/nftables.conf $LOG/nftables.conf | grep -c "^>")" = 2 ] && nft -f $LOG/nftables.conf
@@ -732,12 +733,28 @@ check $? "c1 reaches both again by lan"
 
 # m8r and its agents run in a container, a host on the LAN: podman plugs its interface into lan,
 # the router's bridge, with the addresses of containers/systemd/m8r.container. A namespace on a
-# port of that bridge stands in for it. It gets its IPv6 address from the router's advertisements,
-# and reaches what a LAN host reaches: the internet (here, example.com, on isp4), the router's own
-# services, the LAN's hosts, and the rXg's network. Only the router opens a connection to its
-# pages, as nginx does (see nftables.conf).
-m8r_ip=$(sed -n 's/^Network=lan:ip=\([^,]*\),mac=.*/\1/p' /etc/containers/systemd/m8r.container)
-m8r_mac=$(sed -n 's/^Network=lan:ip=[^,]*,mac=//p' /etc/containers/systemd/m8r.container)
+# port of that bridge stands in for it. Its addresses are fixed, and it takes nothing from the
+# router's advertisements. It reaches what a LAN host reaches: the internet (here, example.com, on
+# isp4), the router's own services, the LAN's hosts, and the rXg's network. Only the router and
+# another container open a connection to it (see nftables.conf).
+#
+# Print part $2 (ip, ip6 or mac) of the Network= line in the unit of container $1.
+unit_net() {
+  sed -n "s/^Network=lan:\(.*,\)\{0,1\}$2=\([^,]*\).*/\2/p" "/etc/containers/systemd/$1.container"
+}
+# Each container's IPv6 address ends as its IPv4 one does. One with ids of its own (UIDMap=)
+# gets its interface after its sysctls are set, so its switch is the one for new interfaces.
+for name in m8r stt tts; do
+  unit=/etc/containers/systemd/$name.container
+  ip4=$(unit_net $name ip)
+  ip6=$(unit_net $name ip6)
+  if grep -q '^UIDMap=' $unit; then conf=default; else conf=eth0; fi
+  [ -n "$ip4" ] && [ "$ip6" = "${lan_net%/64}${ip4##*.}" ] && [ -n "$(unit_net $name mac)" ] &&
+    grep -qx "Sysctl=net.ipv6.conf.$conf.accept_ra=0" $unit
+  check $? "$name's unit sets its addresses, $ip4 and $ip6, and takes none from advertisements"
+done
+m8r_ip=$(unit_net m8r ip)
+m8r_mac=$(unit_net m8r mac)
 m8r_dns=$(sed -n 's/^DNS=//p' /etc/containers/systemd/m8r.container)
 [ -n "$m8r_ip" ] && [ -n "$m8r_mac" ] && [ "$m8r_dns" = 172.31.0.1 ]
 check $? "m8r's unit puts the container on lan, as $m8r_ip ($m8r_mac), with the router for names"
@@ -747,18 +764,25 @@ check $? "nginx and the m8r command know the container by that address"
 # Podman's own network for lan: it changes nothing on the bridge, and has no resolver.
 net=$(tr -d ' \n' </etc/containers/networks/lan.json)
 for part in '"network_interface":"lan"' '"mode":"unmanaged"' '"dns_enabled":false' \
-  '"subnet":"172.31.0.0/24"' '"gateway":"172.31.0.1"'; do
+  '"subnet":"172.31.0.0/24"' '"gateway":"172.31.0.1"' '"ipv6_enabled":true' \
+  "\"subnet\":\"$lan_net\"" "\"gateway\":\"$lan_ip6\""; do
   case $net in *"$part"*) ;; *) net="" ;; esac
 done
 [ -n "$net" ]
-check $? "podman's network for the container is the bridge lan as it is, with the LAN's subnet"
+check $? "podman's network for the container is the bridge lan as it is, with the LAN's subnets"
+# As podman sets the container up: the unit's sysctl, then the interface, with both addresses
+# and a route by each of the router's.
 ip netns add m8r
 ip -n m8r link set lo up
+ip netns exec m8r sysctl -qw \
+  "$(sed -n 's/^Sysctl=\(net\.ipv6\.conf\.default\..*\)/\1/p' /etc/containers/systemd/m8r.container)"
 ip -n m8r link add eth0 address "$m8r_mac" type veth peer name veth-m8r netns router
 ip link set veth-m8r master lan up
 ip -n m8r addr add "$m8r_ip/24" dev eth0
+ip -n m8r addr add "$(unit_net m8r ip6)/64" dev eth0
 ip -n m8r link set eth0 up
 ip -n m8r route add default via 172.31.0.1
+ip -n m8r -6 route add default via "$lan_ip6"
 ip -n isp4 addr add 192.0.2.80/32 dev lo
 for port in 22 80 443; do
   listen isp4 $port isp4
@@ -775,8 +799,18 @@ m8r_has_ip6() {
     [ -n "$(ip -n m8r -6 -o addr show dev eth0 scope global -tentative)" ]
 }
 within 10 m8r_has_ip6
-[ -n "$m8r_ip6" ] && ip -6 route show match "$m8r_ip6" dev lan | grep -q "^$lan_net "
-check $? "m8r's container configured $m8r_ip6 by SLAAC, in $lan_net"
+# The container's global IPv6 addresses, as ip prints them.
+m8r_ip6s() {
+  ip -n m8r -6 -o addr show dev eth0 scope global | awk '{ sub("/.*", "", $4); print $4 }'
+}
+[ "$(m8r_ip6s)" = "$(unit_net m8r ip6)" ] &&
+  ip -6 route show match "$m8r_ip6" dev lan | grep -q "^$lan_net "
+check $? "m8r's container has the address in its unit, $m8r_ip6, in $lan_net"
+# rdisc6 asks the router for an advertisement, and succeeds when one comes.
+ip netns exec m8r rdisc6 -1 -q eth0 >/dev/null 2>&1 && sleep 1 &&
+  [ "$(m8r_ip6s)" = "$(unit_net m8r ip6)" ] &&
+  [ "$(ip -n m8r -6 route show default | wc -l)" = 1 ]
+check $? "m8r's container takes no address and no route from the router's advertisement"
 [ "$(bridge -o link show | grep -c ' master lan ')" = 2 ] &&
   [ "$(cat /sys/class/net/lan/address)" = "$(mac lan-port)" ]
 check $? "with the container's port in it, lan keeps its MAC address"
@@ -791,7 +825,7 @@ done
 # The speech models are hosts on the LAN too, in containers of their own: m8r calls each by a
 # name, which the router gives the address in the model's unit.
 for name in stt tts; do
-  want=$(sed -n 's/^Network=lan:ip=\([^,]*\),mac=.*/\1/p' /etc/containers/systemd/$name.container)
+  want=$(unit_net $name ip)
   answer=$(ip netns exec m8r dig +short +time=2 +tries=1 "@$m8r_dns" $name 2>&1)
   [ -n "$want" ] && [ "$answer" = "$want" ]
   check $? "m8r's container looks up $name, the address in $name.container: $answer"
@@ -819,8 +853,22 @@ for port in 22 443; do
 done
 [ "$(tcp m8r "[$c1_ip6]:443")" = c1 ]
 check $? "m8r's container reaches c1 over IPv6"
-# The pages are for the router alone. Another container's bridge, as podman makes one, is one
-# more place that they are closed to.
+# The containers are for the router alone, and for each other. A second namespace on the bridge
+# stands in for a speech model's container, with its unit's addresses.
+stt_ip=$(unit_net stt ip)
+stt_ip6=$(unit_net stt ip6)
+ip netns add stt
+ip -n stt link set lo up
+ip netns exec stt sysctl -qw net.ipv6.conf.default.accept_ra=0
+ip -n stt link add eth0 address "$(unit_net stt mac)" type veth peer name veth-stt netns router
+ip link set veth-stt master lan up
+ip -n stt addr add "$stt_ip/24" dev eth0
+ip -n stt addr add "$stt_ip6/64" dev eth0 nodad
+ip -n stt link set eth0 up
+ip -n stt route add default via 172.31.0.1
+ip -n stt -6 route add default via "$lan_ip6"
+listen stt 8000 stt
+# Another container's bridge, as podman makes one, is one more place that they are closed to.
 ip netns add other
 ip -n other link set lo up
 ip -n other link add eth0 type veth peer name podman1 netns router
@@ -830,20 +878,32 @@ ip -n other addr add 10.89.0.2/24 dev eth0
 ip -n other link set eth0 up
 ip -n other route add default via 10.89.0.1
 sleep 1
-[ "$(tcp router "$m8r_ip:5150")" = pages ]
+[ "$(tcp router "$m8r_ip:5150")" = pages ] && [ "$(tcp router "[$m8r_ip6]:5150")" = pages ]
 check $? "the router (nginx) reaches m8r's pages in the container on TCP 5150, and gets the answer"
+[ "$(tcp router "$stt_ip:8000")" = stt ] && [ "$(tcp router "[$stt_ip6]:8000")" = stt ]
+check $? "the router reaches the speech model's container"
+[ "$(tcp m8r "$stt_ip:8000")" = stt ] && [ "$(tcp m8r "[$stt_ip6]:8000")" = stt ]
+check $? "m8r's container reaches the speech model's, over IPv4 and IPv6"
+[ "$(tcp stt "$m8r_ip:8080")" = agent ] && [ "$(tcp stt "$c1_ip:443")" = c1 ]
+check $? "the speech model's container reaches m8r's, and c1 on the LAN"
 ip -n isp4 route add "$m8r_ip/32" via "$wan4_ip"
 for c in c1 isp4 other; do
-  [ -z "$(tcp $c "$m8r_ip:5150")" ]
-  check $? "$c can't reach m8r's pages in the container"
+  [ -z "$(tcp $c "$m8r_ip:5150")" ] && [ -z "$(tcp $c "$m8r_ip:8080")" ] &&
+    [ -z "$(tcp $c "$stt_ip:8000")" ]
+  check $? "$c can't reach the containers"
 done
-[ -z "$(tcp c1 "[$m8r_ip6]:5150")" ]
-check $? "c1 can't reach m8r's pages over IPv6"
-[ -z "$(tcp isp6 "[$m8r_ip6]:5150")" ] && [ -z "$(tcp isp6 "[$m8r_ip6]:8080")" ]
-check $? "isp6 can't reach the container over IPv6"
-# All else in the container is open to the LAN, as on any LAN host.
-[ "$(tcp c1 "$m8r_ip:8080")" = agent ] && [ "$(tcp c1 "[$m8r_ip6]:8080")" = agent ]
-check $? "c1 reaches another port of the container, over IPv4 and IPv6"
+[ -z "$(tcp c1 "[$m8r_ip6]:5150")" ] && [ -z "$(tcp c1 "[$m8r_ip6]:8080")" ] &&
+  [ -z "$(tcp c1 "[$stt_ip6]:8000")" ]
+check $? "c1 can't reach the containers over IPv6"
+[ -z "$(tcp isp6 "[$m8r_ip6]:5150")" ] && [ -z "$(tcp isp6 "[$m8r_ip6]:8080")" ] &&
+  [ -z "$(tcp isp6 "[$stt_ip6]:8000")" ]
+check $? "isp6 can't reach the containers over IPv6"
+# Not with a rule that opens the LAN to the internet either: the containers' rule comes first.
+nft add rule inet hyperion forward iifname wan6 oifname lan accept
+[ "$(tcp isp6 "[$c1_ip6]:80")" = c1 ] && [ -z "$(tcp isp6 "[$m8r_ip6]:8080")" ] &&
+  [ -z "$(tcp isp6 "[$stt_ip6]:8000")" ]
+check $? "with the LAN open to isp6, isp6 reaches c1, and still no container"
+systemctl reload-or-restart nftables
 # If lan is ever gone, what the router sends to the container would follow the default route to
 # the internet, where another host can have its address (here, isp4). A route by wan4 stands in
 # for that.
@@ -858,6 +918,18 @@ ip -n isp4 addr del "$m8r_ip/32" dev lo
 sleep 1
 [ "$(tcp router "$m8r_ip:5150")" = pages ]
 check $? "by lan again, the router (nginx) reaches m8r's pages"
+# The same over IPv6, with isp6 for that other host.
+ip -n isp6 addr add "$m8r_ip6/128" dev lo
+listen isp6 5150 isp6
+ip -6 route add "$m8r_ip6/128" via "$wan6_gw" dev wan6
+sleep 1
+[ -z "$(tcp router "[$m8r_ip6]:5150")" ]
+check $? "the router sends nothing for the container to the internet over IPv6 either"
+ip -6 route del "$m8r_ip6/128" via "$wan6_gw" dev wan6
+ip -n isp6 addr del "$m8r_ip6/128" dev lo
+sleep 1
+[ "$(tcp router "[$m8r_ip6]:5150")" = pages ]
+check $? "by lan again, the router reaches m8r's pages over IPv6"
 
 ## Guest networks
 
@@ -1016,14 +1088,13 @@ peer=$(tcp c1 10.255.0.5:7)
 check $? "c1 reaches c6 on the rXg's network, from its own address (no NAT): $peer"
 [ "$(tcp c6 "$c1_ip:80")" = c1 ]
 check $? "c6 reaches c1"
-# m8r's container is a LAN host here too, but for its pages.
+# m8r's container reaches this network as a LAN host does. Nothing here reaches a container.
 peer=$(tcp m8r 10.255.0.5:7)
 [ "$peer" = "$m8r_ip" ]
 check $? "m8r's container reaches c6 on the rXg's network, from its own address: $peer"
-[ "$(tcp c6 "$m8r_ip:8080")" = agent ]
-check $? "c6 reaches another port of m8r's container"
-[ -z "$(tcp c6 "$m8r_ip:5150")" ]
-check $? "c6 can't reach m8r's pages in the container"
+[ -z "$(tcp c6 "$m8r_ip:5150")" ] && [ -z "$(tcp c6 "$m8r_ip:8080")" ] &&
+  [ -z "$(tcp c6 "$stt_ip:8000")" ]
+check $? "c6 can't reach the containers"
 # The guests and the rXg's network don't reach each other.
 [ -z "$(tcp c3 10.255.0.5:7)" ]
 check $? "c3 can't reach c6"

@@ -85,7 +85,8 @@ HostName=tts
 AddDevice=nvidia.com/gpu=1
 
 # A host on the LAN (see stt.container), which dnsmasq names tts.
-Network=lan:ip=172.31.0.4,mac=02:6d:38:72:00:03
+Network=lan:ip=172.31.0.4,ip6=2603:300a:2161:ca01::4,mac=02:6d:38:72:00:03
+Sysctl=net.ipv6.conf.eth0.accept_ra=0
 DNS=172.31.0.1
 DNSSearch=home.arpa
 

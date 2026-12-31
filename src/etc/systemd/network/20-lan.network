@@ -4,11 +4,12 @@
 # hosts use SLAAC or a static address.
 #
 # lan is a bridge (see 20-lan.netdev). Its ports are the LAN port (see 20-lan-port.network) and
-# the interface of m8r's container.
+# the interfaces of the containers (see /etc/containers/systemd).
 #
-# Give hosts that need a fixed public address (e.g. for DNS records) the interface ID ::2 to ::9 in
-# the LAN's /64, with the router as gateway. SLAAC never picks these: its interface IDs are random
-# or come from the MAC address.
+# Give a host that needs a fixed public address (e.g. for DNS records) the end of its IPv4 address
+# as its interface ID in the LAN's /64, with the router as gateway: ::10 for 172.31.0.10. The
+# containers have ::2 to ::4. SLAAC never picks these: its interface IDs are random or come from
+# the MAC address.
 [Match]
 Name=lan
 

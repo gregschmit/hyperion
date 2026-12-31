@@ -8,9 +8,13 @@
     {
       "subnet": "172.31.0.0/24",
       "gateway": "172.31.0.1"
+    },
+    {
+      "subnet": "2603:300a:2161:ca01::/64",
+      "gateway": "2603:300a:2161:ca01::1"
     }
   ],
-  "ipv6_enabled": false,
+  "ipv6_enabled": true,
   "internal": false,
   "dns_enabled": false,
   "options": {

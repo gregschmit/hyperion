@@ -3,7 +3,8 @@
 # stt.service from this file, like m8r.service from m8r.container.
 #
 # It has no key, and needs none: the container is a host on the LAN, as m8r's is, and the
-# firewall lets only the LAN in (see /etc/nftables.conf). m8r calls http://stt:8000.
+# firewall lets only the router and its other containers in (see /etc/nftables.conf). m8r calls
+# http://stt:8000.
 #
 # HOW TO CHANGE THE MODEL
 #
@@ -62,9 +63,12 @@ HostName=stt
 # The first GPU, and only it. `nvidia-smi` on the router shows what each model takes.
 AddDevice=nvidia.com/gpu=0
 
-# A host on the LAN, like m8r's container (see m8r.container): an address outside the DHCP pool,
-# which dnsmasq names stt (see dnsmasq.d/lan.conf).
-Network=lan:ip=172.31.0.3,mac=02:6d:38:72:00:02
+# A host on the LAN, like m8r's container (see m8r.container): addresses that are set here, the
+# IPv4 one outside the DHCP pool, which dnsmasq names stt (see dnsmasq.d/lan.conf).
+Network=lan:ip=172.31.0.3,ip6=2603:300a:2161:ca01::3,mac=02:6d:38:72:00:02
+# Nothing from the router's advertisements (SLAAC). "eth0", not "default" as in m8r.container:
+# with no ids of its own, the container has its interface before this is set.
+Sysctl=net.ipv6.conf.eth0.accept_ra=0
 DNS=172.31.0.1
 DNSSearch=home.arpa
 

@@ -66,7 +66,8 @@ When the ISP's IPv6 is broken and dual-stack clients suffer, `ipv6 off` (or `dis
 use IPv4, and `ipv6 on` (or `enable`) brings it back. `ipv6` alone prints which it is. Off lasts
 across reboots. It takes down `wan6`, and takes the IPv6 addresses off `lan` and `guest6`, so
 guests on `guest6` (IPv6-only) lose the internet. The public AAAA records stay, so outside clients
-try IPv6 first and have to fall back to IPv4.
+try IPv6 first and have to fall back to IPv4. So do the programs in the containers
+(`src/etc/containers/systemd/`), whose IPv6 addresses are fixed.
 
 ## Packet sizes on wan4
 
@@ -87,8 +88,9 @@ m8r, in `m8r/`, runs coding agents on a schedule to maintain repos, with pages a
 `m8r.schmit.net`. `install` builds its image and starts its container, and it runs nothing until
 it has a task: [m8r/README.md](m8r/README.md) says how to deploy and use it. m8r and its agents
 run in that one container (rootful podman), as an account that is nobody on the host. The
-container is a host on the LAN, with IPv4 and IPv6 like any device there, and only the router
-(nginx) reaches m8r's pages in it. The `m8r` command gets you in: `m8r shell`.
+container is a host on the LAN, with a fixed IPv4 and IPv6 address (`172.31.0.2` and `::2` of
+the LAN's prefix), and only the router (nginx) and its other containers reach it. The `m8r`
+command gets you in: `m8r shell`.
 
 ## GPUs
 
@@ -103,9 +105,10 @@ of them with `nvidia.com/gpu=0`.
 
 m8r's voice page talks and listens with two models, each on a GPU of its own and in a container
 of its own: `stt.service` (speech to text, `http://stt:8000`) and `tts.service` (text to speech,
-`http://tts:8000`). Both are hosts on the LAN, like m8r's container, so the LAN reaches them and
-nothing else does, and they take no key. They speak OpenAI's API (`/v1/audio/transcriptions`,
-`/v1/audio/speech`).
+`http://tts:8000`). Both are hosts on the LAN, like m8r's container and with the same rules:
+fixed addresses (`172.31.0.3` and `.4`, and `::3` and `::4` of the LAN's prefix), and only the
+router and its other containers reach them. So they take no key, and you try them from the router.
+They speak OpenAI's API (`/v1/audio/transcriptions`, `/v1/audio/speech`).
 
 All of it is in the two unit files, `src/etc/containers/systemd/stt.container` and
 `tts.container`: which model runs, the other models that were tried, how to change to one, how to

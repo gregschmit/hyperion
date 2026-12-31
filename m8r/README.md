@@ -89,7 +89,7 @@ nothing to do: it starts no agent until you give it work. Your part, in this ord
 
 1. Add `m8r.schmit.net` to public DNS.
 2. Load the new site, and the firewall's rules for the container. The container is a host
-   on the LAN, and with these rules only the router reaches m8r's pages in it:
+   on the LAN, and with these rules only the router and its other containers reach it:
 
    ```sh
    sudo nft -c -f /etc/nftables.conf && sudo systemctl reload-or-restart nftables
@@ -1683,7 +1683,7 @@ the file: `sudo rm /etc/default/m8r`. What its lines said:
 ### The container on the LAN
 
 The container was on a bridge of its own, `m8r0`, at `10.51.50.2`, with IPv4 only. It is now
-a host on the LAN, at `172.31.0.2`, with an IPv6 address from the router's advertisements
+a host on the LAN, at `172.31.0.2` and `2603:300a:2161:ca01::2`
 (see [On hyperion](#on-hyperion)). For that, the router's `lan` becomes a bridge, and the
 LAN port gets a new name, `lan-port`. Both happen at a reboot, so the whole network is down
 for as long as the router takes to boot. Do it while no run is in progress
@@ -1696,7 +1696,7 @@ for as long as the router takes to boot. Do it while no run is in progress
 2. After the reboot, run `sudo ./install` again. It starts the container with the new image.
 3. Check it: `networkctl` shows `lan` as a bridge and `lan-port` in it, a LAN device gets
    an address and reaches the internet over IPv4 and IPv6, and `m8r shell` gives you a shell
-   where `ip addr` shows `172.31.0.2` and an address of the LAN's IPv6 prefix.
+   where `ip addr` shows `172.31.0.2` and `2603:300a:2161:ca01::2`.
 4. Remove the network that podman made for the bridge of before:
    `sudo podman network rm m8r`.
 
@@ -1708,8 +1708,6 @@ What changes with it:
   in.
 - **The container reaches what a LAN host reaches.** So it no longer reaches a guest
   network, or another container's bridge.
-- **The LAN reaches the container,** but for m8r's pages: a server that an agent starts
-  there is open to the LAN and to the rXg's network (see [Security](#security)).
 - **The container starts with no firewall too.** Podman no longer turns the router's routing
   on for it, so the unit doesn't wait for `nftables.service`, `m8r firewall` is gone, and
   `m8r restart` no longer exits with 4.
@@ -1809,13 +1807,15 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   LAN port in it, and podman plugs the container in as one more port. Podman knows the
   bridge as its network `lan`, from
   [lan.json](../src/etc/containers/networks/lan.json): it takes the bridge as it is, and
-  adds no address, no rule and no resolver. The container has `172.31.0.2`, which
-  [m8r.container](../src/etc/containers/systemd/m8r.container) sets, outside the pool of
-  the LAN's DHCP. It is no DHCP client: podman's DHCP sends its request out by the bridge,
-  where a server on the router itself never gets it. Its IPv6 address is from the router's
-  advertisements (SLAAC), like any LAN device's, and ends in `6d:38ff:fe72:1`, from the MAC
-  address that the same file sets. For names it asks the router's dnsmasq, with the LAN's
-  domain: `nas` resolves, and `nas.home.arpa`.
+  adds no address, no rule and no resolver. The container has `172.31.0.2` and
+  `2603:300a:2161:ca01::2`, which
+  [m8r.container](../src/etc/containers/systemd/m8r.container) sets: the IPv4 address
+  outside the pool of the LAN's DHCP, and the IPv6 address with the same end. It is no DHCP
+  client: podman's DHCP sends its request out by the bridge, where a server on the router
+  itself never gets it. It takes nothing from the router's advertisements (SLAAC) either.
+  So the router's `ipv6 off` doesn't turn IPv6 off in the container: what it sends over
+  IPv6 then gets no answer, and a program there must fall back to IPv4 by itself. For names
+  it asks the router's dnsmasq, with the LAN's domain: `nas` resolves, and `nas.home.arpa`.
 - **The router from the container.** The router's names are what they are everywhere, with
   no answer of the router's own in place of public DNS: `schmit.net` and
   `hyperion.schmit.net` resolve to the WAN address. That address is the router's own, so a
@@ -1835,20 +1835,23 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   [the site's file](../src/etc/nginx/conf.d/m8r.schmit.net.conf) by themselves: after a
   change of the FQDN on the Settings page, change them there by hand, and add the name to
   public DNS.
-- **The firewall** knows the container by its IPv4 address and its MAC address. The rules
-  are in [nftables.conf](../src/etc/nftables.conf), and `test/check` proves them:
+- **The firewall** has the same rules for each container on the LAN: m8r's, and the two of
+  the speech models (see [the router's README](../README.md#speech)). It knows them by
+  their addresses. The rules are in [nftables.conf](../src/etc/nftables.conf), and
+  `test/check` proves them:
 
   | | |
   | :-- | :-- |
-  | From the container | What a LAN host reaches, over IPv4 and IPv6: the internet, the LAN, the rXg's network, and the router's own services (its DNS, its sites, SSH). Not a guest network, and not another container's bridge |
-  | To m8r's pages (TCP 5150) | Only the router opens a connection, as nginx does: any process on the router can, and so can a rootless container of the router, which connects through a helper process there. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
-  | To the container's other ports | The LAN and the rXg's network, as to any LAN host. Nothing on the internet or a guest network |
-  | To the container's address if `lan` is gone | Nothing leaves the router, and the request fails at once. nginx holds to that with no firewall loaded too: it sends from the router's address on `lan`, which is gone with `lan` |
+  | From a container | What a LAN host reaches, over IPv4 and IPv6: the internet, the LAN, the rXg's network, the router's own services (its DNS, its sites, SSH), and the other containers on the LAN. Not a guest network, and not another container's bridge |
+  | To a container | Only the router opens a connection, as nginx does to m8r's pages: any process on the router can, and so can a rootless container of the router, which connects through a helper process there. The other containers on the LAN do too, as m8r does to the speech models. Nothing on the internet, the LAN, a guest network, the rXg's network or another container's bridge does |
+  | To a container's address if `lan` is gone | Nothing leaves the router, and the request fails at once. nginx holds to that with no firewall loaded too: it sends from the router's address on `lan`, which is gone with `lan` |
 
-  A LAN host reaches the container through the bridge, where the router routes nothing. So
-  the pages have two rules: one in a table for the bridge, and one for what the router
-  routes. The kernel module `br_netfilter`, which Docker loads, must stay off the router:
-  with it, what the bridge gets passes the other chains too, and they drop it.
+  A LAN host reaches a container through the bridge, where the router routes nothing. So
+  there are two rules: one in a table for the bridge, and one for what the router routes.
+  The bridge's rule stops each TCP connection that a LAN host opens, and names no
+  container. It can't tell who began with UDP, so UDP passes: nothing in the containers
+  listens for it. The kernel module `br_netfilter`, which Docker loads, must stay off the
+  router: with it, what the bridge gets passes the other chains too, and they drop it.
 
   Podman changes nothing on the router for the container: no rule, no routing and no
   address. So the container starts with or without the firewall's unit
@@ -1952,11 +1955,12 @@ reaches the LAN and the router's own services, Redis among them.
   only a service's own login keeps it out. The router's Redis has none (see
   [redis.conf](../src/etc/redis/redis.conf)): such an agent reads and changes all that is
   in it, and can fill the router's memory through it.
-- **The LAN reaches the container, but for m8r's pages.** Only the router opens a
-  connection to the pages (TCP 5150). Every other port is open to the LAN and to the rXg's
-  network, as on any LAN host: what an agent serves in the container, with a dev server or
-  a debug port, any device there can use. Nothing on the internet or a guest network
-  reaches the container.
+- **Only the router reaches the container,** and the speech models' containers beside it.
+  No device on the LAN or the rXg's network opens a TCP connection to it, and nothing on
+  the internet or a guest network reaches it. So what an agent serves in the container,
+  with a dev server or a debug port, is for the router: get to it through the router, e.g.
+  `ssh -L 8080:172.31.0.2:8080 hyperion.schmit.net`. UDP is the exception: a LAN device
+  reaches what an agent serves on that.
 - **The memory limit protects the router from an accident,** and is no boundary against an
   agent. At the limit, the kernel ends a process in the container, and not one of the
   router's, as long as the limit leaves the router the memory that it needs (see
@@ -2015,9 +2019,9 @@ reaches the LAN and the router's own services, Redis among them.
   is the most. The counts are in m8r's memory. A restart forgets them, and so gives 50 more
   tries at most. A wrong try ends no code. The address is the last one in `X-Forwarded-For`,
   which nginx writes: what a caller puts in that header comes before it, and counts for
-  nothing. Only the router reaches m8r's pages, so nginx's word is what m8r gets. What
-  doesn't come through nginx can say any address: a program on the router, or an agent in
-  the container. For those only the 50 hold.
+  nothing. Only the router and its containers reach m8r's pages, so nginx's word is what
+  m8r gets. What doesn't come through nginx can say any address: a program on the router or
+  in a speech model's container, or an agent in m8r's. For those only the 50 hold.
 - **A stranger can keep the sign-in codes out.** Whoever sends wrong codes from 10 addresses
   uses up the 50, and can go on for as long as they like. No code gets in while that lasts,
   and a code expires after its 10 minutes. The passkeys work as before, so this stops a

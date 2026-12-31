@@ -4,7 +4,9 @@
 # dual-stack clients. Off takes down wan6, the IPv6-only uplink, and takes the IPv6 addresses off
 # lan and guest6, so dnsmasq advertises their prefixes as deprecated, and clients use IPv4. IPv4
 # doesn't use wan6, and lan keeps the link-local address that those advertisements come from.
-# Guests on guest6 are IPv6-only, so they lose the internet.
+# Guests on guest6 are IPv6-only, so they lose the internet. The containers on the LAN keep their
+# IPv6 addresses, which are fixed (see /etc/containers/systemd): what they send over IPv6 gets
+# no answer while it is off, and their programs fall back to IPv4 by themselves.
 #
 #   ipv6                 print on or off
 #   ipv6 on|enable       turn IPv6 on
