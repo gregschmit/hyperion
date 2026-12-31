@@ -38,6 +38,9 @@ Timezone=local
 # /etc/systemd/network/20-lan.netdev). Podman knows that bridge as its network "lan", from
 # /etc/containers/networks/lan.json, a file with no room for a comment. install links that
 # file: podman makes no network itself for a subnet that the router has an interface in.
+# Stop the containers on lan before that file changes, e.g. by a pull: a container that
+# stops after the change keeps its address taken, and doesn't start again (see "When
+# something is wrong" in /srv/hyperion/m8r/README.md).
 #
 # The addresses are set here: the IPv4 one outside the pool of the LAN's DHCP (see
 # dnsmasq.d/lan.conf), and the IPv6 one with the same end (see 20-lan.network). nginx, the

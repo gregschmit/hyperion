@@ -1887,6 +1887,12 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   write": on the host, `/var/lib/m8r/data` must be uid and gid 1001000's, and so must the
   account's home and all in it. "there's no database": an m8r that had a database doesn't
   start without it, so that it doesn't start with nothing. Go back to a copy, as below.
+  "requested ip address 172.31.0.2 is already allocated": podman's file for the network
+  ([lan.json](../src/etc/containers/networks/lan.json)) changed while the container ran,
+  so podman couldn't give the address back when the container stopped. A `git pull` does
+  that, because the file is a link into the repo. Stop `m8r`, `stt` and `tts`, and with
+  none of root's containers left (`sudo podman ps`), remove
+  `/run/containers/networks/ipam.db` and start them.
 - **The FQDN is wrong,** so m8r's address is a name that nginx doesn't serve. A session from
   before the change still opens Settings at the name that nginx serves: put the FQDN right
   there. With no session, run `m8r code` and type the code on the sign-in page at that name:
