@@ -90,6 +90,15 @@ run in that one container (rootful podman), as an account that is nobody on the 
 container is a host on the LAN, with IPv4 and IPv6 like any device there, and only the router
 (nginx) reaches m8r's pages in it. The `m8r` command gets you in: `m8r shell`.
 
+## GPUs
+
+The two RTX 3090s are for containers that run models. `install` adds NVIDIA's driver, with no X
+(compute only), and its container toolkit, both from NVIDIA's repo (see
+`src/etc/apt/sources.list.d/nvidia.sources`). dkms builds the kernel module for each kernel. After
+the install that adds the driver, reboot: `nouveau` holds the cards until then. `nvidia-smi` then
+lists both cards, and a container gets them with `podman run --device nvidia.com/gpu=all`, or one
+of them with `nvidia.com/gpu=0`.
+
 ## Testing
 
 `test/run` boots the router config in a Debian container with fake ISPs, LAN clients, and guests,

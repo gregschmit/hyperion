@@ -1,0 +1,7 @@
+# NVIDIA's own packages: its driver, for the RTX 3090s, and the toolkit that gives the GPUs to
+# containers. Debian's driver (550) is older than what CUDA 13 needs, and Debian doesn't package
+# the toolkit.
+Types: deb
+URIs: https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64
+Suites: /
+Signed-By: /etc/apt/keyrings/nvidia.asc

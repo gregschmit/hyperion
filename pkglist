@@ -15,6 +15,7 @@ git
 jq
 python3
 speedtest-cli
+vim
 podman
 # podman's resolver for a container's network: m8r's container asks it for names.
 aardvark-dns
@@ -24,3 +25,11 @@ passt
 
 # For the copies of m8r's database (see src/usr/bin/m8r). Its container runs on podman.
 sqlite3
+
+# The RTX 3090s, for containers that run models: NVIDIA's driver with no X (compute only), which
+# dkms builds for each kernel from its headers, and the toolkit that gives a container the GPUs.
+# From NVIDIA's own repo (see src/etc/apt/sources.list.d/nvidia.sources).
+linux-headers-amd64
+nvidia-kernel-open-dkms
+nvidia-driver-cuda
+nvidia-container-toolkit
