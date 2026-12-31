@@ -1,0 +1,3 @@
+# What tts.container keeps from one start to the next: the models that it got from Hugging Face,
+# and the voices that you gave Chatterbox. The models come back by themselves; the voices don't.
+[Volume]

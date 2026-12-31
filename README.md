@@ -99,6 +99,24 @@ the install that adds the driver, reboot: `nouveau` holds the cards until then. 
 lists both cards, and a container gets them with `podman run --device nvidia.com/gpu=all`, or one
 of them with `nvidia.com/gpu=0`.
 
+## Speech
+
+m8r's voice page talks and listens with two models, each on a GPU of its own and in a container
+of its own: `stt.service` (speech to text, `http://stt:8000`) and `tts.service` (text to speech,
+`http://tts:8000`). Both are hosts on the LAN, like m8r's container, so the LAN reaches them and
+nothing else does, and they take no key. They speak OpenAI's API (`/v1/audio/transcriptions`,
+`/v1/audio/speech`).
+
+All of it is in the two unit files, `src/etc/containers/systemd/stt.container` and
+`tts.container`: which model runs, the other models that were tried, how to change to one, how to
+set the voice, and how to tell the model the words to expect. What the models are given beside
+that is in `src/etc/speech/`. `install` links the files; start the units once with
+`sudo systemctl daemon-reload && sudo systemctl start stt tts`, and they start at each boot from
+then on. The first start pulls the images (29 GB) and a model.
+
+Each container has a limit on its RAM (`--memory` in its unit), so a model can't take what the
+router and m8r's agents need. `sudo podman stats --no-stream` shows what each uses.
+
 ## Testing
 
 `test/run` boots the router config in a Debian container with fake ISPs, LAN clients, and guests,

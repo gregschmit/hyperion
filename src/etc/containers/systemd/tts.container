@@ -1,0 +1,121 @@
+# Text to speech for m8r's voice page: a model on the second RTX 3090, in a container (see
+# /srv/hyperion/README.md, "Speech"). m8r sends it the agent's words and gets the sound. Podman
+# makes tts.service from this file. Like stt.container, it is a host on the LAN with no key.
+# m8r calls http://tts:8000/v1/audio/speech.
+#
+# HOW TO CHANGE THE MODEL
+#
+# Under "The model" below, one block of lines is on and the others are comments. Put "#" before
+# the lines of the block that is on, take it off those of the block you want, and run:
+#
+#   sudo systemctl daemon-reload && sudo systemctl restart tts
+#
+# `journalctl -fu tts` shows the start, and `curl http://tts:8000/health` answers once it is up.
+# To hear it by hand (take "voice" out for the model's own):
+#
+#   curl http://tts:8000/v1/audio/speech -H 'Content-Type: application/json' -o hello.mp3 \
+#     -d '{"input": "Hello from hyperion.", "voice": "af_heart", "response_format": "mp3"}'
+#
+# THE MODELS (tried on this box on 2026-12-31, each with a sentence of 6 seconds)
+#
+# 1. Kokoro 82M (hexgrad, Apache 2.0), on the Kokoro-FastAPI server. On.
+#    0.06 s for the sentence. 1 GB of the GPU, 1.4 GB of RAM. It has the voices that it comes
+#    with (72), and can't copy one. The model is in the image, so it starts with no internet.
+# 2. Chatterbox (Resemble AI, MIT), on vLLM-Omni.
+#    1.8 s for the sentence. 5 GB of the GPU, up to 5.7 GB of RAM. One voice of its own, or any
+#    voice from a recording of 10 seconds. Its first start gets 13 GB from Hugging Face, into
+#    the volume "tts". vLLM-Omni's document says it can send the sound as it makes it ("stream":
+#    true, "stream_format": "audio", "response_format": "wav"); that was not tried here.
+#
+# Not tried here. vLLM-Omni serves these: block 2 with the model's name, and a deploy file with
+# the model's own stages, sized for a 3090 as /etc/speech/chatterbox.yaml is (the image has one
+# for each, sized for a bigger GPU, in vllm_omni/deploy/):
+#    Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign (Alibaba, Apache 2.0): makes a voice from a description
+#    bosonai/higgs-audio-v3-tts-4b (Boson AI; not for commercial use)
+#    fishaudio/s2-pro (Fish Audio; its own licence)
+# These need a server of their own, which nobody has set up here: Orpheus 3B (Canopy Labs,
+# Apache 2.0), Sesame CSM-1B (Apache 2.0), NVIDIA Magpie TTS, Zyphra ZONOS3-Mini (Apache 2.0),
+# Microsoft VibeVoice Realtime (MIT).
+# Too big for the two 3090s: Fish Audio Drama 3 (35B), first in the listening tests.
+#
+# THE VOICE
+#
+# These models have no "system prompt". The request says which voice, and m8r writes the
+# request. What this file sets is the voice of a request that names none.
+#
+# Kokoro: "voice" in the request is the name of one of its voices, and
+# `curl http://tts:8000/v1/audio/voices` lists them. A name starts with the accent (a American,
+# b British) and f or m: af_heart, af_bella, am_michael, bm_george. Two mixed into one:
+# "af_heart+am_michael". "speed" is 1.0 as a rule. DEFAULT_VOICE in block 1 is the voice of a
+# request that names none. It takes no description of a voice in words.
+#
+# Chatterbox: a recording is the voice. Give it one once, of 10 seconds of clean speech, and it
+# stays in the volume "tts":
+#
+#   curl http://tts:8000/v1/audio/voices -F name=greg -F consent=mine -F audio_sample=@greg.wav
+#
+# Then "voice": "greg" in the request; "default" is its own. exaggeration and cfg_weight in
+# /etc/speech/chatterbox.yaml set how strong the emotion is and the pace, for every request
+# that names neither (a request names them in "extra_params"). It takes no description in words
+# either.
+#
+# A voice from a description ("a calm, low voice, a little hoarse") needs a model that is made
+# for that. Of the models above, only Qwen3-TTS VoiceDesign is: the description goes in the
+# request's "instructions".
+#
+# HOW A WORD IS SAID
+#
+# A model says what the text says, and no list on this side corrects it. So correct the text
+# before it gets here:
+# - In the agent's own instructions, which m8r keeps: tell it that it is heard and not read, and
+#   how to write the words that come out wrong ("write m8r as maintainer").
+# - Kokoro only: give a word its sounds in the text, [m8r](/meɪntˈeɪnəɹ/). The sounds are IPA.
+# Kokoro reads numbers, units and addresses as words by itself, and says nginx as "engine x".
+[Unit]
+Description=Text to speech, for m8r
+Wants=network-online.target
+After=network-online.target nftables.service nvidia-cdi-refresh.service
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=tts
+HostName=tts
+
+# The second GPU, and only it: what m8r hears and what it says never wait for each other.
+AddDevice=nvidia.com/gpu=1
+
+# A host on the LAN (see stt.container), which dnsmasq names tts.
+Network=lan:ip=172.31.0.4,mac=02:6d:38:72:00:03
+DNS=172.31.0.1
+DNSSearch=home.arpa
+
+# What block 2 keeps: Chatterbox, and the voices that you gave it
+# (`podman volume inspect systemd-tts`). Kokoro keeps nothing.
+Volume=tts.volume:/data:U
+# The files that the blocks name, from the repo.
+Volume=/srv/hyperion/src/etc/speech:/etc/speech:ro
+
+# ---- The model: one block is on ----
+
+# 1. Kokoro 82M. The memory is RAM, not the GPU's: the router and m8r's agents need the rest.
+Image=ghcr.io/remsky/kokoro-fastapi-gpu:v0.11.1
+Environment=PORT=8000 DEFAULT_VOICE=af_heart
+PodmanArgs=--memory=3g
+
+# 2. Chatterbox, on vLLM-Omni, as an account that is nobody on the router. pyloudnorm is a
+# package that the image lacks, and that vLLM-Omni needs for this model.
+#Image=docker.io/vllm/vllm-omni:v0.36.0
+#User=2000000:2000000
+#Environment=HOME=/data HF_HOME=/data/hf
+#Exec=sh -c "pip install --user -q pyloudnorm==0.1.1 && exec vllm serve ResembleAI/chatterbox --revision 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 --omni --deploy-config /etc/speech/chatterbox.yaml --host 0.0.0.0 --port 8000"
+#ShmSize=2g
+#PodmanArgs=--memory=8g
+
+[Service]
+Restart=always
+RestartSec=10
+# The first start pulls the image (8 GB, or 21 GB for block 2).
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

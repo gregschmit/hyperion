@@ -1,0 +1,104 @@
+# Speech to text for m8r's voice page: a model on the first RTX 3090, in a container (see
+# /srv/hyperion/README.md, "Speech"). m8r sends it what you said and gets the text. Podman makes
+# stt.service from this file, like m8r.service from m8r.container.
+#
+# It has no key, and needs none: the container is a host on the LAN, as m8r's is, and the
+# firewall lets only the LAN in (see /etc/nftables.conf). m8r calls http://stt:8000.
+#
+# HOW TO CHANGE THE MODEL
+#
+# Under "The model" below, one block of lines is on and the others are comments. Put "#" before
+# the lines of the block that is on, take it off those of the block you want, and run:
+#
+#   sudo systemctl daemon-reload && sudo systemctl restart stt
+#
+# A model's first start gets it from Hugging Face (a few GB), into the volume "stt".
+# `journalctl -fu stt` shows the start, and `curl http://stt:8000/health` answers once it is up.
+# To try it by hand, with any recording:
+#
+#   curl http://stt:8000/v1/audio/transcriptions -F file=@recording.wav
+#
+# THE MODELS (tried on this box on 2026-12-31, each with a clip of 13 seconds)
+#
+# 1. Granite Speech 5.0 2B (IBM, Apache 2.0), on vLLM. On.
+#    0.2 s for the clip. 6 GB of the GPU, up to 3.8 GB of RAM. The most accurate of the small
+#    models on the Open ASR leaderboard. It takes a prompt, so it can be told the words to
+#    expect: see "What the model is told" below.
+# 2. Nemotron Speech Streaming en 0.6B (NVIDIA, NVIDIA Open Model License), on the small server
+#    in /etc/speech/nemotron-server.py: vLLM can't serve it, because it is no LLM.
+#    0.08 s for the clip. 3 GB of the GPU, up to 4.1 GB of RAM. It writes punctuation and
+#    capitals by itself, and takes no prompt and no keywords: it wrote m8r as "M eight R". The
+#    server answers /v1/audio/transcriptions only, with a whole recording's text at once; the
+#    model can also give words as you speak, which the server doesn't do yet.
+#
+# Not tried here. vLLM serves these, so put the name in block 1 in place of Granite's, and
+# take out --revision, --ignore-patterns and --chat-template, which are Granite's own:
+#    openai/whisper-large-v3-turbo (OpenAI, MIT)
+#    Qwen/Qwen3-ASR-1.7B (Alibaba, Apache 2.0): close to Granite on the leaderboard
+# nvidia/nemotron-3.5-asr-streaming-0.6b (NVIDIA) is model 2 with 40 languages; it may run with
+# MODEL set to its name in block 2.
+# Too big for one 3090: Salesforce SOV-Transcribe-1 (27B), NVIDIA Nemotron 3.5 Transcribe (30B).
+#
+# WHAT THE MODEL IS TOLD (its "system prompt")
+#
+# Granite reads a line of text with each recording. That line is in
+# /etc/speech/granite-speech.jinja, with the list of words to expect (names, acronyms): change
+# it there, then `sudo systemctl restart stt`. It applies to a request that brings a recording
+# and no text, on /v1/chat/completions. A request with text of its own gets that text instead.
+# /v1/audio/transcriptions never reads the file: vLLM gives it one fixed line, for plain text in
+# lower case. The file shows the lines that Granite knows.
+[Unit]
+Description=Speech to text, for m8r
+Wants=network-online.target
+# After the unit that lists the GPUs for containers: with no list yet, podman finds no GPU, and
+# this unit starts again.
+After=network-online.target nftables.service nvidia-cdi-refresh.service
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=stt
+HostName=stt
+
+# The first GPU, and only it. `nvidia-smi` on the router shows what each model takes.
+AddDevice=nvidia.com/gpu=0
+
+# A host on the LAN, like m8r's container (see m8r.container): an address outside the DHCP pool,
+# which dnsmasq names stt (see dnsmasq.d/lan.conf).
+Network=lan:ip=172.31.0.3,mac=02:6d:38:72:00:02
+DNS=172.31.0.1
+DNSSearch=home.arpa
+
+# Not root: an account that is nobody on the router. The models that it gets, and the Python
+# packages that a block adds, stay in the volume (`podman volume inspect systemd-stt`).
+User=2000000:2000000
+Volume=stt.volume:/data:U
+Environment=HOME=/data HF_HOME=/data/hf
+# The files that the blocks name, from the repo.
+Volume=/srv/hyperion/src/etc/speech:/etc/speech:ro
+ShmSize=2g
+# RAM, not GPU memory: the router and m8r's agents need the rest. Past it, the kernel ends the
+# model and not something of theirs.
+PodmanArgs=--memory=6g
+
+# ---- The model: one block is on ----
+
+# 1. Granite Speech 5.0 2B, on vLLM. --gpu-memory-utilization is the part of the GPU that it
+# may take: more gives no better text, only more requests at once. out_llm.safetensors is a
+# file of the model's repo that vLLM can't load, and doesn't need.
+Image=docker.io/vllm/vllm-omni:v0.36.0
+Exec=vllm serve ibm-granite/granite-speech-5.0-2b --revision cf467f6cc2698739019113bc71739c4663b81d80 --max-model-len 2048 --gpu-memory-utilization 0.3 --ignore-patterns "original/**/*" out_llm.safetensors --chat-template /etc/speech/granite-speech.jinja --host 0.0.0.0 --port 8000
+
+# 2. Nemotron Speech Streaming en 0.6B, on its own small server. librosa is a package that the
+# image lacks, and that the model's code needs.
+#Image=docker.io/vllm/vllm-omni:v0.36.0
+#Environment=MODEL=nvidia/nemotron-speech-streaming-en-0.6b REVISION=ebe59e5a817142986528bbbee5dba8db7b38ed50
+#Exec=sh -c "pip install --user -q librosa==1.0.1 && exec python3 /etc/speech/nemotron-server.py"
+
+[Service]
+Restart=always
+RestartSec=10
+# The first start pulls the image (21 GB).
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

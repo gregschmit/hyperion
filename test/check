@@ -788,6 +788,14 @@ for name in example.com client1.home.arpa; do
   [ "$answer" = "$want" ]
   check $? "m8r's container looks up $name at the router: $answer"
 done
+# The speech models are hosts on the LAN too, in containers of their own: m8r calls each by a
+# name, which the router gives the address in the model's unit.
+for name in stt tts; do
+  want=$(sed -n 's/^Network=lan:ip=\([^,]*\),mac=.*/\1/p' /etc/containers/systemd/$name.container)
+  answer=$(ip netns exec m8r dig +short +time=2 +tries=1 "@$m8r_dns" $name 2>&1)
+  [ -n "$want" ] && [ "$answer" = "$want" ]
+  check $? "m8r's container looks up $name, the address in $name.container: $answer"
+done
 for port in 22 80 443; do
   [ "$(tcp m8r "192.0.2.80:$port")" = isp4 ]
   check $? "m8r's container reaches the internet (example.com) on TCP $port"

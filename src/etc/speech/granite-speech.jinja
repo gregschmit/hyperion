@@ -1,0 +1,30 @@
+{#- What Granite Speech is told with a recording: the model's own chat template, plus a line for a
+    request that brings a recording and no text (see /etc/containers/systemd/stt.container). After
+    a change: sudo systemctl restart stt
+
+    The lines that Granite knows (from its model card). One line does one thing: with keywords,
+    the text comes in lower case with no punctuation.
+
+      can you transcribe the speech into a written format?
+          Plain text, in lower case.
+      transcribe the speech with proper punctuation and capitalization.
+          With punctuation and capitals.
+      transcribe the speech to text. Keywords: nginx, m8r, nftables
+          Plain text, and the model expects the words in the list: names, acronyms, commands.
+          Up to 2000 of them. Write each as you want it in the text. The list
+          doesn't always win: in a test the model wrote m8r, ndppd and nftables from it, and
+          still wrote nginx as "engine x".
+      translate the speech to English.
+          Or to French, German, Spanish, Japanese, Italian, Mandarin.
+-#}
+{%- set told = "transcribe the speech to text. Keywords: hyperion, m8r, nginx, nftables, ndppd, dnsmasq, podman, vLLM, Nemotron, GitHub, GitLab, rXg" -%}
+{%- for message in messages -%}
+{%- if message['role'] == 'user' -%}
+{%- set text = message['content'] -%}
+{%- if text | replace('<|audio|>', '') | trim == '' -%}{%- set text = text ~ told -%}{%- endif -%}
+USER: {{ text }}
+ ASSISTANT:
+{%- elif message['role'] == 'assistant' -%}
+{{ message['content'] }}
+{%- endif -%}
+{%- endfor -%}

@@ -1,0 +1,3 @@
+# What stt.container keeps from one start to the next: the models that it got from Hugging Face.
+# All of it comes back by itself, so nothing here needs a backup.
+[Volume]
