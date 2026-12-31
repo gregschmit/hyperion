@@ -39,6 +39,10 @@ Timezone=local
 # m8r.network).
 Network=m8r.network
 IP=10.51.50.2
+# Nothing of the router's /etc/hosts: it says that the router's own name is the loopback
+# address, which in the container is the container. So that name resolves as it does
+# everywhere, to the router.
+PodmanArgs=--hosts-file=none
 # IPv4 only: with no IPv6 address at all, an agent tries none.
 Sysctl=net.ipv6.conf.all.disable_ipv6=1
 # ping works for the account, which has no right to a raw socket.

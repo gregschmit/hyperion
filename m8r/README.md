@@ -1766,6 +1766,15 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
   bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
   full name: `nas.home.arpa`, and not `nas`.
+- **The router from the container.** The router's names are what they are everywhere, with
+  no answer of the router's own in place of public DNS: `schmit.net` and
+  `hyperion.schmit.net` resolve to the WAN address. That address is the router's own, so a
+  connection to it arrives there, and nothing translates it. The container's `/etc/hosts`
+  has nothing of the router's (see [m8r.container](../src/etc/containers/systemd/m8r.container)).
+  `10.51.50.1` and `host.containers.internal` are the router too. m8r's public key is in
+  `/home/gns/.ssh/authorized_keys`, so `ssh gns@schmit.net` gives an agent a shell on the
+  router, with `sudo` (see [Security](#security)). `install` doesn't write that line: for a
+  new key pair, or on a new box, add the SSH public key of the Settings page by hand.
 - **nginx** serves `m8r.schmit.net` with a Let's Encrypt certificate, and passes requests to
   the container at `10.51.50.2:5150`. It keeps requests that carry a share link's token out
   of its log, and tells m8r the caller's address (`X-Forwarded-For`). It limits how often one
@@ -1877,6 +1886,13 @@ reaches the LAN and the router's own services, Redis among them.
   account is no user there. Of the host's files, the container has its two directories. It
   has the host's kernel, though: a container isn't a virtual machine, and a bug in the
   kernel can open it.
+- **On hyperion, the account has the router all the same.** m8r's public key is in the
+  `authorized_keys` of `gns` there, so that a task can work on the router: an agent runs
+  `ssh gns@schmit.net`, and `gns` has `sudo` with no password. So an agent that an issue has
+  turned is root on the router, and the container is there for order, and is no boundary.
+  The line has no `from=`: the key opens the router from the internet too, for whoever has
+  m8r's private key (see **m8r's SSH key is in its database** below). To take the access
+  away, remove the line.
 - **The network doesn't keep the account in.** The container opens a connection to
   anything that the router reaches: the internet, every device on the LAN and the guest
   networks, the rXg's network, and the router's own services (SSH, Postgres, Redis, the
