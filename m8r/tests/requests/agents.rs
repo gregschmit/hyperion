@@ -119,7 +119,7 @@ async fn agents_are_added_changed_and_removed() {
             "<h1>opus high</h1>",
             r#"<input type="hidden" name="agent_id" value="1">"#,
             r#"placeholder="Ask opus high something."#,
-            r#"<p><a href="/agents/1/sessions">Sessions</a></p>"#,
+            r#"<p><a href="/agent_sessions?agent_id=1">Sessions</a></p>"#,
             r#"value="opus high""#,
             r#"<option value="high" selected>high</option>"#,
             r#"name="default" value="true" checked>"#,
@@ -206,7 +206,7 @@ async fn agents_are_added_changed_and_removed() {
             r#"<td data-label="Model">opus</td>"#,
             r#"<td data-label="Effort">high</td>"#,
             r#"<td data-label="Tasks"><div>nightly review</div></td>"#,
-            r#"<form method="get" action="/agents/1/sessions"><button>Sessions</button></form>"#,
+            r#"<form method="get" action="/agent_sessions"><input type="hidden" name="agent_id" value="1"><button>Sessions</button></form>"#,
             r#"<form method="get" action="/agents/1"><button>Edit</button></form>"#,
         ] {
             assert!(rows[1].contains(part), "{part}: {}", rows[1]);
@@ -229,7 +229,7 @@ async fn agents_are_added_changed_and_removed() {
 
         for (path, post) in [
             ("/agents/9", false),
-            ("/agents/9/sessions", false),
+            ("/agent_sessions?agent_id=9", false),
             ("/agents/9", true),
             ("/agents/9/remove", true),
         ] {

@@ -24,10 +24,12 @@
   <nav>
     {# The summary is the entry, and it shows as the current one for a page of its menu. #}
     <details class="menu">
-      <summary{% if section in ["agents", "agent_tasks"] %} aria-current="true"{% endif %}>Agent</summary>
+      <summary{% if section in ["agents", "agent_tasks", "agent_task_runs", "agent_sessions"] %} aria-current="true"{% endif %}>AI</summary>
       <div>
         <a href="/agents"{% if section == "agents" %} aria-current="page"{% endif %}>Agents</a>
+        <a href="/agent_sessions"{% if section == "agent_sessions" %} aria-current="page"{% endif %}>Sessions</a>
         <a href="/agent_tasks"{% if section == "agent_tasks" %} aria-current="page"{% endif %}>Tasks</a>
+        <a href="/agent_task_runs"{% if section == "agent_task_runs" %} aria-current="page"{% endif %}>Runs</a>
       </div>
     </details>
     <a href="/git_items"{% if section == "git_items" %} aria-current="page"{% endif %}>Git items</a>

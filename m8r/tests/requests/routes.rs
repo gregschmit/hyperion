@@ -59,14 +59,14 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/agents/{id}", "agents"),
     ("POST", "/agents/{id}", "agents"),
     ("POST", "/agents/{id}/remove", "agents"),
-    // The list of an agent's sessions is a page of the agent.
-    ("GET", "/agents/{id}/sessions", "agents"),
+    ("GET", "/agent_sessions", "agent_sessions"),
     // The walk sends no prompt, so a caller who gets in starts no agent.
     ("POST", "/agent_sessions", "agent_sessions"),
     ("GET", "/agent_sessions/{id}", "agent_sessions"),
     ("POST", "/agent_sessions/{id}/turns", "agent_sessions"),
     ("POST", "/agent_sessions/{id}/stop", "agent_sessions"),
     ("POST", "/agent_sessions/{id}/remove", "agent_sessions"),
+    ("GET", "/agent_task_runs", "agent_task_runs"),
     ("GET", "/agent_task_runs/{id}", "agent_task_runs +share"),
     // What takes a run back undoes a task's "Run".
     (
@@ -98,8 +98,6 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/agent_tasks/{id}/remove", "agent_tasks"),
     ("GET", "/agent_tasks/{id}/run", "agent_tasks"),
     ("POST", "/agent_tasks/{id}/run", "agent_tasks"),
-    // The list of a task's runs is a page of the task.
-    ("GET", "/agent_tasks/{id}/runs", "agent_tasks"),
     ("GET", "/repos", "repos"),
     ("POST", "/repos", "repos"),
     ("POST", "/repos/{id}", "repos"),

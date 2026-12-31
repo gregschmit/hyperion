@@ -159,7 +159,7 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         "{page}"
     );
     assert!(!page.contains(r#"name="repo_id""#), "{page}");
-    // The menu: the name goes home, and no entry lists the sessions or the runs.
+    // The menu: the name goes home, and "AI" has the agents, the tasks, and what both did.
     assert!(page.contains(r#"<a href="/agents">Agents</a>"#), "{page}");
     assert!(
         page.contains(r#"<a href="/agent_tasks">Tasks</a>"#),
@@ -169,10 +169,14 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         page.contains(r#"<a href="/git_items">Git items</a>"#),
         "{page}"
     );
+    for entry in [
+        r#"<a href="/agent_sessions">Sessions</a>"#,
+        r#"<a href="/agent_task_runs">Runs</a>"#,
+    ] {
+        assert!(page.contains(entry), "{entry}: {page}");
+    }
     for gone in [
         r#"href="/dashboards""#,
-        r#"href="/agent_sessions""#,
-        r#"href="/agent_task_runs""#,
         r#"href="/runs""#,
         r#"href="/watchlist""#,
     ] {
@@ -218,7 +222,7 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         "<h1>Session 1: What changed in !12?</h1>",
         r#"with <a href="/agents/1">opus</a>"#,
         "the home directory",
-        r#"<a href="/agents/1/sessions">Sessions</a>"#,
+        r#"<a href="/agent_sessions?agent_id=1">Sessions</a>"#,
         "<pre>What changed in !12?\nSay it briefly.</pre>",
         "<p>Hello <strong>there</strong>.</p>",
         r#"<span class="status done">done</span>"#,
@@ -307,12 +311,20 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
     }
     assert_eq!(sessions::Entity::find().count(db).await.unwrap(), 2);
 
-    // The agent's sessions, newest first, with a box that starts one more.
-    let page = request.get("/agents/1/sessions").await.text();
-    assert!(
-        page.contains(r#"<h1>Sessions of <a href="/agents/1">opus</a></h1>"#),
-        "{page}"
-    );
+    // "Sessions" on an agent opens the list of the sessions with that agent chosen: its
+    // sessions, newest first, and a box that starts one more with it.
+    let page = request.get("/agent_sessions?agent_id=1").await.text();
+    for part in [
+        "<h1>Sessions</h1>",
+        r#"<form class="row" method="get" action="/agent_sessions">"#,
+        r#"<select name="agent_id" aria-label="Filter by agent">"#,
+        r#"<option value="">All agents</option>"#,
+        r#"<option value="1" selected>opus</option>"#,
+        r#"<input type="hidden" name="agent_id" value="1">"#,
+        r#"<th>ID</th><th class="rest">Name</th><th>Agent</th><th>Repo</th>"#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
     let (newer, older) = (
         page.find(r#"<a href="/agent_sessions/2">Hello.</a>"#),
         page.find(r#"<a href="/agent_sessions/1">What changed in !12?</a>"#),
@@ -322,9 +334,67 @@ async fn a_prompt_on_the_home_page_starts_a_session_and_its_agent_answers() {
         page.contains(r#"<span class="status failed">failed</span>"#),
         "{page}"
     );
-    assert_eq!(request.get("/agents/9/sessions").await.status_code(), 404);
-    // No page lists the sessions of all the agents: that address only starts one.
-    assert_eq!(request.get("/agent_sessions").await.status_code(), 405);
+    assert_eq!(
+        request
+            .get("/agent_sessions?agent_id=9")
+            .await
+            .status_code(),
+        404
+    );
+    assert!(
+        page.contains(r#"<a href="/agent_sessions" aria-current="page">Sessions</a>"#),
+        "{page}"
+    );
+
+    // "Sessions" in the menu lists the sessions of every agent, newest first, each with
+    // its agent. The box there starts one with the default agent, in a repo to choose.
+    agent(db, "sonnet").await;
+    let sent = [("agent_id", "2"), ("prompt", "Good morning.")];
+    let res = request.post("/agent_sessions").form(&sent).await;
+    assert_eq!(location(&res), "/agent_sessions/3");
+    over(db, 4).await;
+    let page = request.get("/agent_sessions").await.text();
+    for part in [
+        "<title>Sessions · m8r</title>",
+        "<h1>Sessions</h1>",
+        r#"<summary aria-current="true">AI</summary>"#,
+        r#"<a href="/agent_sessions" aria-current="page">Sessions</a>"#,
+        r#"<th>ID</th><th class="rest">Name</th><th>Agent</th><th>Repo</th>"#,
+        r#"<td class="nowrap" data-label="Agent"><a href="/agent_sessions?agent_id=2">sonnet</a></td>"#,
+        r#"<td class="nowrap" data-label="Agent"><a href="/agent_sessions?agent_id=1">opus</a></td>"#,
+        r#"<form class="start" method="post" action="/agent_sessions">"#,
+        "placeholder=\"Ask opus something.",
+        r#"<select name="repo_id" aria-label="Repo">"#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(
+        !page.contains(r#"<input type="hidden" name="agent_id""#),
+        "{page}"
+    );
+    // Another agent's list has only its own.
+    let other = request.get("/agent_sessions?agent_id=2").await.text();
+    assert!(
+        other.contains("placeholder=\"Ask sonnet something."),
+        "{other}"
+    );
+    assert_eq!(
+        other.matches(r#"<td class="run-id">"#).count(),
+        1,
+        "{other}"
+    );
+    let at = |id: i64| {
+        page.find(&format!(
+            r#"<td class="run-id"><a href="/agent_sessions/{id}">"#
+        ))
+    };
+    assert!(at(3).is_some() && at(3) < at(2) && at(2) < at(1), "{page}");
+    // A session's page is part of it.
+    let page = request.get("/agent_sessions/1").await.text();
+    assert!(
+        page.contains(r#"<a href="/agent_sessions" aria-current="page">Sessions</a>"#),
+        "{page}"
+    );
     assert_eq!(request.get("/agent_sessions/9").await.status_code(), 404);
     let res = request
         .post("/agent_sessions/9/turns")
@@ -435,7 +505,7 @@ async fn an_answer_shows_as_it_comes_and_stop_ends_it() {
 
     // A session that's over goes, with its turns. The browser goes to its agent's sessions.
     let res = request.post("/agent_sessions/1/remove").await;
-    assert_eq!(location(&res), "/agents/1/sessions");
+    assert_eq!(location(&res), "/agent_sessions?agent_id=1");
     assert_eq!(turns::Entity::find().count(db).await.unwrap(), 0);
     assert_eq!(request.get("/agent_sessions/1").await.status_code(), 404);
 }

@@ -9,7 +9,7 @@ const VIEWS: &str = "assets/views";
 /// Each table of the templates, in a page's order, with the columns that its cards name.
 /// `None`: the table is no list, because its rows have headings of their own.
 const TABLES: [(&str, Option<&[&str]>); 15] = [
-    ("agent_sessions/index.html", Some(&["Repo"])),
+    ("agent_sessions/index.html", Some(&["Agent", "Repo"])),
     ("agent_task_runs/index.html", Some(&[])),
     ("agent_tasks/form.html", Some(&[])),
     (

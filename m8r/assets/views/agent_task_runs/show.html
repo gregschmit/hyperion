@@ -4,7 +4,7 @@
 {# The page's script takes the heading and the next part anew when the run starts, and when
    it's over. #}
 <div id="run-heading">
-<h1>Run {{ run.id }}: {% if shared %}{{ run.name }}{% else %}<a href="/agent_tasks/{{ run.agent_task_id }}/runs">{{ run.name }}</a>{% endif %} in <span class="mono">{{ run.repo }}</span></h1>
+<h1>Run {{ run.id }}: {% if shared %}{{ run.name }}{% else %}<a href="/agent_task_runs?agent_task_id={{ run.agent_task_id }}">{{ run.name }}</a>{% endif %} in <span class="mono">{{ run.repo }}</span></h1>
 </div>
 <div id="run-status">
 <p><span class="status {{ run.status }}">{{ run.status }}</span>

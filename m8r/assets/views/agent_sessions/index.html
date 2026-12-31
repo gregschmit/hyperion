@@ -1,26 +1,41 @@
 {% extends "base.html" %}
-{% block title %}Sessions of {{ agent.name }} · m8r{% endblock title %}
+{% block title %}Sessions · m8r{% endblock title %}
 {% block content %}
-<h1>Sessions of <a href="/agents/{{ agent.id }}">{{ agent.name }}</a></h1>
-<p class="muted">The agent's sessions, newest first. A session is a talk with the agent: each
-  prompt with its answer, in one place of the account's home.</p>
+<h1>Sessions</h1>
+<p class="muted">The sessions of the agents, newest first. A session is a talk with an agent:
+  each prompt with its answer, in one place of the account's home.</p>
+{% if start %}
 {% include "agent_sessions/start.html" %}
+<form class="row" method="get" action="/agent_sessions">
+  <select name="agent_id" aria-label="Filter by agent">
+    <option value="">All agents</option>
+    {% for choice in agents %}
+    <option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.name }}</option>
+    {% endfor %}
+  </select>
+  <button class="primary">Filter</button>
+</form>
+{% else %}
+<p class="muted">m8r has no agent yet. <a href="/agents/new">Add one</a>, and a prompt here
+  starts a session with it.</p>
+{% endif %}
 <div class="sessions">
 <table>
   <thead>
-  <tr><th>ID</th><th class="rest">Name</th><th>Repo</th><th>Status</th><th>Created and updated at</th></tr>
+  <tr><th>ID</th><th class="rest">Name</th><th>Agent</th><th>Repo</th><th>Status</th><th>Created and updated at</th></tr>
   </thead>
   <tbody>
   {% for session in sessions %}
   <tr>
     <td class="run-id"><a href="/agent_sessions/{{ session.id }}">{{ session.id }}</a></td>
     <td class="run-name"><a href="/agent_sessions/{{ session.id }}">{{ session.name }}</a></td>
+    <td class="nowrap" data-label="Agent">{% if session.agent %}<a href="/agent_sessions?agent_id={{ session.agent.id }}">{{ session.agent.name }}</a>{% endif %}</td>
     <td class="mono" data-label="Repo">{% if session.repo %}{{ session.repo }}{% else %}<span class="muted">none</span>{% endif %}</td>
     <td>{% if session.status %}<span class="status {{ session.status }}">{{ session.status }}</span>{% endif %}</td>
     <td class="nowrap">{{ session.created_at }}{% if session.updated_at != session.created_at %}<br><small>updated at {{ session.updated_at }}</small>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">No sessions yet. A prompt in the box above starts one.</td></tr>
+  <tr><td colspan="6" class="muted">No sessions yet.{% if start %} A prompt in the box above starts one.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

@@ -474,18 +474,20 @@ async fn a_token_opens_the_pages_of_what_it_covers() {
             async move { request.get(path).authorization_bearer(token).await }
         };
 
-        // A page is part of the same resource as the API's part of that name. So a task's
-        // list of its runs is part of the tasks.
+        // A page is part of the same resource as the API's part of that name. So the list
+        // of one task's runs is part of the runs, like the list of them all.
         queue(&ctx.db, "triage", "/home/m8r/git/rxg", "cat").await;
         for (path, covered_by_reader, covered_by_duet) in [
             ("/", false, false),
             ("/dashboards", false, false),
+            ("/agent_task_runs", true, false),
+            ("/agent_task_runs?agent_task_id=1", true, false),
             ("/agent_task_runs/1", true, false),
+            ("/agent_sessions", false, false),
+            ("/agent_sessions?agent_id=1", false, false),
             ("/git_items", false, true),
             ("/agents", false, false),
-            ("/agents/1/sessions", false, false),
             ("/agent_tasks", false, false),
-            ("/agent_tasks/1/runs", false, false),
             ("/agent_tasks/new", false, false),
             ("/repos", false, false),
             ("/settings", false, false),

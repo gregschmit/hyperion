@@ -5,7 +5,7 @@
 {% if not is_new %}
 {# A session starts with the agent as it's saved, whatever the form holds now. #}
 {% include "agent_sessions/start.html" %}
-<p><a href="/agents/{{ id }}/sessions">Sessions</a></p>
+<p><a href="/agent_sessions?agent_id={{ id }}">Sessions</a></p>
 {% endif %}
 {% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
 <form method="post" action="{% if is_new %}/agents{% else %}/agents/{{ id }}{% endif %}">

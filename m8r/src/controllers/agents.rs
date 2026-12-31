@@ -8,15 +8,12 @@ use crate::{
     dotfiles::{self, Account},
     initializers::access::Caller,
     models::{
-        agent_sessions, agent_tasks,
+        agent_tasks,
         agents::{self, Changes, Params, Tool, EFFORTS},
         repos, settings as record,
     },
     prompts, views,
 };
-
-/// How many of an agent's sessions its list shows: the latest.
-const SESSIONS: u64 = 200;
 
 /// What an agent's form sends. The box for `default` sends it only when it's checked.
 #[derive(Debug, Default, Deserialize)]
@@ -225,31 +222,6 @@ pub async fn remove(
     }
 }
 
-/// The agent's sessions, newest first.
-#[debug_handler]
-pub async fn sessions(
-    ViewEngine(v): ViewEngine<TeraView>,
-    State(ctx): State<AppContext>,
-    Extension(caller): Extension<Caller>,
-    Path(id): Path<i64>,
-) -> Result<Response> {
-    let agent = agents::Model::find(&ctx.db, id).await?;
-    let sessions = agent_sessions::Model::of_agent(&ctx.db, id, SESSIONS).await?;
-    let repos = repos::Model::list(&ctx.db).await?;
-    let rows: Vec<Value> = sessions
-        .iter()
-        .map(|session| views::session(session, &repos))
-        .collect();
-    let choices = repo_choices(&ctx, None).await?;
-    let data = json!({
-        "agent": { "id": agent.id, "name": agent.name },
-        "sessions": rows,
-        "start": views::start(Some(agent.id), &agent.name, choices, 3),
-    });
-    let template = "agent_sessions/index.html";
-    views::page(&v, &ctx, &caller, template, "agents", data).await
-}
-
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/agents")
@@ -259,5 +231,4 @@ pub fn routes() -> Routes {
         .add("/{id}", get(edit))
         .add("/{id}", post(update))
         .add("/{id}/remove", post(remove))
-        .add("/{id}/sessions", get(sessions))
 }

@@ -16,6 +16,9 @@ use crate::{
     views,
 };
 
+/// How many sessions the list shows: the latest.
+const SESSIONS: u64 = 200;
+
 /// What a form sends to start a session. A select sends its number as text, and blank for
 /// none.
 #[derive(Debug, Default, Deserialize)]
@@ -136,7 +139,15 @@ async fn form(
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
     });
-    views::page(v, ctx, caller, "agent_sessions/new.html", "agents", data).await
+    views::page(
+        v,
+        ctx,
+        caller,
+        "agent_sessions/new.html",
+        "agent_sessions",
+        data,
+    )
+    .await
 }
 
 /// Start a session: with the agent that the form names, or with the default one. The
@@ -192,7 +203,15 @@ async fn page(
         "has_problem": problem.is_some(),
         "problem": problem.unwrap_or_default(),
     });
-    views::page(v, ctx, caller, "agent_sessions/show.html", "agents", data).await
+    views::page(
+        v,
+        ctx,
+        caller,
+        "agent_sessions/show.html",
+        "agent_sessions",
+        data,
+    )
+    .await
 }
 
 #[debug_handler]
@@ -237,14 +256,72 @@ pub async fn remove(
 ) -> Result<Response> {
     let session = agent_sessions::Model::find(&ctx.db, id).await?;
     match agent_sessions::Model::remove(&ctx.db, id).await? {
-        Ok(()) => format::redirect(&format!("/agents/{}/sessions", session.agent_id)),
+        Ok(()) => format::redirect(&format!("/agent_sessions?agent_id={}", session.agent_id)),
         Err(problem) => page(&v, &ctx, &caller, id, "", Some(problem)).await,
     }
+}
+
+/// What the list of sessions is asked with.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Listed {
+    /// The agent whose sessions to show. A select sends its number as text, and blank for
+    /// all.
+    agent_id: String,
+}
+
+/// The latest sessions, newest first, of every agent or of the one that `agent_id` names.
+/// The box at the top starts one with that agent, or with the default one.
+#[debug_handler]
+pub async fn index(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Extension(caller): Extension<Caller>,
+    Query(listed): Query<Listed>,
+) -> Result<Response> {
+    let chosen = match listed.agent_id.trim().parse::<i64>() {
+        Ok(id) => Some(agents::Model::find(&ctx.db, id).await?),
+        Err(_) => None,
+    };
+    let sessions = match &chosen {
+        Some(agent) => agent_sessions::Model::of_agent(&ctx.db, agent.id, SESSIONS).await?,
+        None => agent_sessions::Model::recent(&ctx.db, SESSIONS).await?,
+    };
+    let repos = repos::Model::list(&ctx.db).await?;
+    let agents = agents::Model::list(&ctx.db).await?;
+    let rows: Vec<Value> = sessions
+        .iter()
+        .map(|listed| {
+            let agent = agents.iter().find(|agent| agent.id == listed.0.agent_id);
+            let mut row = views::session(listed, &repos);
+            row["agent"] = json!(agent.map(|agent| json!({ "id": agent.id, "name": agent.name })));
+            row
+        })
+        .collect();
+    let chosen_id = chosen.as_ref().map(|agent| agent.id);
+    let choices: Vec<_> = agents
+        .iter()
+        .map(|agent| json!({ "id": agent.id, "name": agent.name, "selected": Some(agent.id) == chosen_id }))
+        .collect();
+    let starter = chosen
+        .as_ref()
+        .or_else(|| agents.iter().find(|agent| agent.default));
+    let start = match starter {
+        Some(agent) => {
+            let repos = repo_choices(&ctx, None).await?;
+            Some(views::start(chosen_id, &agent.name, repos, 3))
+        }
+        None => None,
+    };
+    let data = json!({ "agents": choices, "sessions": rows, "start": start });
+    let template = "agent_sessions/index.html";
+    views::page(&v, &ctx, &caller, template, "agent_sessions", data).await
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/agent_sessions")
+        .add("/", get(index))
         .add("/", post(create))
         .add("/{id}", get(show))
         .add("/{id}/turns", post(reply))

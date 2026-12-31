@@ -157,9 +157,10 @@ nothing.
 
 ## Using it
 
-The m8r mark at the top of each page goes to **Home**. The menu has **Agent**, which opens a
-list with **Agents** and **Tasks**, then **Git items**, and then **Advanced**, which opens a
-list with what few need every day: **Settings**, **Repos**, **Terminals** and **Errors**.
+The m8r mark at the top of each page goes to **Home**. The menu has **AI**, which opens a
+list with **Agents**, **Sessions**, **Tasks** and **Runs**, then **Git items**, and then
+**Advanced**, which opens a list with what few need every day: **Settings**, **Repos**,
+**Terminals** and **Errors**.
 
 ### Home
 
@@ -348,10 +349,12 @@ task's runs start with nobody there. A session is for work that you're there for
 - **The agent's environment** has `M8R_URL`, `M8R_ARTIFACT` and `M8R_TOKEN`, as a run's has.
   The token works while the agent answers. With it the agent changes the git items, and
   publishes artifacts to a dashboard (see [Access](#access)).
-- **The list** of an agent's sessions is behind **Sessions**, on the Agents page and on the
-  agent's page: the latest 200, newest first, each with its name, its repo and the status of
-  its last turn. A session's name is the first line of its first prompt. No page lists the
-  sessions of every agent.
+- **The list** of the sessions is behind **Sessions** in the menu, at `/agent_sessions`:
+  the latest 200, newest first, each with its name, its agent, its repo and the status of
+  its last turn. A session's name is the first line of its first prompt. Choose an agent
+  there to see only its sessions (`/agent_sessions?agent_id=<id>`): **Sessions**, on the
+  Agents page and on an agent's page, opens the list with that agent chosen. The box there
+  starts a session with the chosen agent, or with the default one.
 - **Sessions stay.** Nothing prunes them, or the runs. **Remove**, on a session's page, takes
   the session with all that it says. m8r refuses that while the agent answers.
 - **A restart ends an answer,** because the agent is a child of the process that serves the
@@ -402,8 +405,8 @@ times, or when asked: "Run" queues its runs at once.
   asked for them. A run in progress goes on, and "Run" still works.
 - **The prompt** is a template for what the agent gets on stdin after its own prompt (see
   below). It can be blank, for an agent whose own prompt says what to do.
-- **"Runs"** is on the list and on a task's page. It opens the task's runs (see
-  [Runs](#runs)).
+- **"Runs"** is on the list and on a task's page. It opens the list of the runs with that
+  task chosen (see [Runs](#runs)).
 - **A task that's removed** takes its runs with it: the ones that wait, and the ones that are
   over, with their reports and their artifacts. m8r refuses to remove a task while a run of
   it is in progress.
@@ -506,9 +509,12 @@ before PRs/MRs, then by number.
 
 ### Runs
 
-A run is one start of a task's agent, in one repo. No page lists the runs of every task:
-"Runs", on the list of tasks and on a task's page, opens that task's runs, at
-`/agent_tasks/<id>/runs`. A run always has its task.
+A run is one start of a task's agent, in one repo. **Runs** in the menu lists the runs, at
+`/agent_task_runs`: the latest 200, newest first. Each has its task's name, the start of its
+own prompt's first line, its repo and its task's agent. The list leaves out the command: a
+run's page has the one that ran. Choose a task there to see only its runs
+(`/agent_task_runs?agent_task_id=<id>`): "Runs", on the list of tasks and on a task's page,
+opens the list with that task chosen. A run always has its task.
 
 The scheduler runs the **tick** every minute in its own process.
 
@@ -559,7 +565,7 @@ A run:
   and that it starts within a minute, or after the runs that are ahead of it. You can close
   the browser. The same address shows the run later: what it prints as it comes, its report
   and its artifacts. When one "Run" made several runs, a list of them says the same, at an
-  address of its own: `/agent_tasks/<id>/runs?id=12,13`.
+  address of its own: `/agent_task_runs?agent_task_id=<id>&id=12,13`.
 - **A run that waits can be taken back.** "Remove" on its page drops it, and it never starts:
   a prompt with a mistake in it doesn't have to run. A token needs `agent_tasks` beside
   `agent_task_runs` for that. A run that has started stays, and its page says so.
@@ -579,8 +585,8 @@ A run:
 - **The list says when, and for how long:** `2026-11-23 06:00 – 06:14 (14 min)`, with the day
   once unless the run ended on another day. It says when a run was created only if the run
   then waited two minutes or more: a tick starts a run within a minute, so that one waited
-  for other runs. The list is the task's: its latest 200 runs, newest first. Each has the
-  first line of its own prompt, so the runs of one task can be told apart.
+  for other runs. Each run has the start of its own prompt's first line, on one line, so
+  the runs of one task can be told apart and a long prompt takes no room from the rest.
 - **The history keeps what ran:** a run's page shows its task's name, its command, its own
   prompt if it has one, its input, and its report. A run's command is the line of its task's
   agent as the run started. Nothing prunes the runs: a run stays until its task is removed.
@@ -1627,9 +1633,10 @@ hand in the database. Update when no run is in progress, as for every update.
   `agents` and `agent_sessions`.
 - **The pages** are at `/agents`, `/agent_tasks` and `/git_items`, and a run's page is at
   `/agent_task_runs/<id>`. Nothing is at `/tasks`, `/runs` or `/watchlist` any more, so an
-  old bookmark finds nothing. No page lists the runs of every task: "Runs" on a task opens
-  that task's (`/agent_tasks/<id>/runs`). The menu has no **Dashboards** entry: the m8r mark
-  goes to Home, which shows them under the box that starts a session.
+  old bookmark finds nothing. The runs are at `/agent_task_runs`, and "Runs" on a task
+  opens them with that task chosen (`/agent_task_runs?agent_task_id=<id>`). The menu has no
+  **Dashboards** entry: the m8r mark goes to Home, which shows them under the box that
+  starts a session.
 - **A share link from before the update opens nothing:** it has the run's old address in
   it. Share the run again.
 - **The API** is at `/api/git_items`, `/api/agent_tasks` and `/api/agent_task_runs`, and

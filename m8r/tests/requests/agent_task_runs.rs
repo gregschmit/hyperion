@@ -58,14 +58,21 @@ async fn a_new_install_says_how_to_set_it_up() {
             assert!(page.contains(step), "{step}: {page}");
         }
         assert!(!page.contains("Update now"), "{page}");
-        // No page lists the runs of every task.
-        assert_eq!(request.get("/agent_task_runs").await.status_code(), 404);
+        // The list of every task's runs is there, and it's empty.
+        let page = request.get("/agent_task_runs").await.text();
+        assert!(page.contains("<h1>Runs</h1>"), "{page}");
+        assert!(
+            page.contains(
+                r#"No runs yet. Queue one with a <a href="/agent_tasks">task</a>'s "Run"."#
+            ),
+            "{page}"
+        );
 
         // With a task, m8r is set up, and its first run is yours to queue.
         unchecked(&ctx.db, "triage", "~/git/rxg", "claude -p").await;
         let page = request.get("/agent_tasks").await.text();
         assert!(!page.contains("has nothing to do yet"), "{page}");
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert!(page.contains("No runs yet."), "{page}");
     })
     .await;
@@ -80,28 +87,29 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
         let command = "claude -p --model <opus>";
         let line = shown(&line_of(command));
         let task = unchecked(db, "triage", "/home/m8r/git/rxg", command).await;
-        // "Runs" on a task opens the list. A column goes by its name, and one column has a
-        // run's three times.
+        // "Runs" on a task opens the list of the runs, with that task chosen. A column goes
+        // by its name, and one column has a run's three times.
         let tasks = request.get("/agent_tasks").await.text();
         assert!(
             tasks.contains(
-                r#"<form method="get" action="/agent_tasks/1/runs"><button>Runs</button></form>"#
+                r#"<form method="get" action="/agent_task_runs"><input type="hidden" name="agent_task_id" value="1"><button>Runs</button></form>"#
             ),
             "{tasks}"
         );
-        let runs = "/agent_tasks/1/runs";
+        let runs = "/agent_task_runs?agent_task_id=1";
         let page = request.get(runs).await.text();
-        assert!(
-            page.contains(r#"<h1>Runs of <a href="/agent_tasks/1">triage</a></h1>"#),
-            "{page}"
-        );
-        assert!(
-            page.contains(
-                "<th>ID</th><th>Prompt</th><th>Repo and command</th><th>Status</th>\
-                 <th>Created, started and finished at</th></tr>"
-            ),
-            "{page}"
-        );
+        for part in [
+            "<h1>Runs</h1>",
+            r#"<form class="row" method="get" action="/agent_task_runs">"#,
+            r#"<select name="agent_task_id" aria-label="Filter by task">"#,
+            r#"<option value="">All tasks</option>"#,
+            r#"<option value="1" selected>triage</option>"#,
+            "<th>ID</th><th>Name and prompt</th><th>Repo and agent</th><th>Status</th>\
+             <th>Created, started and finished at</th></tr>",
+            r#"No runs yet. Queue one with the task's "Run"."#,
+        ] {
+            assert!(page.contains(part), "{part}: {page}");
+        }
 
         let run = queue_one(db, &task).await;
         let page = request.get(runs).await.text();
@@ -109,18 +117,27 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
             page.contains(r#"<span class="status queued">queued</span>"#),
             "{page}"
         );
-        // A time's run has no prompt of its own.
+        // A time's run has no prompt of its own: its task's name is all.
         assert!(
-            page.contains(r#"<td class="run-name"><span class="muted">none</span></td>"#),
+            page.contains(
+                r#"<td class="run-name"><a href="/agent_task_runs?agent_task_id=1">triage</a></td>"#
+            ),
             "{page}"
         );
-        assert!(page.contains("/home/m8r/git/rxg"), "{page}");
+        // The list names the task's agent, and leaves the command to the run's page.
+        let agent = shown(&format!("runs {command}"));
+        assert!(
+            page.contains(&format!(
+                r#"<td class="run-repo"><span class="mono">/home/m8r/git/rxg</span><br><small>{agent}</small></td>"#
+            )),
+            "{page}"
+        );
+        assert!(!page.contains(&line), "{page}");
         // It waits, so all that's known is when it was created.
         assert!(
             page.contains(r#"<td class="nowrap run-times">created at 20"#),
             "{page}"
         );
-        assert!(page.contains(&format!("<small>{line}</small>")), "{page}");
 
         // While a run is in progress, its page says how to read what it prints.
         let run = start(db, run, "The <input>.").await;
@@ -206,11 +223,61 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
         assert!(!page.contains("<script>alert"), "{page}");
 
         assert_eq!(request.get("/agent_task_runs/99").await.status_code(), 404);
-        // Another task's list has none of this task's runs, and no task, no list.
-        unchecked(db, "review", "/home/m8r/git/rxg", "cat").await;
-        let page = request.get("/agent_tasks/2/runs").await.text();
+        // Another task's runs have none of this task's, and no task, no list. What names
+        // no task at all is no filter.
+        let review = unchecked(db, "review", "/home/m8r/git/rxg", "cat").await;
+        let page = request.get("/agent_task_runs?agent_task_id=2").await.text();
         assert!(page.contains("No runs yet."), "{page}");
-        assert_eq!(request.get("/agent_tasks/9/runs").await.status_code(), 404);
+        assert!(
+            page.contains(r#"<option value="2" selected>review</option>"#),
+            "{page}"
+        );
+        let none = request.get("/agent_task_runs?agent_task_id=9").await;
+        assert_eq!(none.status_code(), 404);
+        let page = request.get("/agent_task_runs?agent_task_id=").await.text();
+        assert!(page.contains(r#"<a href="/agent_task_runs/1">1</a>"#), "{page}");
+
+        // "Runs" in the menu lists the runs of every task, newest first. Each has its
+        // task's name, which goes to that task's runs, and the start of its own prompt's
+        // first line under it. A long prompt is cut, so it takes no room from the rest.
+        let long = format!("Look at <!12>, {}.\nBe brief.", "and then ".repeat(40));
+        ask(db, &review, &long).await;
+        let page = request.get("/agent_task_runs").await.text();
+        for part in [
+            "<title>Runs · m8r</title>",
+            "<h1>Runs</h1>",
+            r#"<summary aria-current="true">AI</summary>"#,
+            r#"<a href="/agent_task_runs" aria-current="page">Runs</a>"#,
+            r#"<option value="1">triage</option>"#,
+            "<th>ID</th><th>Name and prompt</th><th>Repo and agent</th><th>Status</th>",
+            r#"<td class="run-name"><a href="/agent_task_runs?agent_task_id=1">triage</a></td>"#,
+            r#"<td class="run-name"><a href="/agent_task_runs?agent_task_id=2">review</a><small>Look at &lt;!12&gt;, and then "#,
+            "<small>runs cat</small>",
+        ] {
+            assert!(page.contains(part), "{part}: {page}");
+        }
+        let cut = page.split_once("<small>Look at ").unwrap().1;
+        let cut = cut.split_once("</small>").unwrap().0;
+        assert!(cut.len() < 180 && !cut.contains("Be brief."), "{cut}");
+        // The stylesheet keeps it on one line.
+        let styles = std::fs::read_to_string("assets/static/m8r.css").unwrap();
+        assert!(
+            styles.contains(".run-name small { display: block; max-width: min(24rem, 30vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }"),
+            "{styles}"
+        );
+        let (newer, older) = (
+            page.find(r#"<a href="/agent_task_runs/2">2</a>"#),
+            page.find(r#"<a href="/agent_task_runs/1">1</a>"#),
+        );
+        assert!(newer.is_some() && newer < older, "{page}");
+        // A task's runs and a run's page are part of it.
+        for path in [runs, "/agent_task_runs/1"] {
+            let page = request.get(path).await.text();
+            assert!(
+                page.contains(r#"<a href="/agent_task_runs" aria-current="page">Runs</a>"#),
+                "{path}: {page}"
+            );
+        }
     })
     .await;
 }
@@ -310,7 +377,7 @@ async fn a_share_link_opens_its_runs_page_and_nothing_else() {
         let held = link.split_once("?token=").unwrap().1.to_string();
         for path in [
             "/agent_task_runs/2",
-            "/agent_tasks/1/runs",
+            "/agent_task_runs?agent_task_id=1",
             "/",
             "/agent_tasks",
             "/static/m8r.css",
@@ -778,7 +845,7 @@ async fn a_run_that_m8r_accepted_says_so_and_shows_its_own_prompt() {
         // the run gets its name and its command from its task when it starts.
         // The task's name goes to the list of its runs.
         let heading =
-            "<div id=\"run-heading\">\n<h1>Run 1: <a href=\"/agent_tasks/1/runs\">ad hoc</a> in ";
+            "<div id=\"run-heading\">\n<h1>Run 1: <a href=\"/agent_task_runs?agent_task_id=1\">ad hoc</a> in ";
         assert!(page.contains(heading), "{page}");
         let command = format!(
             "<h2>Command</h2>\n<div id=\"run-command\">\n<pre>{}</pre>\n</div>",
@@ -812,18 +879,18 @@ async fn a_run_that_m8r_accepted_says_so_and_shows_its_own_prompt() {
             "{page}"
         );
 
-        // The task's list has the first line of it.
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        // The list of the task's runs has the first line of it.
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert!(
-            page.contains(r#"<td class="run-name">Fix the &lt;flaky&gt; test.</td>"#),
+            page.contains("ad hoc</a><small>Fix the &lt;flaky&gt; test.</small></td>"),
             "{page}"
         );
         assert!(!page.contains("Then say why"), "{page}");
         // Each run of a task has its own, so the list tells them apart.
         ask(db, &task, "Update the changelog.").await;
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert!(
-            page.contains(r#"<td class="run-name">Update the changelog.</td>"#),
+            page.contains("ad hoc</a><small>Update the changelog.</small></td>"),
             "{page}"
         );
         // The list of all the task's runs is the queue and the history: it says nothing of
@@ -882,12 +949,12 @@ async fn a_run_that_waits_can_be_removed() {
         let res = request.post("/agent_task_runs/1/remove").await;
         assert_eq!(res.status_code(), 303);
         // The browser goes to the list of the task's runs.
-        assert_eq!(location(&res), "/agent_tasks/1/runs");
+        assert_eq!(location(&res), "/agent_task_runs?agent_task_id=1");
         assert_eq!(request.get("/agent_task_runs/1").await.status_code(), 404);
         let next = agent_task_runs::Model::next_batch(db).await.unwrap();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].id, kept.id);
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert!(!page.contains("Delete the tests."), "{page}");
         // There's nothing to remove twice.
         assert_eq!(

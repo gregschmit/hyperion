@@ -5,7 +5,7 @@
 {% if not is_new %}
 <form class="row" method="get" action="/agent_tasks/{{ id }}/run" data-dialog="run-{{ id }}">
   <button>Run</button> <small>the task as it's saved</small>
-  <a href="/agent_tasks/{{ id }}/runs">Runs</a>
+  <a href="/agent_task_runs?agent_task_id={{ id }}">Runs</a>
 </form>
 {% include "agent_tasks/run_dialog.html" %}
 {% include "agent_tasks/run_script.html" %}

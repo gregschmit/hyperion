@@ -210,9 +210,10 @@ dialog.run {
 }
 dialog.run::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog.run h2 { margin-top: 0; overflow-wrap: anywhere; }
-/* A run's own prompt in the list: the start of its first line. */
+/* A run's own prompt in the list: the start of its first line, on one line, so a long
+   prompt takes no room from the other columns. */
 .runs { overflow-x: auto; }
-.run-name small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.run-name small { display: block; max-width: min(24rem, 30vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A run's share link: "Share" opens it. */
 details.share { margin: 0.75rem 0; }
@@ -368,7 +369,7 @@ body:has(.terminal-screen) main { display: flex; flex: 1; flex-direction: column
   .runs .run-id, .runs td:has(> .status) { flex: none; }
   .runs .run-id a { display: inline-block; min-width: 2.5rem; padding: 0.3rem 0; font-weight: 600; }
   .runs .run-name { flex: 1 1 0; font-weight: 600; }
-  .runs .run-name small { font-weight: 400; }
+  .runs .run-name small { max-width: 100%; font-weight: 400; }
   .runs .run-repo, .runs .run-times { order: 1; }
   /* An item's two choices share a line. */
   .watch-items td:has(> select) { flex: none; }

@@ -26,6 +26,9 @@ use crate::{
 /// The scheduler ticks every minute. After this long with no tick, it isn't running.
 const TICK_LATE: Duration = Duration::from_secs(150);
 
+/// How much of a run's prompt a list gets: the page cuts it to what its column has room for.
+const PROMPT_LINE: usize = 160;
+
 /// A tick starts a run within a minute. One that waited this long waited for other runs to
 /// end, so the list says when it was created too.
 const LONG_WAIT: chrono::Duration = chrono::Duration::minutes(2);
@@ -319,12 +322,18 @@ pub fn run(run: &agent_task_runs::Model) -> Value {
         "duration": at.duration,
         "waited_since": at.waited_since,
         "prompt": run.prompt,
-        // The list has room for a line of it.
-        "prompt_line": run.prompt.lines().next().unwrap_or_default(),
+        // The list has room for the start of a line of it.
+        "prompt_line": prompt_line(&run.prompt),
         "input": run.input,
         "output": run.output,
         "error": run.error,
     })
+}
+
+/// The start of a prompt's first line, for a list.
+fn prompt_line(prompt: &str) -> String {
+    let line = prompt.lines().next().unwrap_or_default();
+    line.chars().take(PROMPT_LINE).collect()
 }
 
 /// The settings record, for its page: all of it but the private key. Where m8r manages its

@@ -18,9 +18,6 @@ use crate::{
     views,
 };
 
-/// How many of a task's runs its list shows: the latest.
-const RUNS: u64 = 200;
-
 /// What a task's form sends. A repo's checkbox sends `repos` once, so a form can send it
 /// several times, and its number is text. The box for `enabled` sends it only when it's
 /// checked.
@@ -360,55 +357,12 @@ pub async fn run(
             [run] => format::redirect(&format!("/agent_task_runs/{}", run.id)),
             runs => {
                 let ids: Vec<_> = runs.iter().map(|run| run.id.to_string()).collect();
-                format::redirect(&format!("/agent_tasks/{id}/runs?id={}", ids.join(",")))
+                let ids = ids.join(",");
+                format::redirect(&format!("/agent_task_runs?agent_task_id={id}&id={ids}"))
             }
         },
         Err(problem) => run_form(&v, &ctx, &caller, id, &params, Some(problem)).await,
     }
-}
-
-/// Which of a task's runs its list shows.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Listed {
-    /// The ids of the runs to show, with commas between them. None: the latest runs.
-    id: Option<String>,
-}
-
-/// The task's runs: the ones that wait, and its history. Or the ones that `id` names: the
-/// runs that one "Run" made, for which the page says that m8r accepted them.
-#[debug_handler]
-pub async fn runs(
-    ViewEngine(v): ViewEngine<TeraView>,
-    State(ctx): State<AppContext>,
-    Extension(caller): Extension<Caller>,
-    Path(id): Path<i64>,
-    Query(listed): Query<Listed>,
-) -> Result<Response> {
-    let (task, _) = agent_tasks::Model::find(&ctx.db, id).await?;
-    let runs = match &listed.id {
-        Some(ids) => {
-            let ids = ids.split(',').filter_map(|id| id.trim().parse().ok());
-            let named = agent_task_runs::Model::among(&ctx.db, ids).await?;
-            named
-                .into_iter()
-                .filter(|run| run.agent_task_id == id)
-                .collect()
-        }
-        None => agent_task_runs::Model::of_task(&ctx.db, id, RUNS).await?,
-    };
-    let rows: Vec<_> = runs.iter().map(views::run).collect();
-    let queued = agent_task_runs::Status::Queued.as_str();
-    let data = json!({
-        "task": { "id": task.id, "name": task.name },
-        "runs": rows,
-        "chosen": listed.id.is_some(),
-        // Of the chosen runs: how many aren't over, and how many of those wait.
-        "unfinished": runs.iter().filter(|run| !run.is_over()).count(),
-        "queued": runs.iter().filter(|run| run.status == queued).count(),
-    });
-    let template = "agent_task_runs/index.html";
-    views::page(&v, &ctx, &caller, template, "agent_tasks", data).await
 }
 
 pub fn routes() -> Routes {
@@ -424,5 +378,4 @@ pub fn routes() -> Routes {
         .add("/{id}/remove", post(remove))
         .add("/{id}/run", get(ask))
         .add("/{id}/run", post(run))
-        .add("/{id}/runs", get(runs))
 }

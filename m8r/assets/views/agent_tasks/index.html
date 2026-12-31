@@ -52,7 +52,7 @@
     </td>
     <td class="actions"><div>
       <form method="get" action="/agent_tasks/{{ task.id }}/run" data-dialog="run-{{ task.id }}"><button>Run</button></form>
-      <form method="get" action="/agent_tasks/{{ task.id }}/runs"><button>Runs</button></form>
+      <form method="get" action="/agent_task_runs"><input type="hidden" name="agent_task_id" value="{{ task.id }}"><button>Runs</button></form>
       <form method="get" action="/agent_tasks/{{ task.id }}"><button>Edit</button></form>
       {% if task.enabled %}
       <form method="post" action="/agent_tasks/{{ task.id }}/disable"><button>Disable</button></form>

@@ -209,7 +209,7 @@ async fn tasks_are_added_changed_run_and_removed() {
             "{page}"
         );
         // Its runs have a list of their own, which its page links.
-        assert!(page.contains(r#"<a href="/agent_tasks/1/runs">Runs</a>"#), "{page}");
+        assert!(page.contains(r#"<a href="/agent_task_runs?agent_task_id=1">Runs</a>"#), "{page}");
         assert!(
             page.contains(r#"<option data-actions=",review,work" value="pull/merge requests" selected>"#),
             "{page}"
@@ -224,7 +224,7 @@ async fn tasks_are_added_changed_run_and_removed() {
         );
         assert!(page.contains(r#"<a href="/agents/2">runs cat</a>"#), "{page}");
         assert!(
-            page.contains(r#"action="/agent_tasks/1/runs"><button>Runs</button>"#),
+            page.contains(r#"action="/agent_task_runs"><input type="hidden" name="agent_task_id" value="1"><button>Runs</button>"#),
             "{page}"
         );
         assert!(
@@ -367,19 +367,19 @@ async fn tasks_are_added_changed_run_and_removed() {
             ),
             ("docs", here, support::line_of("cat").as_str())
         );
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert!(
-            page.contains(r#"<h1>Runs of <a href="/agent_tasks/1">docs</a></h1>"#),
+            page.contains(r#"<option value="1" selected>docs</option>"#),
             "{page}"
         );
         assert!(
             page.contains(r#"<td class="run-id"><a href="/agent_task_runs/1">1</a></td>"#),
             "{page}"
         );
-        assert!(page.contains("claude -p --dangerously-skip-permissions --model cat"), "{page}");
-        // No page lists the runs of all the tasks.
-        assert_eq!(request.get("/agent_task_runs").await.status_code(), 404);
-        assert_eq!(request.get("/agent_tasks/9/runs").await.status_code(), 404);
+        // The list names the task's agent. The run's page has the command that ran.
+        assert!(page.contains("<small>runs cat</small>"), "{page}");
+        assert!(!page.contains("--dangerously-skip-permissions"), "{page}");
+        assert_eq!(request.get("/agent_task_runs?agent_task_id=9").await.status_code(), 404);
 
         // That run starts, and "Run" queues another one behind it.
         let started = support::start(&ctx.db, queued, "p").await;
@@ -412,7 +412,7 @@ async fn tasks_are_added_changed_run_and_removed() {
             assert!(agent_task_runs::Model::find(&ctx.db, run.id).await.is_err());
         }
         assert_eq!(request.get("/agent_task_runs/1").await.status_code(), 404);
-        assert_eq!(request.get("/agent_tasks/1/runs").await.status_code(), 404);
+        assert_eq!(request.get("/agent_task_runs?agent_task_id=1").await.status_code(), 404);
     })
     .await;
 }
@@ -747,14 +747,18 @@ async fn a_task_takes_several_repos_and_several_times() {
         // "Run" queues a run in each repo that's checked, and goes to a list of those runs.
         let run = [("prompt", ""), ("repos", &src), ("repos", &tests)];
         let res = request.post("/agent_tasks/1/run").form(&run).await;
-        assert_eq!(location(&res), "/agent_tasks/1/runs?id=1,2");
+        assert_eq!(location(&res), "/agent_task_runs?agent_task_id=1&id=1,2");
         let queued = agent_task_runs::Model::next_batch(&ctx.db).await.unwrap();
         let repos: Vec<_> = queued.iter().map(|run| run.repo.as_str()).collect();
         assert_eq!(repos, [src.as_str(), tests.as_str()]);
-        let page = request.get("/agent_tasks/1/runs?id=1,2").await.text();
-        let line = support::shown(&support::line_of("cat"));
+        let page = request
+            .get("/agent_task_runs?agent_task_id=1&id=1,2")
+            .await
+            .text();
         for repo in [&src, &tests] {
-            let run = format!(r#"<td class="mono run-repo">{repo}<br><small>{line}</small></td>"#);
+            let run = format!(
+                r#"<td class="run-repo"><span class="mono">{repo}</span><br><small>runs cat</small></td>"#
+            );
             assert!(page.contains(&run), "{page}");
         }
         assert_eq!(page.matches(r#"<td class="run-id">"#).count(), 2, "{page}");
@@ -974,9 +978,9 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
         ];
         let res = request.post("/agent_tasks/1/run").form(&both).await;
         assert_eq!(res.status_code(), 303);
-        assert_eq!(location(&res), "/agent_tasks/1/runs?id=3,4");
-        let ours = r#"<td class="run-name">Only the entries since v2.</td>"#;
-        let page = request.get("/agent_tasks/1/runs?id=3,4").await.text();
+        assert_eq!(location(&res), "/agent_task_runs?agent_task_id=1&id=3,4");
+        let ours = "changelog</a><small>Only the entries since v2.</small></td>";
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=3,4").await.text();
         assert!(
             page.contains(
                 "m8r accepted these runs. Each one that waits starts within a\n  minute, or \
@@ -993,23 +997,23 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
             assert!(page.contains(&link), "{page}");
         }
         assert!(
-            page.contains(r#"<a href="/agent_tasks/1/runs">All runs of this task</a>"#),
+            page.contains(r#"<a href="/agent_task_runs?agent_task_id=1">All runs of this task</a>"#),
             "{page}"
         );
         // The form goes twice: the same two runs, and the same list.
         let res = request.post("/agent_tasks/1/run").form(&both).await;
-        assert_eq!(location(&res), "/agent_tasks/1/runs?id=3,4");
+        assert_eq!(location(&res), "/agent_task_runs?agent_task_id=1&id=3,4");
         // The list of all the task's runs has the two, and doesn't say who asked for them.
         // The other task's list has its own two.
-        let page = request.get("/agent_tasks/1/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1").await.text();
         assert_eq!(page.matches(r#"<td class="run-id">"#).count(), 2, "{page}");
         assert!(!page.contains("m8r accepted"), "{page}");
         assert!(!page.contains("All runs"), "{page}");
-        let page = request.get("/agent_tasks/2/runs").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=2").await.text();
         assert_eq!(page.matches(r#"<td class="run-id">"#).count(), 2, "{page}");
         assert!(page.contains("Fix it now."), "{page}");
         // A list that names runs has only the task's own of them.
-        let page = request.get("/agent_tasks/2/runs?id=3,4").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=2&id=3,4").await.text();
         assert!(page.contains("None of these runs is there any more."), "{page}");
 
         // A tick can start one of them before the browser gets there: the list still says
@@ -1021,13 +1025,13 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
             support::start(db, run, "p").await
         };
         let third = started(3).await;
-        let page = request.get("/agent_tasks/1/runs?id=3,4").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=3,4").await.text();
         assert!(
             page.contains("m8r accepted these runs. Each one that waits starts"),
             "{page}"
         );
         let fourth = started(4).await;
-        let page = request.get("/agent_tasks/1/runs?id=3,4").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=3,4").await.text();
         assert!(
             page.contains("m8r accepted these runs, and each has started.\n  A run's page"),
             "{page}"
@@ -1038,13 +1042,13 @@ async fn run_asks_first_for_the_runs_own_prompt_and_for_its_repos() {
             let over = run.finished(&ctx.db, done, "Done.".to_string(), String::new());
             over.await.unwrap();
         }
-        let page = request.get("/agent_tasks/1/runs?id=3,4").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=3,4").await.text();
         assert!(!page.contains("m8r accepted"), "{page}");
         assert_eq!(page.matches(ours).count(), 2, "{page}");
         // An id that's no run's, and one that's no number, name nothing.
-        let page = request.get("/agent_tasks/1/runs?id=4,99,x").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=4,99,x").await.text();
         assert_eq!(page.matches(r#"<td class="run-id">"#).count(), 1, "{page}");
-        let page = request.get("/agent_tasks/1/runs?id=99").await.text();
+        let page = request.get("/agent_task_runs?agent_task_id=1&id=99").await.text();
         assert!(page.contains("None of these runs is there any more."), "{page}");
         // One box of the two: one run, and its own page.
         let one = [("prompt", "Only the entries since v3."), ("repos", tests.as_str())];
@@ -1157,7 +1161,7 @@ async fn run_takes_a_repo_by_its_path_from_the_repos_dir() {
         let run = [("prompt", "Both."), ("repos", "o/r"), ("repos", "o/s")];
         let res = request.post("/agent_tasks/1/run").form(&run).await;
         assert_eq!(res.status_code(), 303, "{}", res.text());
-        assert_eq!(location(&res), "/agent_tasks/1/runs?id=2,3");
+        assert_eq!(location(&res), "/agent_task_runs?agent_task_id=1&id=2,3");
 
         // The API takes the same paths.
         let token = token(&ctx, "phone", "agent_tasks").await;

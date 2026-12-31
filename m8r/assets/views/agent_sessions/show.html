@@ -5,7 +5,7 @@
 <p class="muted">with <a href="/agents/{{ agent.id }}">{{ agent.name }}</a> in
   {% if session.repo %}<span class="mono">{{ session.repo }}</span>{% else %}the home directory{% endif %}
   · created at {{ session.created_at }}
-  · <a href="/agents/{{ agent.id }}/sessions">Sessions</a></p>
+  · <a href="/agent_sessions?agent_id={{ agent.id }}">Sessions</a></p>
 
 <div class="turns">
 {% for turn in turns %}

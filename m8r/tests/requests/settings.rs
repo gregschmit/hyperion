@@ -84,19 +84,21 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         assert_eq!(res.status_code(), 200);
         let page = res.text();
 
-        // The navigation: the agents and their tasks under Agent, the git items, and the
-        // rest under Advanced. Settings is there, and Advanced shows as the current entry
-        // for a page of its list. The passkeys and the connections are tabs of Settings.
-        // No entry goes home: the mark does.
+        // The navigation: the agents and their tasks under AI, each with what it did, the
+        // git items, and the rest under Advanced. Settings is there, and Advanced shows as
+        // the current entry for a page of its list. The passkeys and the connections are
+        // tabs of Settings. No entry goes home: the mark does.
         assert!(page.contains(r#"<a class="brand" href="/""#), "{page}");
         assert_eq!(
             links(&page, "<nav>"),
             [
                 r#"<details class="menu">"#,
-                "<summary>Agent</summary>",
+                "<summary>AI</summary>",
                 "<div>",
                 r#"<a href="/agents">Agents</a>"#,
+                r#"<a href="/agent_sessions">Sessions</a>"#,
                 r#"<a href="/agent_tasks">Tasks</a>"#,
+                r#"<a href="/agent_task_runs">Runs</a>"#,
                 "</div>",
                 "</details>",
                 r#"<a href="/git_items">Git items</a>"#,

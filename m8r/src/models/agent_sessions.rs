@@ -85,6 +85,19 @@ impl Model {
             .ok_or_else(|| ModelError::EntityNotFound)
     }
 
+    /// The latest sessions of every agent, newest first, each with its last turn.
+    ///
+    /// # Errors
+    /// When a query fails.
+    pub async fn recent(db: &impl ConnectionTrait, limit: u64) -> ModelResult<Vec<Listed>> {
+        let sessions = Entity::find()
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(db)
+            .await?;
+        Self::listed(db, sessions).await
+    }
+
     /// The latest sessions of agent `agent_id`, newest first, each with its last turn.
     ///
     /// # Errors
@@ -100,6 +113,11 @@ impl Model {
             .limit(limit)
             .all(db)
             .await?;
+        Self::listed(db, sessions).await
+    }
+
+    /// Each of `sessions` with its last turn.
+    async fn listed(db: &impl ConnectionTrait, sessions: Vec<Self>) -> ModelResult<Vec<Listed>> {
         // A turn is long, and a list needs little of it. So only each session's last one.
         let mut last: HashMap<i64, turns::Model> = HashMap::new();
         for session in &sessions {
