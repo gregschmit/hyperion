@@ -511,10 +511,10 @@ before PRs/MRs, then by number.
 
 A run is one start of a task's agent, in one repo. **Runs** in the menu lists the runs, at
 `/agent_task_runs`: the latest 200, newest first. Each has its task's name, the start of its
-own prompt's first line, its repo and its task's agent. The list leaves out the command: a
-run's page has the one that ran. Choose a task there to see only its runs
-(`/agent_task_runs?agent_task_id=<id>`): "Runs", on the list of tasks and on a task's page,
-opens the list with that task chosen. A run always has its task.
+own prompt's first line, its task's agent, which is a link to the agent, and its repo. The
+list leaves out the command: a run's page has the one that ran. Choose a task there to see
+only its runs (`/agent_task_runs?agent_task_id=<id>`): "Runs", on the list of tasks and on a
+task's page, opens the list with that task chosen. A run always has its task.
 
 The scheduler runs the **tick** every minute in its own process.
 

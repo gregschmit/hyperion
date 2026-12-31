@@ -377,7 +377,10 @@ async fn tasks_are_added_changed_run_and_removed() {
             "{page}"
         );
         // The list names the task's agent. The run's page has the command that ran.
-        assert!(page.contains("<small>runs cat</small>"), "{page}");
+        assert!(
+            page.contains(r#"<a href="/agents/2">runs cat</a><br>"#),
+            "{page}"
+        );
         assert!(!page.contains("--dangerously-skip-permissions"), "{page}");
         assert_eq!(request.get("/agent_task_runs?agent_task_id=9").await.status_code(), 404);
 
@@ -757,7 +760,7 @@ async fn a_task_takes_several_repos_and_several_times() {
             .text();
         for repo in [&src, &tests] {
             let run = format!(
-                r#"<td class="run-repo"><span class="mono">{repo}</span><br><small>runs cat</small></td>"#
+                r#"<td class="run-repo"><a href="/agents/2">runs cat</a><br><span class="mono">{repo}</span></td>"#
             );
             assert!(page.contains(&run), "{page}");
         }

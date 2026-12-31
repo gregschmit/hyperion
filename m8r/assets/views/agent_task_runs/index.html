@@ -34,14 +34,14 @@
 <div class="runs">
 <table>
   <thead>
-  <tr><th>ID</th><th>Name and prompt</th><th>Repo and agent</th><th>Status</th><th>Created, started and finished at</th></tr>
+  <tr><th>ID</th><th>Name and prompt</th><th>Agent and repo</th><th>Status</th><th>Created, started and finished at</th></tr>
   </thead>
   <tbody>
   {% for run in runs %}
   <tr>
     <td class="run-id"><a href="/agent_task_runs/{{ run.id }}">{{ run.id }}</a></td>
     <td class="run-name"><a href="/agent_task_runs?agent_task_id={{ run.agent_task_id }}">{{ run.name }}</a>{% if run.prompt_line %}<small>{{ run.prompt_line }}</small>{% endif %}</td>
-    <td class="run-repo"><span class="mono">{{ run.repo }}</span>{% if run.agent %}<br><small>{{ run.agent }}</small>{% endif %}</td>
+    <td class="run-repo">{% if run.agent %}<a href="/agents/{{ run.agent.id }}">{{ run.agent.name }}</a><br>{% endif %}<span class="mono">{{ run.repo }}</span></td>
     <td><span class="status {{ run.status }}">{{ run.status }}</span></td>
     <td class="nowrap run-times">{{ run.times }}{% if run.duration %} ({{ run.duration }}){% endif %}{% if run.waited_since %}<br><small>created at {{ run.waited_since }}</small>{% endif %}</td>
   </tr>

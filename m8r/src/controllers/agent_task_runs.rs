@@ -132,7 +132,8 @@ pub async fn index(
         .iter()
         .map(|run| {
             let mut row = views::run(run);
-            row["agent"] = json!(agent_of(run).map(|agent| agent.name.as_str()));
+            row["agent"] =
+                json!(agent_of(run).map(|agent| json!({"id": agent.id, "name": agent.name})));
             row
         })
         .collect();

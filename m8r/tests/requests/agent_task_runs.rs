@@ -104,7 +104,7 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
             r#"<select name="agent_task_id" aria-label="Filter by task">"#,
             r#"<option value="">All tasks</option>"#,
             r#"<option value="1" selected>triage</option>"#,
-            "<th>ID</th><th>Name and prompt</th><th>Repo and agent</th><th>Status</th>\
+            "<th>ID</th><th>Name and prompt</th><th>Agent and repo</th><th>Status</th>\
              <th>Created, started and finished at</th></tr>",
             r#"No runs yet. Queue one with the task's "Run"."#,
         ] {
@@ -128,7 +128,7 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
         let agent = shown(&format!("runs {command}"));
         assert!(
             page.contains(&format!(
-                r#"<td class="run-repo"><span class="mono">/home/m8r/git/rxg</span><br><small>{agent}</small></td>"#
+                r#"<td class="run-repo"><a href="/agents/2">{agent}</a><br><span class="mono">/home/m8r/git/rxg</span></td>"#
             )),
             "{page}"
         );
@@ -249,10 +249,10 @@ async fn a_tasks_runs_page_lists_the_queue_and_the_history() {
             r#"<summary aria-current="true">AI</summary>"#,
             r#"<a href="/agent_task_runs" aria-current="page">Runs</a>"#,
             r#"<option value="1">triage</option>"#,
-            "<th>ID</th><th>Name and prompt</th><th>Repo and agent</th><th>Status</th>",
+            "<th>ID</th><th>Name and prompt</th><th>Agent and repo</th><th>Status</th>",
             r#"<td class="run-name"><a href="/agent_task_runs?agent_task_id=1">triage</a></td>"#,
             r#"<td class="run-name"><a href="/agent_task_runs?agent_task_id=2">review</a><small>Look at &lt;!12&gt;, and then "#,
-            "<small>runs cat</small>",
+            r#"<a href="/agents/3">runs cat</a><br>"#,
         ] {
             assert!(page.contains(part), "{part}: {page}");
         }
