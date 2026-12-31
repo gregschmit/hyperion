@@ -16,7 +16,7 @@ use crate::{
     models::{
         artifacts, errors, repos, runs,
         settings::{self as record, Managed},
-        tasks, tools, watchlist_items,
+        tasks, watchlist_items,
     },
     restart::Pending,
     settings::Settings,
@@ -274,12 +274,8 @@ pub fn error(error: &errors::Model) -> Value {
     let href = match error.subject.as_str() {
         errors::TASKS => "/tasks/new".to_string(),
         errors::ACCOUNT => "/settings".to_string(),
-        errors::DOTFILES | errors::FILE | errors::INSTALL | errors::UPDATE => "/tools".to_string(),
-        errors::FILE_TASKS => "/tools".to_string(),
-        // The tool's own page: what's wrong with it, and what puts that right.
-        subject if subject.starts_with("tool ") => {
-            format!("/tools/{}", subject.trim_start_matches("tool "))
-        }
+        errors::DOTFILES | errors::FILE | errors::FILE_TASKS => "/tools".to_string(),
+        errors::INSTALL | errors::UPDATE | errors::AUTH => "/tools".to_string(),
         subject if subject.starts_with("repo ") => "/repos".to_string(),
         subject if subject.starts_with("passkey ") => "/passkeys".to_string(),
         _ => error
@@ -335,16 +331,13 @@ pub fn run(run: &runs::Model) -> Value {
 /// that it has after the next start.
 ///
 /// `url` is where people reach m8r now (`settings.url`), and `restart` says whether a change
-/// of the record waits for a restart. `repos_dir_from_file` says whether the file of the
-/// dotfiles repo says where the repos are: then the record's value is the file's, and the
-/// page's field is closed.
+/// of the record waits for a restart.
 #[must_use]
 pub fn settings(
     record: &record::Model,
     managed: Option<&Managed>,
     url: &str,
     restart: Pending,
-    repos_dir_from_file: bool,
 ) -> Value {
     let url = url.trim_end_matches('/');
     let memory_max = managed.and_then(Managed::memory_max);
@@ -352,7 +345,6 @@ pub fn settings(
         "username": record.username,
         "dotfiles_repo": record.dotfiles_repo,
         "repos_dir": record.repos_dir,
-        "repos_dir_from_file": repos_dir_from_file,
         "ssh_public_key": record.ssh_public_key,
         "fqdn": record.fqdn,
         "memory_limit_gb": record.memory_limit_gb,
@@ -394,19 +386,26 @@ pub fn repo(repo: &repos::Model, (items, tasks): (u64, u64), record: &record::Mo
 }
 
 /// The dotfiles repo as the Tools page shows it: where it's from, its checkout, and what
-/// its file says for m8r itself.
+/// its file says. Each of the file's keys has its own name here.
 #[must_use]
 pub fn dotfiles(state: &dotfiles::State) -> Value {
-    let file = state.file.as_ref().ok();
+    let file = state.file.as_ref().and_then(|file| file.as_ref().ok());
+    let unusable = state.file.as_ref().and_then(|file| file.as_ref().err());
     let text = |value: Option<&String>| value.cloned().unwrap_or_default();
     json!({
         "dotfiles_repo": state.source,
         "dir": state.dir.as_ref().ok().map(|dir| dir.display().to_string()),
-        "problem": state.dir.as_ref().err().or(state.file.as_ref().err()),
+        "problem": state.dir.as_ref().err().or(unusable),
         "cloned": state.cloned,
         "commit": state.commit,
-        "repos_dir": text(file.and_then(|file| file.repos_dir.as_ref())),
+        // Whether m8r can use the file.
+        "file": file.is_some(),
+        "repos_dir": file.map(|file| file.repos_dir.as_str()),
         "install": text(file.and_then(|file| file.install.as_ref())),
+        "update": text(file.and_then(|file| file.update.as_ref())),
+        "auth": text(file.and_then(|file| file.auth.as_ref())),
+        "auth_check": text(file.and_then(|file| file.auth_check.as_ref())),
+        "tools": file.map_or_else(Vec::new, |file| file.tools.clone()),
         // The names of the tasks that the file declares.
         "tasks": file.map_or_else(Vec::new, |file| {
             file.tasks.iter().map(|task| task.name.as_str()).collect()
@@ -414,40 +413,16 @@ pub fn dotfiles(state: &dotfiles::State) -> Value {
     })
 }
 
-/// The last update of the tools as the Tools page shows it.
+/// The last check of the sign-ins as the Tools page shows it.
 #[must_use]
-pub fn last_update(last: &dotfiles::Last) -> Value {
+pub fn auth_check(check: &dotfiles::Check) -> Value {
+    let at = DateTime::<Local>::from(check.at).fixed_offset();
     json!({
-        "output": last.output,
-        "in_terminal": last.in_terminal,
-        // The last line that the last update printed: how it ended, or where it is.
-        "end": last.output.lines().rfind(|line| !line.trim().is_empty()),
-        "updating": last.updating,
-    })
-}
-
-/// A tool as the Tools page shows it: what its row says, and which commands the file gives
-/// for a person to run. With no `declared`, the file can't be read now, so it gives none.
-#[must_use]
-pub fn tool(row: &tools::Model, declared: Option<&dotfiles::Tool>) -> Value {
-    let gives =
-        |command: dotfiles::Command| declared.is_some_and(|tool| tool.command(command).is_some());
-    json!({
-        // Whether the file gives m8r a command to ask with. None: m8r can't read the file.
-        "version_command": declared.map(|tool| tool.version.is_some()),
-        "status_command": declared.map(|tool| tool.status.is_some()),
-        "name": row.name,
-        "version": row.version,
-        "installed": row.installed,
-        "status": row.status,
-        "signed_in": row.signed_in,
-        "error": row.error,
-        "checked_at": time_or_blank(row.checked_at.as_ref()),
-        "install": gives(dotfiles::Command::Install),
-        "update": gives(dotfiles::Command::Update),
-        "login": gives(dotfiles::Command::Login),
-        // Whether the tool signs in with a token too, which its page has a form for.
-        "token": declared.is_some_and(|tool| tool.token.is_some()),
+        "passed": check.passed(),
+        // None: the command gave no answer.
+        "code": check.code,
+        "said": check.said,
+        "checked_at": time(&at),
     })
 }
 
@@ -516,9 +491,8 @@ pub fn task((task, repos): &tasks::Listed) -> Value {
         "repos": repos.iter().map(|repo| repo.path.as_str()).collect::<Vec<_>>(),
         "schedule": schedule,
         "enabled": task.enabled,
-        // m8r keeps it by its name. Its own, which updates the tools, has no command.
+        // m8r keeps it by its name: the dotfiles repo's file declares it.
         "builtin": task.builtin,
-        "own": task.is_own(),
         "command": task.command,
         // The first of its times to come. Blank while it's off, and with no times.
         "next": next,
@@ -542,8 +516,6 @@ pub fn run_form(
     json!({
         "id": task.id,
         "name": task.name,
-        // m8r's own task has nothing to ask: its run updates the tools.
-        "own": task.is_own(),
         "prompt": params.prompt,
         "repos": repos,
     })

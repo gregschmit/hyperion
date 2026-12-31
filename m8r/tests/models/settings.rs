@@ -15,6 +15,7 @@ use m8r::{
     models::{
         errors,
         settings::{self as record, Changes, Limit, Managed},
+        Checked,
     },
 };
 use serial_test::serial;
@@ -71,10 +72,13 @@ fn dotfiles_repo(source: &str) -> Changes {
     }
 }
 
-fn repos_dir(dir: &str) -> Changes {
-    Changes {
-        repos_dir: Some(dir.to_string()),
-        ..Changes::default()
+/// Say where the repos are, as the file of the dotfiles repo does: nothing else sets it.
+/// It gives the record as it is then.
+async fn keep_repos_in(db: &DatabaseConnection, dir: &str) -> Checked<record::Model> {
+    let kept = record::Model::keep_repos_in(db, dir).await.unwrap();
+    match kept {
+        Ok(()) => Ok(record::Model::get(db).await.unwrap()),
+        Err(why) => Err(why),
     }
 }
 
@@ -187,8 +191,8 @@ async fn the_record_is_one_row() {
     assert_eq!(record::Entity::find().count(db).await.unwrap(), 1);
 
     // A database that's emptied has the record as a new one does.
-    let changed = record::Model::change(db, None, repos_dir("/srv/clones")).await;
-    assert_eq!(changed.unwrap().unwrap().record.repos_dir, "/srv/clones");
+    let changed = keep_repos_in(db, "/srv/clones").await;
+    assert_eq!(changed.unwrap().repos_dir, "/srv/clones");
     let limited = Changes {
         fqdn: Some("m8r.example.com".to_string()),
         ..memory_limit_gb(Some(Limit::Number(8)))
@@ -260,11 +264,14 @@ async fn each_field_has_its_check() {
         );
     }
 
-    // A repos dir says its whole place, so it's one directory wherever m8r starts.
+    // A repos dir says its whole place, so it's one directory wherever m8r starts. The
+    // file of the dotfiles repo says it, and no change of the record has it.
     for dir in ["~/git", "~", "~/", "/srv/clones", "/"] {
-        assert_eq!(save(repos_dir(dir)).await.unwrap().repos_dir, dir, "{dir}");
+        let kept = keep_repos_in(db, dir).await;
+        assert_eq!(kept.unwrap().repos_dir, dir, "{dir}");
     }
-    assert_eq!(save(repos_dir(" ~/src ")).await.unwrap().repos_dir, "~/src");
+    let kept = keep_repos_in(db, " ~/src ").await;
+    assert_eq!(kept.unwrap().repos_dir, "~/src");
     for dir in [
         "",
         "  ",
@@ -276,7 +283,7 @@ async fn each_field_has_its_check() {
         "src/~",
         "~/a\nb",
     ] {
-        let problem = save(repos_dir(dir)).await.unwrap_err();
+        let problem = keep_repos_in(db, dir).await.unwrap_err();
         assert_eq!(
             problem,
             "A repos dir says its whole place: it starts with ~/ or with /, such as ~/git.",
@@ -413,7 +420,6 @@ async fn each_field_has_its_check() {
     let wrong = Changes {
         username: Some("Dev".to_string()),
         dotfiles_repo: Some("two words".to_string()),
-        repos_dir: Some("clones".to_string()),
         fqdn: Some("https://m8r.example.com".to_string()),
         memory_limit_gb: Some(text("8 GB")),
     };
@@ -434,11 +440,6 @@ async fn each_field_has_its_check() {
         dotfiles_repo: None,
         ..wrong
     };
-    assert_eq!(first(&wrong).await, "A repos dir");
-    let wrong = Changes {
-        repos_dir: None,
-        ..wrong
-    };
     assert_eq!(first(&wrong).await, "An FQDN is");
     let wrong = Changes {
         fqdn: None,
@@ -450,12 +451,11 @@ async fn each_field_has_its_check() {
     let all = Changes {
         username: Some("gns".to_string()),
         dotfiles_repo: Some("git@git.example.com:gns/dotfiles.git".to_string()),
-        repos_dir: Some("~/git".to_string()),
         fqdn: Some("m8r.example.com".to_string()),
         memory_limit_gb: Some(Some(Limit::Number(8))),
     };
     save(all).await.unwrap();
-    let one = save(repos_dir("/srv/clones")).await.unwrap();
+    let one = keep_repos_in(db, "/srv/clones").await.unwrap();
     assert_eq!(
         (
             one.username.as_str(),
@@ -475,8 +475,7 @@ async fn each_field_has_its_check() {
     for wrong in [
         Changes {
             username: Some("dev".to_string()),
-            repos_dir: Some("clones".to_string()),
-            ..Changes::default()
+            ..dotfiles_repo("two words")
         },
         Changes {
             username: Some("dev".to_string()),
@@ -573,8 +572,7 @@ async fn the_records_home_is_the_one_of_the_account_that_m8r_runs_as() {
     assert_eq!(settings.dir_of("~/elsewhere"), own.join("elsewhere"));
     assert_eq!(settings.dir_of("/srv/project"), Path::new("/srv/project"));
 
-    let moved = record::Model::change(db, None, repos_dir("/srv/clones")).await;
-    let moved = moved.unwrap().unwrap().record;
+    let moved = keep_repos_in(db, "/srv/clones").await.unwrap();
     assert_eq!(
         moved.dir_of("group/project"),
         Path::new("/srv/clones/group/project")
@@ -892,19 +890,18 @@ async fn the_account_gets_the_username_at_the_next_start() {
     assert!(save(username("Next Name")).await.is_err());
     let both = Changes {
         username: Some("root".to_string()),
-        repos_dir: Some("/srv/clones".to_string()),
-        ..Changes::default()
+        ..dotfiles_repo("/srv/git/dotfiles.git")
     };
     assert!(save(both).await.is_err());
     let kept = record::Model::get(db).await.unwrap();
     assert_eq!(
-        (kept.username.as_str(), kept.repos_dir.as_str()),
-        ("next-name", "~/git")
+        (kept.username.as_str(), kept.dotfiles_repo.as_str()),
+        ("next-name", "")
     );
     assert_eq!(said(), "next-name\n");
 
     // A change of another field keeps the name.
-    let saved = save(repos_dir("/srv/clones")).await.unwrap();
+    let saved = save(dotfiles_repo("/srv/git/dotfiles.git")).await.unwrap();
     assert_eq!(saved.username, "next-name");
     assert_eq!(said(), "next-name\n");
 
@@ -978,7 +975,7 @@ async fn the_files_say_what_a_start_applies() {
     names.sort();
     assert_eq!(names, ["fqdn", "memory_limit_gb", "username"]);
     // A change of another field keeps them.
-    save(repos_dir("/srv/clones")).await;
+    save(dotfiles_repo("/srv/git/dotfiles.git")).await;
     assert_eq!(
         files_say(&account),
         lines("dev", "m8r.example.com", "99999")
@@ -1258,18 +1255,13 @@ async fn a_save_says_whether_it_changed_what_a_start_applies() {
     let all = |fqdn: &str| Changes {
         username: Some("next-name".to_string()),
         dotfiles_repo: Some("git@git.example.com:dev/dotfiles.git".to_string()),
-        repos_dir: Some("/srv/clones".to_string()),
         fqdn: Some(fqdn.to_string()),
         memory_limit_gb: Some(text("")),
     };
     assert!(!needs_restart(None, all("")).await);
     assert!(needs_restart(None, all("m8r.example.com")).await);
     // No start applies another field.
-    let others = Changes {
-        dotfiles_repo: Some(String::new()),
-        ..repos_dir("~/git")
-    };
-    assert!(!needs_restart(None, others).await);
+    assert!(!needs_restart(None, dotfiles_repo("")).await);
     assert!(!needs_restart(None, Changes::default()).await);
     // A change that's refused isn't saved, so it has nothing to say.
     let refused = record::Model::change(db, None, fqdn("https://m8r.example.com")).await;
@@ -1294,19 +1286,18 @@ async fn a_save_that_fails_leaves_the_record_and_the_files_as_they_were() {
         let settings = record::Model::get(db).await.unwrap();
         (
             settings.username,
-            settings.repos_dir,
+            settings.dotfiles_repo,
             settings.fqdn,
             settings.memory_limit_gb,
         )
     };
     let all = || Changes {
         username: Some("next-name".to_string()),
-        repos_dir: Some("/srv/clones".to_string()),
+        dotfiles_repo: Some("/srv/git/dotfiles.git".to_string()),
         fqdn: Some("next.example.com".to_string()),
         memory_limit_gb: Some(Some(Limit::Number(16))),
-        dotfiles_repo: None,
     };
-    let as_new = ("dev".to_string(), "~/git".to_string(), String::new(), None);
+    let as_new = ("dev".to_string(), String::new(), String::new(), None);
     record::Model::manage(db, &account).await.unwrap().unwrap();
     assert_eq!(files_say(&account), lines("dev", "", ""));
 
@@ -1351,7 +1342,7 @@ async fn a_save_that_fails_leaves_the_record_and_the_files_as_they_were() {
     saved.unwrap().unwrap();
     let had = (
         "dev".to_string(),
-        "~/git".to_string(),
+        String::new(),
         "m8r.example.com".to_string(),
         Some(8),
     );
@@ -1431,8 +1422,10 @@ async fn a_save_that_fails_leaves_the_record_and_the_files_as_they_were() {
     // A change needs only the files of what it has.
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    let saved = record::Model::change(db, Some(&account), repos_dir("~/src")).await;
-    assert_eq!(saved.unwrap().unwrap().record.repos_dir, "~/src");
+    let other = dotfiles_repo("/srv/git/other.git");
+    let saved = record::Model::change(db, Some(&account), other).await;
+    let saved = saved.unwrap().unwrap().record;
+    assert_eq!(saved.dotfiles_repo, "/srv/git/other.git");
     let saved = record::Model::change(db, Some(&account), fqdn("other.example.com")).await;
     assert_eq!(saved.unwrap().unwrap().record.fqdn, "other.example.com");
     assert_eq!(
@@ -1448,7 +1441,7 @@ async fn a_save_that_fails_leaves_the_record_and_the_files_as_they_were() {
         kept().await,
         (
             "next-name".to_string(),
-            "/srv/clones".to_string(),
+            "/srv/git/dotfiles.git".to_string(),
             "next.example.com".to_string(),
             Some(16)
         )
@@ -1471,12 +1464,13 @@ async fn changes_that_come_together_keep_each_other() {
         record::Model::reset(db).await.unwrap();
         let (one, other, third) = tokio::join!(
             record::Model::change(db, None, dotfiles_repo(source)),
-            record::Model::change(db, None, repos_dir("/srv/clones")),
+            record::Model::keep_repos_in(db, "/srv/clones"),
             record::Model::change(db, None, username("dev")),
         );
-        for saved in [one, other, third] {
+        for saved in [one, third] {
             saved.unwrap().unwrap();
         }
+        other.unwrap().unwrap();
         let kept = record::Model::get(db).await.unwrap();
         assert_eq!(
             (

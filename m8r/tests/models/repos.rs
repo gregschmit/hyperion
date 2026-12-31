@@ -18,6 +18,17 @@ use serial_test::serial;
 
 use crate::support::{self, Sandbox};
 
+/// Say where the repos are, as the file of the dotfiles repo does: nothing else sets it.
+/// It gives the record as it is then.
+async fn keep_repos_in(db: &DatabaseConnection, repos_dir: &Path) -> Result<record::Model, String> {
+    let repos_dir = repos_dir.to_string_lossy();
+    let kept = record::Model::keep_repos_in(db, &repos_dir).await.unwrap();
+    match kept {
+        Ok(()) => Ok(record::Model::get(db).await.unwrap()),
+        Err(why) => Err(why),
+    }
+}
+
 fn params(path: &Path, url: &str) -> Params {
     Params {
         path: path.to_string_lossy().into_owned(),
@@ -99,12 +110,8 @@ async fn a_repos_path_is_from_the_repos_dir() {
     let clones = sandbox.another_repo("clones");
     let project = sandbox.another_repo("clones/group/project");
     let elsewhere = sandbox.another_repo("elsewhere");
-    let set = |repos_dir: &Path| record::Changes {
-        repos_dir: Some(repos_dir.to_string_lossy().into_owned()),
-        ..record::Changes::default()
-    };
-    let settings = record::Model::change(db, None, set(&clones)).await;
-    let settings = settings.unwrap().unwrap().record;
+    let settings = keep_repos_in(db, &clones).await;
+    let settings = settings.unwrap();
 
     // A path with no place of its own is from the repos dir, and it's kept as it's written.
     let made = repos::Model::create(db, &shell, &params(Path::new("group/project"), "")).await;
@@ -146,8 +153,8 @@ async fn a_repos_path_is_from_the_repos_dir() {
     repos::Model::check(db, &shell).await.unwrap();
     assert!(open(db).await.is_empty());
     let moved = sandbox.another_repo("moved");
-    let settings = record::Model::change(db, None, set(&moved)).await;
-    let settings = settings.unwrap().unwrap().record;
+    let settings = keep_repos_in(db, &moved).await;
+    let settings = settings.unwrap();
     assert_eq!(made.dir(&settings), moved.join("group/project"));
     assert_eq!(apart.dir(&settings), elsewhere);
     repos::Model::check(db, &shell).await.unwrap();
@@ -171,9 +178,9 @@ async fn a_repos_path_is_from_the_repos_dir() {
     let third = sandbox.another_repo("third/group/project");
     let whole = repos::Model::create(db, &shell, &params(&third, "")).await;
     whole.unwrap().unwrap();
-    let same = record::Model::change(db, None, set(&sandbox.path("third"))).await;
+    let same = keep_repos_in(db, &sandbox.path("third")).await;
     assert_eq!(
-        same.unwrap().unwrap_err(),
+        same.unwrap_err(),
         format!(
             "With the repos dir {}, the repos {} and group/project are one clone, and a clone \
              is one repo. Change or remove one of them first.",
@@ -184,18 +191,15 @@ async fn a_repos_path_is_from_the_repos_dir() {
     let kept = record::Model::get(db).await.unwrap();
     assert_eq!(kept.repos_dir, moved.to_string_lossy());
     // The repos dir that it has can be saved again.
-    let again = record::Model::change(db, None, set(&moved)).await;
-    assert_eq!(
-        again.unwrap().unwrap().record.repos_dir,
-        moved.to_string_lossy()
-    );
+    let again = keep_repos_in(db, &moved).await;
+    assert_eq!(again.unwrap().repos_dir, moved.to_string_lossy());
     // But not when two repos are one clone with it, as a save that came between could
     // leave them: m8r looks for each repos dir that it's given, and not only for a new one.
     let twice = moved.join("group/project");
     support::repo(db, &twice.to_string_lossy(), "").await;
-    let same = record::Model::change(db, None, set(&moved)).await;
+    let same = keep_repos_in(db, &moved).await;
     assert_eq!(
-        same.unwrap().unwrap_err(),
+        same.unwrap_err(),
         format!(
             "With the repos dir {}, the repos {} and group/project are one clone, and a clone \
              is one repo. Change or remove one of them first.",
@@ -222,10 +226,6 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
     let db = &boot.app_context.db;
     let sandbox = Sandbox::new("repos-together");
     let shell = sandbox.shell();
-    let set = |repos_dir: &Path| record::Changes {
-        repos_dir: Some(repos_dir.to_string_lossy().into_owned()),
-        ..record::Changes::default()
-    };
     let (old, new) = (sandbox.another_repo("old"), sandbox.another_repo("new"));
     // Clones, so m8r asks git for the origin of each. This git takes its time, and names
     // none. The save of a repo looks at the settings and at the other repos before it, and
@@ -233,22 +233,16 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
     sandbox.another_repo("old/project/.git");
     sandbox.another_repo("new/project/.git");
     sandbox.tool("git", "sleep 1");
-    record::Model::change(db, None, set(&old))
-        .await
-        .unwrap()
-        .unwrap();
+    keep_repos_in(db, &old).await.unwrap();
 
     // The repos dir changes while git answers. `project` is another directory then, which
     // m8r never looked at: the repo isn't saved.
     let project = params(Path::new("project"), "");
     let (repo, settings) = tokio::join!(
         repos::Model::create(db, &shell, &project),
-        record::Model::change(db, None, set(&new)),
+        keep_repos_in(db, &new),
     );
-    assert_eq!(
-        settings.unwrap().unwrap().record.repos_dir,
-        new.to_string_lossy()
-    );
+    assert_eq!(settings.unwrap().repos_dir, new.to_string_lossy());
     assert_eq!(
         repo.unwrap().unwrap_err(),
         format!(
@@ -287,12 +281,9 @@ async fn saves_that_come_together_keep_a_clone_for_one_repo() {
     };
     let (repo, settings) = tokio::join!(
         repos::Model::change(db, &shell, saved.id, again),
-        record::Model::change(db, None, set(&old)),
+        keep_repos_in(db, &old),
     );
-    assert_eq!(
-        settings.unwrap().unwrap().record.repos_dir,
-        old.to_string_lossy()
-    );
+    assert_eq!(settings.unwrap().repos_dir, old.to_string_lossy());
     // A path that says its whole place is the same directory with any repos dir.
     let stays = saved.path.starts_with('/');
     assert_eq!(repo.unwrap().is_ok(), stays, "{}", saved.path);

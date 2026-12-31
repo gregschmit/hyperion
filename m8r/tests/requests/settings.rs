@@ -118,7 +118,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         for (column, label) in [
             ("username", "Username"),
             ("dotfiles_repo", "Dotfiles repo"),
-            ("repos_dir", "Repos dir"),
             ("fqdn", "FQDN"),
             ("memory_limit_gb", "Memory limit GB"),
         ] {
@@ -127,11 +126,9 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             let field = format!(r#"<input type="text" id="{column}" name="{column}""#);
             assert!(page.contains(&field), "{column}: {page}");
         }
-        assert!(
-            page.contains(r#"name="repos_dir" class="mono" value="~/git""#),
-            "{page}"
-        );
-        assert!(page.contains("A change moves no clone"), "{page}");
+        // The dotfiles repo's file says where the repos are, so the page has no field for
+        // that.
+        assert!(!page.contains("repos_dir"), "{page}");
         // The two that say where m8r is and how much memory it gets have no value yet.
         for blank in [
             r#"name="fqdn" class="wide mono" value="""#,
@@ -168,13 +165,12 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             assert!(!page.contains(managed), "{managed}: {page}");
         }
 
-        // The form saves the five.
+        // The form saves the four.
         let res = request
             .post("/settings")
             .form(&[
                 ("username", "dev"),
                 ("dotfiles_repo", "git@git.example.com:dev/dotfiles.git"),
-                ("repos_dir", "~/src"),
                 ("fqdn", " M8R.Example.com "),
                 ("memory_limit_gb", "16"),
             ])
@@ -186,7 +182,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             (
                 "dev".to_string(),
                 "git@git.example.com:dev/dotfiles.git".to_string(),
-                "~/src".to_string()
+                "~/git".to_string()
             )
         );
         assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(16)));
@@ -194,7 +190,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         for value in [
             r#"name="username" class="mono" value="dev""#,
             r#"name="dotfiles_repo" class="wide mono" value="git@git.example.com:dev/dotfiles.git""#,
-            r#"name="repos_dir" class="mono" value="~/src""#,
             r#"name="fqdn" class="wide mono" value="m8r.example.com""#,
             r#"name="memory_limit_gb" class="mono" value="16""#,
         ] {
@@ -213,7 +208,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         // A form without the two keeps them, and blank fields take them away.
         let res = request
             .post("/settings")
-            .form(&[("username", "dev"), ("repos_dir", "~/src")])
+            .form(&[("username", "dev")])
             .await;
         assert_eq!(res.status_code(), 303);
         assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(16)));
@@ -221,7 +216,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             .post("/settings")
             .form(&[
                 ("username", "dev"),
-                ("repos_dir", "~/src"),
                 ("fqdn", ""),
                 ("memory_limit_gb", " "),
             ])
@@ -231,7 +225,7 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         // The Repos page says where a path is from.
         let repos = request.get("/repos").await.text();
         assert!(
-            repos.contains(r#"<a href="/settings"><span class="mono">~/src</span></a>"#),
+            repos.contains(r#"<a href="/tools"><span class="mono">~/git</span></a>"#),
             "{repos}"
         );
 
@@ -241,7 +235,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             .form(&[
                 ("username", "Dev"),
                 ("dotfiles_repo", ""),
-                ("repos_dir", "clones"),
             ])
             .await;
         assert_eq!(res.status_code(), 200);
@@ -253,7 +246,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
         for value in [
             r#"name="username" class="mono" value="Dev""#,
             r#"name="dotfiles_repo" class="wide mono" value="""#,
-            r#"name="repos_dir" class="mono" value="clones""#,
         ] {
             assert!(page.contains(value), "{value}: {page}");
         }
@@ -274,7 +266,6 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
                 .post("/settings")
                 .form(&[
                     ("username", "other"),
-                    ("repos_dir", "~/src"),
                     ("fqdn", fqdn),
                     ("memory_limit_gb", memory_limit_gb),
                 ])
@@ -292,18 +283,14 @@ async fn the_settings_page_shows_the_record_and_saves_it() {
             assert_eq!(kept(db).await.0, "dev");
             assert_eq!(host(db).await, (String::new(), None));
         }
+        // Nobody sets the repos dir here: a form that says one is refused whole.
         let res = request
             .post("/settings")
-            .form(&[("username", "dev"), ("repos_dir", "clones")])
+            .form(&[("username", "other"), ("repos_dir", "~/src")])
             .await;
-        assert!(
-            res.text().contains(
-                r#"<div class="problem">A repos dir says its whole place: it starts with ~/ or with /, such as ~/git.</div>"#
-            ),
-            "{}",
-            res.text()
-        );
-        assert_eq!(kept(db).await.2, "~/src");
+        assert_eq!(res.status_code(), 422);
+        assert_eq!(kept(db).await.0, "dev");
+        assert_eq!(kept(db).await.2, "~/git");
 
         // Nothing would start m8r again here, so it doesn't end.
         let res = request.post("/settings/restart").await;
@@ -394,7 +381,6 @@ async fn the_api_reads_and_changes_the_settings() {
             "ssh_public_key": "",
             "fqdn": "",
             "memory_limit_gb": null,
-            "tools_updated_at": null,
             // m8r manages no account here: no change restarts it, and none waits.
             "restart": "",
         });
@@ -405,10 +391,10 @@ async fn the_api_reads_and_changes_the_settings() {
         let res = request
             .patch(settings)
             .authorization_bearer(&token)
-            .json(&json!({ "repos_dir": " /srv/clones " }))
+            .json(&json!({ "fqdn": " M8R.example.com " }))
             .await;
         let mut saved = as_new.clone();
-        saved["repos_dir"] = json!("/srv/clones");
+        saved["fqdn"] = json!("m8r.example.com");
         assert_eq!(answer(&res), (200, saved.clone()));
         let res = request
             .patch(settings)
@@ -475,10 +461,6 @@ async fn the_api_reads_and_changes_the_settings() {
                 json!({ "dotfiles_repo": "--upload-pack=id x" }),
                 "A dotfiles repo is what `git clone` takes, such as \
                  git@git.example.com:you/dotfiles.git: one word, which doesn't start with -.",
-            ),
-            (
-                json!({ "username": "other", "repos_dir": "clones" }),
-                "A repos dir says its whole place: it starts with ~/ or with /, such as ~/git.",
             ),
             (
                 json!({ "username": "other", "fqdn": "https://other.example.com:8443/" }),
@@ -549,12 +531,13 @@ async fn the_api_takes_the_settings_by_their_names_and_no_other_field() {
         }
         // m8r names a field that it doesn't know, and saves nothing of the body: a
         // misspelled name would else change nothing, and answer as if it had. Nobody sets
-        // the key pair, so its fields are unknown here too.
-        for field in ["repo_dir", "ssh_public_key", "ssh_private_key", "id"] {
+        // the key pair, so its fields are unknown here too, and the dotfiles repo's file says
+        // where the repos are.
+        for field in ["repos_dir", "ssh_public_key", "ssh_private_key", "id"] {
             let body = json!({ "username": "dev", field: "x" });
             let why = format!(
                 "unknown field `{field}`, expected one of `username`, `dotfiles_repo`, \
-                 `repos_dir`, `fqdn`, `memory_limit_gb`"
+                 `fqdn`, `memory_limit_gb`"
             );
             assert_eq!(refusal(&change(body.clone()).await), (422, why), "{body}");
         }
@@ -631,13 +614,13 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
         }
         let res = request
             .post("/settings")
-            .form(&[("username", "dev"), ("repos_dir", "~/git")])
+            .form(&[("username", "dev"), ("dotfiles_repo", "")])
             .await;
         assert_eq!(res.status_code(), 303);
         answers.push(("a save", res.text()));
         let res = request
             .post("/settings")
-            .form(&[("username", "Dev"), ("repos_dir", "")])
+            .form(&[("username", "Dev"), ("dotfiles_repo", "")])
             .await;
         answers.push(("a save that's refused", res.text()));
         let res = request.post("/settings/restart").await;
@@ -678,7 +661,6 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
                     "ssh_public_key": PUBLIC_KEY,
                     "fqdn": "",
                     "memory_limit_gb": null,
-                    "tools_updated_at": null,
                     "restart": "",
                 })
             )
@@ -686,7 +668,7 @@ async fn the_private_key_is_in_no_page_and_no_answer() {
         answers.push(("a change", res.text()));
         let res = request
             .patch("/api/settings")
-            .json(&json!({ "repos_dir": "" }))
+            .json(&json!({ "fqdn": "https://m8r.example.com" }))
             .await;
         assert_eq!(res.status_code(), 400);
         answers.push(("a change that's refused", res.text()));
@@ -730,7 +712,7 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
         });
         let form = [
             ("username", "intruder"),
-            ("repos_dir", "/tmp"),
+            ("dotfiles_repo", "/tmp/dotfiles.git"),
             ("fqdn", "intruder.example.com"),
             ("memory_limit_gb", "1"),
         ];
@@ -845,14 +827,15 @@ async fn the_settings_are_for_a_session_or_a_token_for_everything() {
             .authorization_bearer(&mac)
             .form(&[
                 ("username", "dev"),
-                ("repos_dir", "~/src"),
+                ("dotfiles_repo", "/srv/git/dotfiles.git"),
                 ("fqdn", "m8r.example.com"),
             ])
             .await;
         assert_eq!(res.status_code(), 303);
+        let source = "/srv/git/dotfiles.git".to_string();
         assert_eq!(
             kept(db).await,
-            ("dev".to_string(), String::new(), "~/src".to_string())
+            ("dev".to_string(), source, "~/git".to_string())
         );
         assert_eq!(host(db).await, ("m8r.example.com".to_string(), Some(8)));
     })
@@ -867,7 +850,7 @@ async fn on_a_session_a_change_of_the_settings_comes_from_m8rs_own_pages() {
         sign_in(&request, &ctx).await;
         let form = [
             ("username", "dev"),
-            ("repos_dir", "~/src"),
+            ("dotfiles_repo", "/srv/git/dotfiles.git"),
             ("fqdn", "m8r.example.com"),
             ("memory_limit_gb", "8"),
         ];
@@ -904,9 +887,10 @@ async fn on_a_session_a_change_of_the_settings_comes_from_m8rs_own_pages() {
             .form(&form)
             .await;
         assert_eq!(res.status_code(), 303);
+        let source = "/srv/git/dotfiles.git".to_string();
         assert_eq!(
             kept(&ctx.db).await,
-            ("dev".to_string(), String::new(), "~/src".to_string())
+            ("dev".to_string(), source, "~/git".to_string())
         );
         assert_eq!(
             host(&ctx.db).await,

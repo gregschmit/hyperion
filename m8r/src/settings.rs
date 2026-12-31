@@ -23,15 +23,6 @@ pub struct Settings {
     /// `models::settings::Managed`). Settings that don't say are false.
     #[serde(default)]
     pub managed: bool,
-    /// m8r's own tools, beside the ones that the dotfiles repo declares (see
-    /// `dotfiles::builtin`). m8r always has them, so no settings file of m8r's says this but
-    /// the tests' one: their installers come from the network, and no test runs one.
-    #[serde(default = "yes")]
-    pub builtin_tools: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 impl Settings {
@@ -52,23 +43,37 @@ impl Settings {
         self.data.join(format!("run-{run_id}.out"))
     }
 
-    /// The file that the tick that has a run in progress keeps locked. An update of the
-    /// tools keeps it locked too, so that no run starts under it.
+    /// The file that the tick that has a run in progress keeps locked. It has it too while
+    /// it sets the account's environment up, clones a repo or updates the environment, so
+    /// that no run starts under one of those.
     #[must_use]
     pub fn lock_file(&self) -> PathBuf {
         self.data.join("run.lock")
     }
 
-    /// The file that an update of the tools keeps locked, so that one runs at a time.
+    /// The file that gets what m8r's last clone and install of the dotfiles repo printed.
     #[must_use]
-    pub fn update_lock_file(&self) -> PathBuf {
-        self.data.join("update.lock")
+    pub fn install_file(&self) -> PathBuf {
+        self.data.join("install.out")
     }
 
-    /// The file that gets what the last update of the tools printed.
+    /// The file that gets what the dotfiles repo's `update` printed when m8r last ran it.
     #[must_use]
     pub fn update_file(&self) -> PathBuf {
         self.data.join("update.out")
+    }
+
+    /// The file that m8r keeps locked while it runs a command of the dotfiles repo by itself
+    /// (see `dotfiles::in_progress`).
+    #[must_use]
+    pub fn step_lock_file(&self) -> PathBuf {
+        self.data.join("step.lock")
+    }
+
+    /// The file that keeps the last check of the sign-ins (see `dotfiles::Check`).
+    #[must_use]
+    pub fn auth_check_file(&self) -> PathBuf {
+        self.data.join("auth_check.out")
     }
 
     /// The file that every tick touches, so the pages can tell that the scheduler runs.

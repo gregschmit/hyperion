@@ -169,7 +169,6 @@ async fn form(
         "is_new": id.is_none(),
         "id": id.unwrap_or_default(),
         "builtin": builtin,
-        "own": task.is_some_and(tasks::Model::is_own),
         "from_file": says.is_some(),
         "schedule_from_file": schedule_from_file,
         "enabled_from_file": enabled_from_file,

@@ -18,7 +18,7 @@ use crate::{
     controllers, fetch, initializers,
     models::{
         artifacts, connections, dashboards, errors, oauth_clients, passkeys, repos, runs, sessions,
-        settings as record, sign_in_codes, task_repos, tokens, tools, watchlist_items,
+        settings as record, sign_in_codes, task_repos, tokens, watchlist_items,
     },
     restart::Restart,
     tasks,
@@ -128,7 +128,6 @@ impl Hooks for App {
         tasks.register(tasks::revoke::Revoke);
         tasks.register(tasks::runs::Runs);
         tasks.register(tasks::output::Output);
-        tasks.register(tasks::update::Update);
         // tasks-inject (do not remove)
     }
 
@@ -151,7 +150,6 @@ impl Hooks for App {
         truncate_table(&ctx.db, connections::Entity).await?;
         truncate_table(&ctx.db, oauth_clients::Entity).await?;
         truncate_table(&ctx.db, errors::Entity).await?;
-        truncate_table(&ctx.db, tools::Entity).await?;
         // The settings record is one row, which is always there.
         record::Model::reset(&ctx.db).await?;
         Ok(())

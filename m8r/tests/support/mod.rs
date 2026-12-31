@@ -7,7 +7,6 @@ use std::{
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::OnceLock,
 };
 
 use loco_rs::{app::AppContext, prelude::*, TestServer};
@@ -214,25 +213,6 @@ pub async fn start(db: &DatabaseConnection, run: runs::Model, input: &str) -> ru
 
 /// A directory of stand-in tools, and a shell that finds only them. So a test doesn't depend
 /// on the developer's own `gh`, `glab` or login shell.
-/// Production's config for a test's own m8r: the folder for `LOCO_CONFIG_FOLDER`. It's the
-/// file as it is, but for m8r's own tools, which that m8r has none of. Their installers come
-/// from the network, and no test runs one.
-pub fn production_config() -> PathBuf {
-    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
-    let folder = FOLDER.get_or_init(|| {
-        let root = std::env::current_dir().unwrap();
-        let folder = root.join("target/test-data/config");
-        fs::create_dir_all(&folder).unwrap();
-        let file = fs::read_to_string(root.join("config/production.yaml")).unwrap();
-        let settings = "\nsettings:\n";
-        assert_eq!(file.matches(settings).count(), 1);
-        let file = file.replace(settings, "\nsettings:\n  builtin_tools: false\n");
-        fs::write(folder.join("production.yaml"), file).unwrap();
-        folder
-    });
-    folder.clone()
-}
-
 pub struct Sandbox {
     pub dir: PathBuf,
     /// Stands in for the pages: a tick looks whether a run could reach them.
@@ -338,8 +318,6 @@ impl Sandbox {
             "run_limit": 1,
             "data": self.path("data"),
             "managed": false,
-            // As in the tests' config: no test runs an installer of m8r's own tools.
-            "builtin_tools": false,
         })
     }
 }

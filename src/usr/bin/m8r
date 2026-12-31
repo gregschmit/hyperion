@@ -14,6 +14,12 @@
 #                             last, once no run is in progress or waits
 #   m8r restart --now         ... at once. A run in progress then fails.
 #   m8r restart --if-idle     ... or not at all, if a run is in progress or waits
+#   m8r refresh               give the account a new home: delete all that's in it (the
+#                             clones, the tools and their sign-ins), and start the container
+#                             again. The database stays, and so do the settings, the tasks
+#                             and the runs in it. It asks first, and waits as restart does.
+#   m8r refresh --yes         ... and doesn't ask
+#   m8r refresh --now         ... and doesn't wait. A run in progress then fails.
 #   m8r backup                copy the database to /var/lib/m8r/backup, where no agent reaches
 #   m8r task token name:duet scope:watchlist_items
 #                             make a token for the API and the MCP endpoint, and print it once
@@ -36,10 +42,13 @@ NEXT=localhost/m8r:next
 PAGES=http://10.51.50.2:5150
 # The container's account, as the host sees it: uid and gid 1000 there (see m8r.container).
 ACCOUNT=1001000
-DATABASE=/var/lib/m8r/data/m8r.sqlite
+DATA=/var/lib/m8r/data
+DATABASE=$DATA/m8r.sqlite
+# The container's /home: the account's home, with all that a run finds there.
+HOMES=/var/lib/m8r/home
 BACKUP=/var/lib/m8r/backup
 # Where m8r puts the memory limit of its settings, in whole GB, for the next start.
-LIMIT=/var/lib/m8r/data/memory_limit_gb
+LIMIT=$DATA/memory_limit_gb
 # A GB here is systemd's G: 1024³ bytes.
 GB=1073741824
 # Where `m8r memory` writes the limit of a start down, in bytes, for the unit to give to
@@ -220,6 +229,48 @@ backup() {
     account xargs -r rm --
 }
 
+# Start the container, again if it's up, with the image that install built last. $1 is what
+# `restart` was told (see `idle`). The caller waited for the runs already.
+start() {
+  # The container gets a new image only here, after a copy of the database: a new m8r may
+  # change the database as it starts. Until then the container starts with the image that it
+  # had, whatever starts it (a boot, or m8r's own end).
+  if podman image exists "$NEXT"; then
+    if [ "$(image "$NEXT")" != "$(image "$IMAGE")" ]; then
+      # The copy takes a moment, in which a tick may start a run. That run is waited for
+      # too, and the copy is then made again, so that it has the run's report.
+      while :; do
+        if ! backup update; then
+          echo "m8r: not started. To start the new image with no copy of the database:" \
+            "podman tag $NEXT $IMAGE && systemctl restart $UNIT" >&2
+          exit 1
+        fi
+        waiting=""
+        idle "$1"
+        if [ -z "$waiting" ]; then break; fi
+      done
+    fi
+    podman tag "$NEXT" "$IMAGE"
+    # Only this name: with none given, untag takes them all.
+    podman untag "$NEXT" "$NEXT"
+  fi
+  if ! systemctl restart "$UNIT"; then
+    if systemctl -q is-active nftables.service; then exit 1; fi
+    # The unit starts only while the firewall's unit is up (see m8r.container), and tries
+    # again by itself until it is.
+    echo "m8r: not started, because the firewall isn't up. It starts once the firewall" \
+      "does: at the next boot, or now, with systemctl start nftables" >&2
+    exit $FIREWALL
+  fi
+  # systemd calls the container started before m8r is up: its pages say when it is.
+  for _ in $(seq 60); do
+    if curl --silent --output /dev/null --max-time 2 "$PAGES"; then exit 0; fi
+    sleep 1
+  done
+  echo "m8r: started, but its pages don't answer. See \`m8r logs\`." >&2
+  exit 1
+}
+
 case "${1:-}" in
   "" | -h | help)
     usage
@@ -273,43 +324,55 @@ case "${1:-}" in
       *) usage >&2; exit 2 ;;
     esac
     idle "${2:-}"
-    # The container gets a new image only here, after a copy of the database: a new m8r may
-    # change the database as it starts. Until then the container starts with the image that it
-    # had, whatever starts it (a boot, or m8r's own end).
-    if podman image exists "$NEXT"; then
-      if [ "$(image "$NEXT")" != "$(image "$IMAGE")" ]; then
-        # The copy takes a moment, in which a tick may start a run. That run is waited for
-        # too, and the copy is then made again, so that it has the run's report.
-        while :; do
-          if ! backup update; then
-            echo "m8r: not restarted. To start the new image with no copy of the database:" \
-              "podman tag $NEXT $IMAGE && systemctl restart $UNIT" >&2
-            exit 1
-          fi
-          waiting=""
-          idle "${2:-}"
-          if [ -z "$waiting" ]; then break; fi
-        done
-      fi
-      podman tag "$NEXT" "$IMAGE"
-      # Only this name: with none given, untag takes them all.
-      podman untag "$NEXT" "$NEXT"
-    fi
-    if ! systemctl restart "$UNIT"; then
-      if systemctl -q is-active nftables.service; then exit 1; fi
-      # The unit starts only while the firewall's unit is up (see m8r.container), and tries
-      # again by itself until it is.
-      echo "m8r: not started, because the firewall isn't up. It starts once the firewall" \
-        "does: at the next boot, or now, with systemctl start nftables" >&2
-      exit $FIREWALL
-    fi
-    # systemd calls the container started before m8r is up: its pages say when it is.
-    for _ in $(seq 60); do
-      if curl --silent --output /dev/null --max-time 2 "$PAGES"; then exit 0; fi
-      sleep 1
+    start "${2:-}"
+    ;;
+  refresh)
+    shift
+    how="" sure=""
+    for option; do
+      case $option in
+        --now) how=--now ;;
+        --yes) sure=yes ;;
+        *) usage >&2; exit 2 ;;
+      esac
     done
-    echo "m8r: started, but its pages don't answer. See \`m8r logs\`." >&2
-    exit 1
+    # A link here would lead the delete elsewhere.
+    if [ -L "$HOMES" ] || [ ! -d "$HOMES" ]; then
+      echo "m8r: $HOMES is no directory, so nothing is deleted." >&2
+      exit 1
+    fi
+    if [ -z "$sure" ]; then
+      if [ ! -t 0 ]; then
+        echo "m8r: refresh deletes the account's home. To do that with nobody to ask:" \
+          "m8r refresh --yes" >&2
+        exit 2
+      fi
+      echo "This deletes all that's in the account's home ($HOMES): the clones of the" \
+        "repos, with the work in them that isn't pushed, the tools and their sign-ins, and" \
+        "the dotfiles. The database stays ($DATABASE), and m8r sets the account up again" \
+        "from it: its SSH key, the dotfiles repo, and the clones."
+      printf 'Delete it? Type "yes": '
+      read -r answer
+      if [ "$answer" != yes ]; then
+        echo "m8r: nothing is deleted."
+        exit 1
+      fi
+    fi
+    idle "$how"
+    systemctl stop "$UNIT"
+    # Root deletes, because the container's root owns some of it. rm follows no link. The
+    # container starts again whatever comes of this: a stopped m8r helps nobody.
+    if find "$HOMES" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} +; then
+      # What m8r kept of the home that's gone: what its commands printed, and what failed.
+      account rm -rf -- "$DATA/install.out" "$DATA/update.out" "$DATA/auth_check.out" \
+        "$DATA/dotfiles" || true
+      echo "m8r: the account has a new home. m8r clones the dotfiles repo and runs its" \
+        "install within some minutes (see the Tools page). Then sign the tools in there," \
+        "with Auth."
+    else
+      echo "m8r: not all of $HOMES could be deleted. m8r starts with what's left." >&2
+    fi
+    start --now
     ;;
   firewall)
     # The unit runs this before each start of the container, and with "started" after it

@@ -9,7 +9,7 @@ use std::{
 use loco_rs::prelude::*;
 use m8r::{
     models::{
-        errors, repos, runs, settings as record, task_repos, tasks, tokens, tools,
+        errors, repos, runs, settings as record, task_repos, tasks, tokens,
         watchlist_items::{self, Filter},
     },
     prompts::Context,
@@ -191,7 +191,7 @@ async fn an_update_keeps_everything_but_the_configurations_and_the_artifacts() {
 
     // Go back to just before the rename of the run status. The runs have the columns of that
     // release there, so the model can't read them.
-    Migrator::down(&db, Some(5)).await.unwrap();
+    Migrator::down(&db, Some(6)).await.unwrap();
     assert_eq!(
         texts(&db, "SELECT runs.status FROM runs WHERE runs.id = 1").await,
         ["ok"]
@@ -355,7 +355,7 @@ async fn a_new_database_starts_with_no_repos() {
     );
     assert_eq!(ids(&db, "settings").await.unwrap(), 1);
     // A migration that can't be taken back says so.
-    let back = Migrator::down(&db, Some(6)).await;
+    let back = Migrator::down(&db, Some(7)).await;
     assert!(back
         .unwrap_err()
         .to_string()
@@ -528,7 +528,7 @@ async fn actions_keep_requested_work_and_default_to_done() {
     let actions: Vec<_> = items.iter().map(|row| row.action.as_str()).collect();
     assert_eq!(actions, ["triage", "review", "", ""]);
     assert_eq!(items[0].note, "Keep me");
-    Migrator::down(&db, Some(4)).await.unwrap();
+    Migrator::down(&db, Some(5)).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(
         watchlist_items::Model::find(&db, 1).await.unwrap().0.action,
@@ -723,7 +723,7 @@ async fn schedules_become_tasks_and_every_row_stays() {
     assert_it_holds_the_tasks(&db).await;
 
     // Back: every row has its old names, its old scope and its old subject again.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(as_schedules(&db).await, before);
     assert_eq!(named(&db, "task").await, [""; 0]);
     assert_eq!(
@@ -964,7 +964,7 @@ async fn a_repos_path_is_from_the_repos_dir_and_its_clone_is_where_it_was() {
 
     // Back: a path is from the home again, or says its whole place, and it's the same
     // directory. The record goes.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     let back = paths(&db).await;
     assert_eq!(
         back,
@@ -1046,14 +1046,10 @@ async fn going_back_writes_a_path_from_where_the_repos_dir_is() {
     assert_eq!(paths(&db).await, ["rgnets/rxg", "~/elsewhere/clone"]);
 
     // The clones moved, and the record says where they are.
-    let moved = record::Changes {
-        repos_dir: Some("/srv/clones/".to_string()),
-        ..record::Changes::default()
-    };
-    let changed = record::Model::change(&db, None, moved).await;
-    assert_eq!(changed.unwrap().unwrap().record.repos_dir, "/srv/clones/");
+    let moved = record::Model::keep_repos_in(&db, "/srv/clones/").await;
+    moved.unwrap().unwrap();
 
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(
         paths(&db).await,
         ["/srv/clones/rgnets/rxg", "~/elsewhere/clone"]
@@ -1076,12 +1072,9 @@ async fn going_back_keeps_a_clone_in_the_home_whose_place_has_one_slash_more() {
     )
     .await
     .unwrap();
-    let moved = record::Changes {
-        repos_dir: Some("~//srv/clones".to_string()),
-        ..record::Changes::default()
-    };
-    let changed = record::Model::change(&db, None, moved).await;
-    let repos_dir = changed.unwrap().unwrap().record.repos_dir;
+    let moved = record::Model::keep_repos_in(&db, "~//srv/clones").await;
+    moved.unwrap().unwrap();
+    let repos_dir = record::Model::get(&db).await.unwrap().repos_dir;
     let home = Path::new("/home/m8r");
     let now: Vec<PathBuf> = paths(&db)
         .await
@@ -1096,7 +1089,7 @@ async fn going_back_keeps_a_clone_in_the_home_whose_place_has_one_slash_more() {
         ]
     );
 
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     // The release before takes what follows `~/` as it is, so one more slash there is a
     // full path, out of the home. Each path is written with one, and names the directory
     // that it did.
@@ -1227,7 +1220,7 @@ async fn going_back_drops_the_runs_that_wait_with_a_prompt_of_their_own() {
     // with the task's prompt alone, which is not what was asked. So those two go. A run that
     // has started keeps what its command got, under the old name, and the one with no prompt
     // waits on.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(
         texts(&db, all).await,
         [
@@ -1300,7 +1293,7 @@ async fn what_a_runs_command_got_is_its_input_and_every_run_keeps_it() {
 
     // Back: a run has one text again, what its command got, under the old name. Each run
     // that was there has what it had, and the new one keeps what its command got.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     let mut back = run_texts(&db, "prompt").await;
     assert_eq!(back.pop().unwrap(), "1156 running [Review. Only !12.] []");
     assert_eq!(back, before);
@@ -1415,7 +1408,7 @@ async fn the_update_adds_the_oauth_clients_and_their_connections() {
     );
 
     // Back: both tables go, and what the release before held is as it was.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(named(&db, "oauth").await, [""; 0]);
     assert_eq!(named(&db, "connection").await, [""; 0]);
     assert_eq!(as_schedules(&db).await, before);
@@ -1563,7 +1556,7 @@ async fn the_update_adds_the_sessions_and_the_sign_in_codes_and_drops_the_used_l
     // Back: both tables go, with every session and code. The table of the used links is
     // there again as it was made, and empty. The rest is as it was, and the passkey that's
     // left stays.
-    Migrator::down(&db, Some(2)).await.unwrap();
+    Migrator::down(&db, Some(3)).await.unwrap();
     assert_eq!(named(&db, "session").await, [""; 0]);
     assert_eq!(named(&db, "sign_in_code").await, [""; 0]);
     assert_eq!(used_links(&db).await, links_before);
@@ -1580,64 +1573,106 @@ async fn the_update_adds_the_sessions_and_the_sign_in_codes_and_drops_the_used_l
     assert_it_holds_the_tasks(&db).await;
 }
 
+/// What a database of the release before this one holds of the tools: a row for two of
+/// them, the time of their last update, m8r's own task with a run that's over and one that
+/// waits, a task of someone's with a run that waits, a task that the file declared, and the
+/// errors of two tools, one of them open.
+const WITH_TOOLS: &str = "
+    INSERT INTO tools (name, version, installed, signed_in)
+      VALUES ('claude', '2.1.0', TRUE, TRUE), ('glab', '1.80.0', TRUE, FALSE);
+    UPDATE settings SET tools_updated_at = '2026-12-30T10:00:00+00:00',
+                        dotfiles_repo = 'git@git.example.com:you/dotfiles.git';
+    INSERT INTO repos (path, url) VALUES ('group/project', '');
+    INSERT INTO tasks (name, schedule, enabled, command, builtin)
+      VALUES ('update tools', 'every day at 04:00', FALSE, '', TRUE),
+             ('review', 'every weekday at 06:00', TRUE, 'claude -p', FALSE),
+             ('nightly', '', TRUE, 'claude -p', TRUE);
+    INSERT INTO task_repos (task_id, repo_id) VALUES (2, 1), (3, 1);
+    INSERT INTO runs (name, repo, command, status, task_id, repo_id)
+      VALUES ('update tools', '', '', 'done', 1, NULL),
+             ('update tools', '', '', 'queued', 1, NULL),
+             ('review', 'group/project', 'claude -p', 'queued', 2, 1);
+    INSERT INTO errors (subject, message, cleared_at)
+      VALUES ('tool glab', 'glab is signed out.', NULL),
+             ('tool gh', 'gh is signed out.', '2026-12-30T00:00:00+00:00'),
+             ('repo group/project', 'The clone isn''t there.', NULL);
+";
+
+/// The runs: each one's id, name, status and task.
+async fn as_runs(db: &DatabaseConnection) -> Vec<String> {
+    texts(
+        db,
+        "SELECT runs.id || ' ' || runs.name || ' ' || runs.status || ' of '
+                || coalesce(runs.task_id, 'no task')
+           FROM runs ORDER BY runs.id",
+    )
+    .await
+}
+
 #[tokio::test]
-async fn the_update_adds_the_tools_and_when_they_were_updated() {
-    let db = empty("before-tools").await;
-    // The release before, with rows in each of its tables: m8r knew no tools.
-    Migrator::up(&db, Some(11)).await.unwrap();
-    db.execute_unprepared(BEFORE_TASKS).await.unwrap();
-    let before = as_schedules(&db).await;
-    assert!(ids(&db, "tools").await.is_err());
+async fn the_update_drops_the_tools_and_the_task_that_updated_them() {
+    let db = empty("before-no-tools").await;
+    // The release before: m8r kept a row for each tool, and updated them as a task's run.
+    Migrator::up(&db, Some(13)).await.unwrap();
+    db.execute_unprepared(WITH_TOOLS).await.unwrap();
+    assert_eq!(ids(&db, "tools").await.unwrap(), 2);
 
+    // The dotfiles repo sees to its tools now. The table goes, and the time of the last
+    // update with it. The record keeps the rest.
     Migrator::up(&db, None).await.unwrap();
-    // No tool yet: the dotfiles repo declares them, and the settings name none. Nothing
-    // was ever updated.
-    assert_eq!(ids(&db, "tools").await.unwrap(), 0);
+    assert!(ids(&db, "tools").await.is_err());
+    assert_eq!(named(&db, "tools").await, [""; 0]);
     let record = record::Model::get(&db).await.unwrap();
-    assert_eq!(record.tools_updated_at, None);
-    assert_eq!(record.dotfiles_repo, "");
-    assert_it_holds_the_tasks(&db).await;
+    assert_eq!(
+        (record.dotfiles_repo.as_str(), record.repos_dir.as_str()),
+        ("git@git.example.com:you/dotfiles.git", "~/git")
+    );
+    // m8r's own task goes, and the other tasks stay as they are: the one that the file
+    // declared is builtin still.
+    let listed = tasks::Model::list(&db).await.unwrap();
+    let kept: Vec<_> = listed
+        .iter()
+        .map(|(task, repos)| (task.id, task.name.as_str(), task.builtin, repos.len()))
+        .collect();
+    assert_eq!(kept, [(3, "nightly", true, 1), (2, "review", false, 1)]);
+    // Its run that's over stays in the history with no task, and the one that waited
+    // goes: nothing would start it. Another task's run waits still.
+    assert_eq!(
+        as_runs(&db).await,
+        ["1 update tools done of no task", "3 review queued of 2"]
+    );
+    // An open error of a tool ends: nothing would clear it.
+    assert_eq!(
+        subjects(&db).await,
+        [
+            "tool glab (cleared)",
+            "tool gh (cleared)",
+            "repo group/project (open)"
+        ]
+    );
+    let cleared = errors::Entity::find_by_id(1).one(&db).await.unwrap();
+    assert!(cleared.unwrap().cleared_at.is_some());
 
-    // A tool is a name. m8r knows nothing of it until it asks.
+    // Back: the table is there again as it was made, and empty, and no update ever ended.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(ids(&db, "tools").await.unwrap(), 0);
+    let at = texts(
+        &db,
+        "SELECT coalesce(settings.tools_updated_at, 'never') FROM settings",
+    );
+    assert_eq!(at.await, ["never"]);
     db.execute_unprepared("INSERT INTO tools (name) VALUES ('claude')")
         .await
         .unwrap();
-    let claude = tools::Model::named(&db, "claude").await.unwrap().unwrap();
-    assert_eq!(
-        (&*claude.version, &*claude.status, &*claude.error),
-        ("", "", "")
-    );
-    assert_eq!(
-        (claude.installed, claude.signed_in, claude.checked_at),
-        (None, None, None)
-    );
-    for wrong in [
-        "INSERT INTO tools (name) VALUES ('claude')",
-        "INSERT INTO tools (version) VALUES ('1.0')",
-    ] {
-        assert!(db.execute_unprepared(wrong).await.is_err(), "{wrong}");
-    }
-    let at = "'2026-12-29T00:00:00+00:00'";
-    db.execute_unprepared(&format!("UPDATE settings SET tools_updated_at = {at}"))
+    assert!(db
+        .execute_unprepared("INSERT INTO tools (name) VALUES ('claude')")
         .await
-        .unwrap();
-    let record = record::Model::get(&db).await.unwrap();
-    assert_eq!(
-        record.tools_updated_at.unwrap().to_rfc3339(),
-        "2026-12-29T00:00:00+00:00"
-    );
+        .is_err());
 
-    // Back: the table goes, with its rows. The rest is as it was.
-    Migrator::down(&db, Some(2)).await.unwrap();
-    assert_eq!(named(&db, "tools").await, [""; 0]);
-    assert_eq!(as_schedules(&db).await, before);
-
-    // And forward again: no tool, and no update.
+    // And forward again.
     Migrator::up(&db, None).await.unwrap();
-    assert_eq!(ids(&db, "tools").await.unwrap(), 0);
-    let record = record::Model::get(&db).await.unwrap();
-    assert_eq!(record.tools_updated_at, None);
-    assert_it_holds_the_tasks(&db).await;
+    assert!(ids(&db, "tools").await.is_err());
+    assert_eq!(tasks::Model::list(&db).await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1665,15 +1700,14 @@ async fn a_tasks_when_is_its_schedule_and_no_task_is_builtin() {
     let before = rows("when").await;
     assert_eq!(before.len(), 2);
 
-    // Every task keeps its id and its times, under the new name. None is builtin: m8r
-    // makes its own task at the first tick, and the dotfiles repo's file declares the others.
+    // Every task keeps its id and its times, under the new name. None is builtin: the
+    // dotfiles repo's file declares those.
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(rows("schedule").await, before);
     let listed = tasks::Model::list(&db).await.unwrap();
     assert!(listed.iter().all(|(task, _)| !task.builtin));
     let (review, _) = tasks::Model::find(&db, 1).await.unwrap();
     assert_eq!(review.schedule, "every weekday at 06:00");
-    assert_eq!(tasks::Model::own(&db).await.unwrap(), None);
     // A new task says neither, and gets a blank schedule and an ordinary task.
     db.execute_unprepared("INSERT INTO tasks (name, command, prompt) VALUES ('plain', 'cat', '')")
         .await
@@ -1684,21 +1718,17 @@ async fn a_tasks_when_is_its_schedule_and_no_task_is_builtin() {
         .await
         .unwrap();
 
-    // m8r's own task, and a task that the file declared.
-    let own = tasks::Model::keep_own(&db).await.unwrap();
-    assert!(own.builtin);
+    // A task that the file declared.
     db.execute_unprepared("UPDATE tasks SET builtin = TRUE WHERE tasks.id = 1")
         .await
         .unwrap();
 
-    // Back: the column has its old name, m8r's own task goes, which the release before
-    // couldn't run, and the other tasks stay.
-    Migrator::down(&db, Some(1)).await.unwrap();
+    // Back: the column has its old name, and the tasks stay.
+    Migrator::down(&db, Some(2)).await.unwrap();
     assert_eq!(rows("when").await, before);
     assert_eq!(named(&db, "builtin").await, [""; 0]);
 
     // And forward again.
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(rows("schedule").await, before);
-    assert_eq!(tasks::Model::own(&db).await.unwrap(), None);
 }

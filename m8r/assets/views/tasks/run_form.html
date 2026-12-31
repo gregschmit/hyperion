@@ -1,14 +1,9 @@
 {# What "Run" asks of the task in `run_form`. It's a page of its own, and a dialog on the
    tasks' pages shows the same form in place: `in_dialog` says which this is. #}
 <form class="run" method="post" action="/tasks/{{ run_form.id }}/run">
-  {% if run_form.own %}
-  <p class="muted">The run updates the dotfiles and the tools. It starts within a minute, or
-    when the runs that are in progress end, and the other runs wait for it.</p>
-  {% else %}
   <label for="run-prompt-{{ run_form.id }}">Prompt <small>for this run alone: what to do this
     time. Leave it blank, and the run gets the task's prompt and no more.</small></label>
   <textarea id="run-prompt-{{ run_form.id }}" name="prompt" rows="8" autofocus>{{ run_form.prompt }}</textarea>
-  {% endif %}
   {% if run_form.repos | length > 1 %}
   <label>Repos <small>a run starts in each one that's checked, side by side</small></label>
   {% for repo in run_form.repos %}

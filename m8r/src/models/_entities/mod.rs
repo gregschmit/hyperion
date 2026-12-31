@@ -16,5 +16,4 @@ pub mod sign_in_codes;
 pub mod task_repos;
 pub mod tasks;
 pub mod tokens;
-pub mod tools;
 pub mod watchlist_items;

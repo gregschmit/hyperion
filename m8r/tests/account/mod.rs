@@ -103,7 +103,6 @@ impl Install {
             .env_clear()
             .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
             .env("LOCO_ENV", "production")
-            .env("LOCO_CONFIG_FOLDER", crate::support::production_config())
             .env("DATABASE_URL", self.database())
             .env("HOST", self.host)
             .env("M8R_SECRET", "not-a-secret-".repeat(8))
@@ -407,7 +406,6 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
         "ssh_public_key": key,
         "fqdn": "m8r.example.com",
         "memory_limit_gb": null,
-        "tools_updated_at": null,
         "restart": "",
     });
     assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), settings);
@@ -444,7 +442,7 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
     tick.try_lock().unwrap();
     let form = |username: &str, fqdn: &str, memory_limit_gb: &str| {
         format!(
-            "username={username}&dotfiles_repo=&repos_dir=%7E%2Fgit&fqdn={fqdn}\
+            "username={username}&dotfiles_repo=&fqdn={fqdn}\
              &memory_limit_gb={memory_limit_gb}"
         )
     };
@@ -496,8 +494,9 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
     assert_eq!(status, 200);
     assert!(
         page.contains(
-            "A run or an update of the tools is in progress, and a restart would end it. \
-             Restart m8r when nothing is in progress."
+            "m8r sets its account up, clones a repo or updates the account&#39;s \
+             environment, and a restart would end that. Restart m8r when nothing is in \
+             progress."
         ),
         "{page}"
     );
@@ -514,10 +513,9 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
     let (status, answer) = install
         .change(
             &token,
-            &json!({ "repos_dir": "~/src", "fqdn": "next.example.com" }),
+            &json!({ "dotfiles_repo": "", "fqdn": "next.example.com" }),
         )
         .await;
-    settings["repos_dir"] = json!("~/src");
     assert_eq!((status, answer), (200, settings.clone()));
     let (status, _) = install
         .save(&token, &form("next-name", "next.example.com", "32"))
@@ -546,7 +544,6 @@ async fn where_m8r_manages_its_account_a_start_sees_to_it_and_a_change_restarts_
     assert_eq!(fs::read_to_string(&public).unwrap(), made_public);
     assert_eq!(modes(), (0o700, 0o600, 0o644));
     assert_eq!(install.files(), lines("next-name", "next.example.com", ""));
-    settings["repos_dir"] = json!("~/git");
     settings["memory_limit_gb"] = json!(null);
     // Nothing waits: a start applies the record, and no save changed it since.
     settings["restart"] = json!("");
@@ -642,7 +639,6 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
         "ssh_public_key": "",
         "fqdn": "",
         "memory_limit_gb": null,
-        "tools_updated_at": null,
         "restart": "",
     });
     assert_eq!(install.settings(&token).await, as_new);
@@ -663,17 +659,16 @@ async fn where_m8r_manages_no_account_it_leaves_the_home_alone() {
     // What the developer says is kept, and that's all: a name is only a name here, and
     // nothing reads the FQDN or the memory limit. No change restarts m8r, and none waits.
     let said = "username=dev&dotfiles_repo=git%40git.example.com%3Adev%2Fdotfiles.git\
-                &repos_dir=%7E%2Fsrc&fqdn=other.example.com&memory_limit_gb=16";
+                &fqdn=other.example.com&memory_limit_gb=16";
     let (status, _) = install.save(&token, said).await;
     assert_eq!(status, 303);
     let kept = json!({
         "username": "root",
         "dotfiles_repo": "git@git.example.com:dev/dotfiles.git",
-        "repos_dir": "~/src",
+        "repos_dir": "~/git",
         "ssh_public_key": "",
         "fqdn": "other.example.com",
         "memory_limit_gb": 8,
-        "tools_updated_at": null,
         "restart": "",
     });
     let (status, answer) = install

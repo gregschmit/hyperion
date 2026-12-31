@@ -609,7 +609,7 @@ async fn clone_alone(
         stop,
     };
     let env = tools::unattended_git();
-    let end = tools::run_line(&settings.shell, &line, parent, Some(apart), &env).await;
+    let end = tools::run_line(&settings.shell, &line, parent, apart, &env).await;
     let why = match end {
         Ok(End::Exited(Some(0))) => return Cloned::Done,
         // What's left of the clone goes at the next one.

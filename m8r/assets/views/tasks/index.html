@@ -9,9 +9,9 @@
   filtered by category and action, up to the item limit.
   A limit of 0 includes all matches. A task that is disabled or has no schedule only runs when you
   choose "Run", which asks first for a prompt of the run's own. The tasks with no schedule come
-  first. m8r keeps a builtin task by its name: its own, which updates the tools, and each one
-  that the dotfiles repo's <code>m8r.toml</code> declares. Of those, you change the schedule and
-  whether it's enabled here, and the file says the rest.</p>
+  first. m8r keeps a builtin task by its name: each one that the dotfiles repo's
+  <code>m8r.toml</code> declares. Of those, you change the schedule and whether it's enabled
+  here, and the file says the rest.</p>
 <p><a href="/tasks/new">New task</a></p>
 <div class="tasks">
 <table>
@@ -24,15 +24,14 @@
     <td class="task-name"><a href="/tasks/{{ task.id }}">{{ task.name }}</a>{% if task.builtin %}<br><small class="builtin">builtin</small>{% endif %}</td>
     <td data-label="Enabled">{% if task.enabled %}yes{% else %}<span class="status queued">no</span>{% endif %}</td>
     <td class="nowrap" data-label="Category">
-      {% if task.own %}
-      {% elif task.category %}
+      {% if task.category %}
       {{ task.category }}<br><small>action: {% if task.action %}{{ task.action }}{% else %}done{% endif %}</small><br>
       <small>max items: {{ task.max_items }}</small>
       {% else %}
       <span class="muted">none</span>
       {% endif %}
     </td>
-    <td class="mono task-repos">{% if task.own %}<span class="muted">m8r updates the dotfiles and the tools</span>{% else %}{% for repo in task.repos %}{{ repo }}<br>{% endfor %}<small>{{ task.command }}</small>{% endif %}</td>
+    <td class="mono task-repos">{% for repo in task.repos %}{{ repo }}<br>{% endfor %}<small>{{ task.command }}</small></td>
     <td class="task-times" data-label="Schedule">
       {% for time in task.schedule %}
       {% if time.cron %}

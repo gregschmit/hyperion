@@ -86,13 +86,10 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/settings", "settings"),
     ("POST", "/settings", "settings"),
     ("POST", "/settings/restart", "settings"),
-    // The tools' commands run as the account, and no scope names them.
+    // The commands of the dotfiles repo run as the account, and no scope names them.
     ("GET", "/tools", "tools"),
-    ("POST", "/tools/update", "tools"),
     ("POST", "/tools/check", "tools"),
-    ("GET", "/tools/{name}", "tools"),
-    ("POST", "/tools/{name}/token", "tools"),
-    ("POST", "/tools/{name}/{command}", "tools"),
+    ("POST", "/tools/{command}", "tools"),
     ("GET", "/errors", "errors"),
     ("GET", "/connections", "connections"),
     ("POST", "/connections/{id}/revoke", "connections"),

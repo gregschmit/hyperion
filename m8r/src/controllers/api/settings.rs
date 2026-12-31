@@ -29,11 +29,11 @@ fn unreadable(why: &str) -> Error {
     Error::CustomError(StatusCode::UNPROCESSABLE_ENTITY, detail)
 }
 
-/// Change `username`, `dotfiles_repo`, `repos_dir`, `fqdn` or `memory_limit_gb`: only
-/// what's sent. The body is an object, and nothing else: serde would take a list for the
-/// fields in their order. A field that m8r doesn't know is refused by its name. A change of
-/// what a start applies restarts m8r, unless a run or an update of the tools is in progress,
-/// and the answer's `restart` says which.
+/// Change `username`, `dotfiles_repo`, `fqdn` or `memory_limit_gb`: only what's sent. The
+/// body is an object, and nothing else: serde would take a list for the fields in their
+/// order. A field that m8r doesn't know is refused by its name, and so is `repos_dir`,
+/// which the dotfiles repo says. A change of what a start applies restarts m8r, unless a
+/// run is in progress, and the answer's `restart` says which.
 #[debug_handler]
 pub async fn update(
     State(ctx): State<AppContext>,

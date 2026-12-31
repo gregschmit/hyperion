@@ -788,11 +788,7 @@ async fn a_run_that_was_asked_by_a_path_from_the_repos_dir_starts_in_that_clone(
     let ctx = sandbox.context(&boot.app_context, "agent");
     // The clones are in a repos dir of their own, and m8r has each repo by its path from it.
     let clones = sandbox.another_repo("clones");
-    let moved = record::Changes {
-        repos_dir: Some(clones.to_string_lossy().into_owned()),
-        ..record::Changes::default()
-    };
-    let moved = record::Model::change(&ctx.db, None, moved).await;
+    let moved = record::Model::keep_repos_in(&ctx.db, &clones.to_string_lossy()).await;
     moved.unwrap().unwrap();
     for path in ["o/r", "o/s"] {
         sandbox.another_repo(&format!("clones/{path}"));

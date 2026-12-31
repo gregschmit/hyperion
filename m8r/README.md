@@ -110,17 +110,14 @@ nothing to do: it starts no run until it has a task. Your part, in this order:
       the settings say the name.
    2. **The SSH key.** Copy the SSH public key from the Settings page, and add it to your
       account on each forge that m8r clones from or pushes to.
-   3. **The tools.** m8r installs its own by itself at the scheduler's first tick: `claude`,
-      `codex`, `gh` and `glab` (see [Tools](#tools)). If you keep dotfiles, give their
-      repo's address on the Settings page, as `git clone` takes it. Its root needs an
-      `m8r.toml`, which says how to install the dotfiles, which more tools there are, and
-      which tasks m8r keeps. The next update of the tools clones the repo, runs its install
-      command, and installs each tool. **Update now**, on the **Tools** tab, does that at
-      once, in a terminal.
-   4. **The tools' sign-ins.** A tool that's signed out is an error at the top of each
-      page. Its link goes to the tool's page: choose **Sign in** there, and follow the tool's
-      own login in the terminal that opens, or paste an access token where the tool takes
-      one, as `glab` does.
+   3. **The tools.** Your dotfiles repo brings them. Give its address on the Settings page,
+      as `git clone` takes it. Its root needs an `m8r.toml`, which says where the repos are,
+      and the repo's commands that install the tools, update them and sign them in (see
+      [Tools](#tools)). The next tick clones the repo and runs its install command, with
+      nobody there. The **Tools** tab shows what that printed.
+   4. **The tools' sign-ins.** While a tool is signed out, the error `auth` is at the top of
+      each page. Its link goes to the **Tools** tab: choose **Auth** there, and follow each
+      tool's own login in the terminal that opens.
    5. **The repos.** On the Repos page, give each repo its project's URL. m8r clones it at
       the next tick (see [Repos](#repos)).
 
@@ -147,9 +144,10 @@ sets it to `true`: the account there is for m8r alone. m8r then sees to the acco
 its SSH key, writes the files `username`, `fqdn` and `memory_limit_gb` in its data directory
 for what starts m8r, and can restart itself. [Settings](#settings) says what it does. For
 that it needs `ssh-keygen` and `id`, which the image has. It also clones the dotfiles repo
-and your repos, and installs and updates the tools ([Tools](#tools)), for which it needs
-`git`. Anywhere else it's `false` unless you set it. m8r then writes nothing outside its data
-directory, reads no `~/.ssh`, and clones, installs and updates nothing.
+and your repos, and runs the dotfiles repo's install and update commands ([Tools](#tools)),
+for which it needs `git`. Anywhere else it's `false` unless you set it. m8r then writes
+nothing outside its data directory, reads no `~/.ssh`, and clones, installs and updates
+nothing.
 
 ## Using it
 
@@ -209,8 +207,8 @@ still refresh an existing artifact.
 A repo is a clone, and the project on its forge. m8r works in the repos that it has: a task
 runs in some of them, and a watchlist item is in one.
 
-- **The path** is where the clone is, from the repos dir of the [settings](#settings): with
-  `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that starts with
+- **The path** is where the clone is, from the repos dir, which the dotfiles repo says (see
+  [Tools](#tools)): with `~/git` there, `group/project` is the clone in `~/git/group/project`. A path that starts with
   `/` or `~` says its whole place, for a clone that's elsewhere: `/srv/project`, or
   `~/elsewhere/project`. With the project's URL and no path, the path is the project's own:
   `group/project`.
@@ -309,19 +307,13 @@ its times, or when asked: "Run" queues its runs at once.
 - **A builtin task** is one that m8r keeps by its name, and not by its ID. So it comes back
   the same on a new machine. You can't rename it or remove it. Of a builtin task, the pages
   and the API change only the schedule and whether it's enabled. The list marks each one.
-  There are two kinds:
-  - **`update tools`** is m8r's own. Its run updates the dotfiles and the tools (see
-    [Tools](#tools)), so its schedule says when that happens: `every day at 04:00`, until you
-    say another. It has no repos, no command and no prompt. The scheduler's first tick makes
-    it. A run of it that was due while m8r was down, or while runs were in progress, starts
-    as soon as it can, and "Run" asks for one now.
-  - **A task that your dotfiles repo's `m8r.toml` declares** (see [Tools](#tools)). The file
-    says its name and all the rest. Where the file gives no `schedule` or no `enabled`, that
-    one is yours to change in the pages, and where it gives one, the file wins and the form
-    shows that field closed. m8r reads the file again at each update of the tools, and each
-    time it looks at the tools. A task that the file no longer declares stays, as an
-    ordinary task that you can change and remove. So commit your tasks to your dotfiles, and
-    a new m8r has them after its first update.
+  The builtin tasks are the ones that your dotfiles repo's `m8r.toml` declares (see
+  [Tools](#tools)). The file says a task's name and all the rest. Where the file gives no
+  `schedule` or no `enabled`, that one is yours to change in the pages, and where it gives
+  one, the file wins and the form shows that field closed. m8r reads the file again at each
+  tick. A task that the file no longer declares stays, as an ordinary task that you can
+  change and remove. So commit your tasks to your dotfiles, and a new m8r has them when it
+  has cloned the repo.
 
 ### Prompts
 
@@ -532,11 +524,10 @@ to look after it: install a tool, log it in, clone a repo, or see what an agent 
 - **Close** ends a terminal as closing a terminal window does. Its processes get a hangup, and
   a second later m8r kills what's left of the shell's process group. What cut itself loose
   from its terminal goes on, such as a `tmux` server or a command under `nohup`.
-- **A button can open a terminal for one command.** **Update now** and a tool's buttons on
+- **A button can open a terminal for one command.** **Install**, **Update** and **Auth** on
   the [Tools](#tools) page do, and so does **Clone** on the Repos page. The terminal runs
-  that command and ends with it. Its name is the button's, with the tool or the repo that
-  it's for, such as "claude: Sign in", and the list shows the command beside it. It's one of
-  the 8.
+  that command and ends with it. Its name is the button's, with the repo that it's for on
+  the Repos page, and the list shows the command beside it. It's one of the 8.
 - **m8r keeps 8 terminals,** and the page says so when they're all open.
 - **The terminals belong to m8r's pages.** No table holds them, so they end when the pages
   stop, each as "Close" ends it: `m8r restart` on the host ends them all, as an update does,
@@ -559,17 +550,11 @@ page (see [Tools](#tools) and [Access](#access)).
 - **Username** is the name of the account that m8r runs as: a Unix account name.
 - **Dotfiles repo** is the account's dotfiles, as `git clone` takes them:
   `git@git.example.com:you/dotfiles.git`. A path of the machine is from the account's home,
-  and a `~/` at its start is that home. Where m8r manages its account, it clones them into
-  the repos dir, and installs and updates what their `m8r.toml` declares (see
-  [Tools](#tools)). Anywhere else it clones nothing: it reads the file from a checkout that's
-  there, and shows the tools. With no dotfiles repo, m8r looks after its own tools alone.
-- **Repos dir** is where the clones are: `~/git`, until you say another place. It starts with
-  `~/` or `/`. A repo's path is from it (see [Repos](#repos)). A change moves no clone. Move
-  the clones too: a repo whose directory is then missing gets a new clone at the next tick,
-  where m8r clones repos itself. Anywhere else it has its error, and its runs fail.
-  m8r refuses a repos dir that makes two repos one clone. Where m8r manages its account, the
-  `m8r.toml` of the dotfiles repo can say the repos dir, and the file wins: the page then
-  shows the field closed, and m8r refuses another value.
+  and a `~/` at its start is that home. Its `m8r.toml` says where the repos are, and which
+  commands see to the account's tools (see [Tools](#tools)). Where m8r manages its account,
+  it clones the repo and runs those commands. Anywhere else it clones nothing: it reads the
+  file from a checkout that's there. The repos dir is no setting of the page: the file says
+  it, and the API shows it.
 - **FQDN** is the name that people and MCP clients reach m8r at: a host name and nothing more,
   such as `m8r.example.com`, with no scheme, no port and no path. m8r keeps it lowercase. With
   no FQDN, m8r's address is the one that its environment says (`HOST`). Passkeys and
@@ -611,9 +596,8 @@ account, and each start of the pages sees to it:
   when nothing is in progress.
 - **Restart m8r** ends the pages cleanly, with exit status 0. What keeps m8r up must start
   it again after such an end, and not only after a failure. m8r refuses while a restart would
-  end something: a run, an update of the tools, or a tool's **Install** or **Update** in a
-  terminal (see [Tools](#tools)). From the request until the process is gone, no tick starts
-  a run. A request in progress gets its answer, and a connection that stays open is cut after
+  end something: a run, or what a tick does before one (see [Tools](#tools)). From the
+  request until the process is gone, no tick starts a run. A request in progress gets its answer, and a connection that stays open is cut after
   five seconds. The pages get the same five seconds when the system tells them to stop, and
   from then on no tick starts a run either.
 - **The key pair.** A record with no key pair takes the key in `~/.ssh/id_ed25519`, if the
@@ -629,114 +613,31 @@ account, and each start of the pages sees to it:
 ### Tools
 
 The tools are what a run finds in the account's home: your agent CLIs, `gh`, `glab`, and all
-else that your dotfiles install. m8r installs them, keeps them up to date, and shows which
-of them need a sign-in. **Tools** is a tab under Settings.
+else that your dotfiles install. Your dotfiles repo looks after them, with commands of its
+own: it installs them, updates them and signs them in. m8r knows no tool. It knows the
+repo's commands, and when to run each. **Tools** is a tab under Settings.
 
-m8r brings four tools of its own: `claude`, `codex`, `gh` and `glab`. So a new m8r with no
-dotfiles repo installs those at its first update, and each one's page signs it in (see
-"A tool's page" below). They're in `src/builtin.toml`, in the format of the file below.
-m8r installs and updates them only where it manages its account (`M8R_MANAGED`, as in its
-image). Anywhere else, as on your own machine, it only asks each one how it is.
-
-Your dotfiles repo says which more there are, in a file at its root, `m8r.toml`. The repo is
-the dotfiles repo of the [settings](#settings). A tool of the file that has the name of one
-of m8r's own takes from it each key that the file leaves out: the file below installs `gh`
-with mise, and still gets m8r's `token` command. The file also says which tasks m8r keeps
-(see [Tasks](#tasks)). This is the file of the dotfiles that m8r is built for:
+The repo is the dotfiles repo of the [settings](#settings). A file at its root, `m8r.toml`,
+says what m8r needs to know of it. This is the file of the dotfiles that m8r is built for,
+with a task of the kind that the file can declare:
 
 ```toml
-# What m8r does with these dotfiles, where it manages its account: see "Tools" in m8r's README.
-# Each command runs in a login shell of its own, so `.commonenv` gives it the PATH.
+# What m8r needs to know of these dotfiles: see "Tools" in m8r's README.
 
-# Where the repos are. It wins over m8r's own setting.
+# Where the repos are.
 repos_dir = "~/git"
 
-# Runs in this checkout after each pull.
-install = "./install"
+# The commands that see to the tools. Each runs in a login shell of its own.
+install = "./dotfiles install"
+update = "dotfiles update auto"
+auth = "dotfiles auth"
+auth_check = "dotfiles auth check"
 
-# A tool: `install` runs when `version` fails, and `update` when it succeeds. `login` runs in
-# a terminal, and `status` succeeds when the tool is signed in.
+# The tools that an agent can be.
+tools = ["agy", "claude", "codex", "opencode"]
 
-# Its help names no version flag, so this asks only whether it's there.
-[[tools]]
-name = "agy"
-install = "install_tool antigravity"
-update = "agy update"
-version = "command -v agy"
-login = "agy login --no-browser"
-status = "agy login --status"
-
-[[tools]]
-name = "claude"
-install = "install_tool claude"
-update = "claude update"
-version = "claude --version"
-login = "claude auth login"
-status = "claude auth status --text"
-
-[[tools]]
-name = "codex"
-install = "install_tool codex"
-update = "codex update"
-version = "codex --version"
-login = "codex login --device-auth"
-status = "codex login status"
-
-# Its installer installs the newest again, so it has no `update`.
-[[tools]]
-name = "herdr"
-install = "install_tool herdr"
-
-# Before mise: `mise install` needs uvx for its pipx tools.
-[[tools]]
-name = "uv"
-install = "install_tool uv"
-update = "uv self update"
-version = "uv --version"
-
-[[tools]]
-name = "mise"
-install = "install_tool mise"
-update = "mise self-update --yes"
-version = "mise --version"
-
-[[tools]]
-name = "opencode"
-install = "install_tool opencode"
-update = "opencode upgrade"
-version = "opencode --version"
-login = "opencode auth login"
-
-[[tools]]
-name = "rustup"
-install = "install_tool rustup"
-update = "rustup update"
-version = "rustup --version"
-
-# mise has these two, from `.config/mise/config.toml`.
-[[tools]]
-name = "gh"
-install = "mise install gh"
-update = "mise upgrade gh"
-version = "gh --version"
-login = "gh auth login"
-status = "gh auth status"
-
-[[tools]]
-name = "glab"
-install = "mise install glab"
-update = "mise upgrade glab"
-version = "glab --version"
-login = "glab auth login"
-status = "glab auth status --all"
-
-# A task that m8r keeps by its name. This one is m8r's own, whose run is the update of the
-# tools: the file says only when it runs.
-[[tasks]]
-name = "update tools"
-schedule = "every day at 04:00"
-
-# A task of yours. With no `enabled` here, you turn it on and off in the pages.
+# A task that m8r keeps by its name. With no `enabled` here, you turn it on and off in the
+# pages.
 [[tasks]]
 name = "nightly review"
 category = "pull/merge requests"
@@ -750,21 +651,17 @@ Review each of these, and post what you find.
 """
 ```
 
-Every key is optional, but the `name` of a tool and of a task.
+Only `repos_dir` is required, and the `name` of a task.
 
 | Key | What it says |
 | :-- | :-- |
-| `repos_dir` | Where the repos are: a place that starts with `~/` or `/`. It wins over the repos dir of the settings. |
-| `install` | The command that installs the dotfiles. It runs in the checkout, after each pull. |
-| `[[tools]]` | A tool. The update takes the tools in the file's order. |
-| `name` | The tool's name: letters, digits, `-`, `_` and `.`, 64 characters at most. A name is one tool. |
-| `install` | The command that installs the tool. An update runs it when `version` fails. |
-| `update` | The command that updates the tool. Without it, an update runs `install` again. |
-| `version` | The command that prints the tool's version. When it fails, the tool isn't installed. Without it, or when it gives no answer in 15 seconds, m8r takes it that the tool is installed. |
-| `login` | The command that signs the tool in. It needs a person, so it runs only in a terminal. |
-| `token` | A command that signs the tool in with an access token: it reads the token on its stdin, and finds the host's name in `M8R_HOST`. The tool's page has a form for it. |
-| `status` | The command that succeeds when the tool is signed in. m8r keeps what it prints. When it gives no answer in 15 seconds, m8r can't tell, and says so. |
-| `[[tasks]]` | A builtin task (see [Tasks](#tasks)). m8r's own, `update tools`, takes only `schedule` and `enabled`. |
+| `repos_dir` | Where the repos are: a place that starts with `~/` or `/`. The checkout of the dotfiles repo is there too. |
+| `install` | The command that installs the environment: the dotfiles and the tools. m8r runs it in the checkout, one time, after it clones the repo. |
+| `update` | The command that updates the environment. m8r runs it in the home before runs start, and the command decides itself whether there's something to do. |
+| `auth` | The command that signs the tools in. It needs a person, so it runs only in a terminal. |
+| `auth_check` | The command that succeeds when every tool is signed in. m8r keeps what it prints. |
+| `tools` | The names of the tools that an agent can be: letters, digits, `-`, `_` and `.`, 64 characters at most. The page shows them, and nothing more reads them yet. |
+| `[[tasks]]` | A builtin task (see [Tasks](#tasks)). |
 | `name` | The task's name. A name is one task: a task of yours that has it becomes this one. |
 | `category`, `action`, `max_items`, `command`, `prompt` | What the task's form takes for each. Left out: no items, every action, no limit, and blank. |
 | `repos` | The paths of the task's repos, as the Repos page has them. Each must be one of m8r's repos. |
@@ -773,33 +670,30 @@ Every key is optional, but the `name` of a tool and of a task.
 
 A command is a line for the account's login shell, as a task's command is. Each one gets a
 login shell of its own, because an install changes what the next command finds on `PATH`.
-`install` starts in the checkout, and a tool's commands start in the home. A command gets
-nothing of m8r's own environment (see [Runs](#runs)).
+`install` starts in the checkout, and the others start in the home. A command gets nothing
+of m8r's own environment (see [Runs](#runs)).
 
-m8r refuses a file that it can't use, and says why: a key that it doesn't know, a tool or a
-task with no name, two with one name, a `schedule` that names no time, or a `repos_dir` that
-says no whole place. A task that the file declares well, and that m8r can't keep, is an
-error of its own (`m8r.toml tasks`), and the other tasks are kept: a repo that m8r doesn't
-have, or a prompt that doesn't compile. A misspelled key would else do nothing, and nobody
-would know. A
-checkout with no `m8r.toml` is an error too, and the tools stay as they were: a file that
-went away by mistake doesn't read as one that declares nothing. A file that's there and
-empty declares nothing.
+m8r refuses a file that it can't use, and says why: a key that it doesn't know, no
+`repos_dir` or one that says no whole place, a tool's name that's no name, a task with no
+name, two with one name, or a `schedule` that names no time. A misspelled key would else do
+nothing, and nobody would know. A checkout with no `m8r.toml` is an error too: a file that
+went away by mistake doesn't read as one that says nothing. A task that the file declares
+well, and that m8r can't keep, is an error of its own (`m8r.toml tasks`), and the other
+tasks are kept: a repo that m8r doesn't have, or a prompt that doesn't compile.
 
+- **The repos dir** is what the file says, and no page sets it. A repo's path is from it (see
+  [Repos](#repos)). m8r reads the file at each tick, and its record takes the file's value.
+  Until m8r reads a file, the repos dir is `~/git`. m8r refuses a value that makes two repos
+  one clone, or that puts the checkout at a repo's clone: the error is the file's.
+- **A change of `repos_dir` moves no clone.** A repo whose directory is then missing gets a
+  new clone at the next tick, where m8r clones repos itself, and so does the dotfiles repo.
+  Move the clones yourself to keep what's in them. One checkout does move: the one that m8r
+  cloned a moment ago, into `~/git`, before it could read the file.
 - **The checkout** is the repo's name in the repos dir: `~/git/dotfiles` for
-  `git@git.example.com:you/dotfiles.git`. An update clones it when it's missing, as m8r
-  clones a repo (see [Repos](#repos)): beside its place first, so the checkout is never half
-  a clone. A repo that isn't cloned yet is nothing wrong, and one that m8r can't clone is an
-  error. While it has no clone, m8r looks after its own tools alone. When a clone that was cut
-  off left its `.cloning` directory
-  there, the next update clones nothing, and its error says what to remove. From then on m8r
-  only pulls, with `git pull --ff-only origin`: change your dotfiles on your own machine,
-  and push.
-  - **Its own changes are an error:** a pull that git refuses, a tracked file with a change
-    that isn't committed, and a commit that the origin doesn't have. git pulls beside the
-    last two and says nothing, so m8r asks git about them after each pull, and it's an
-    error too when git can't say. m8r forces nothing, the changes stay, and the update goes
-    on with the checkout as it is. A file that git doesn't know is no change.
+  `git@git.example.com:you/dotfiles.git`. m8r clones it as it clones a repo (see
+  [Repos](#repos)): beside its place first, so the checkout is never half a clone. A clone
+  that fails is an error, and m8r tries again after 10 minutes. After that, the repo keeps
+  itself up to date, with its `update`: change your dotfiles on your own machine, and push.
   - **It must be the settings' repo.** m8r runs what the checkout's file says. So a directory
     at the checkout's place counts only when it's a clone whose `origin` is the dotfiles
     repo of the settings: by the same address, by another address of the same project on
@@ -807,117 +701,78 @@ empty declares nothing.
     the path in it. An `origin` with more than one address counts for none: git pulls from
     the first one, and m8r doesn't guess. From anything else m8r reads nothing and runs
     nothing, and the error says what's there. This matters when you change the dotfiles repo
-    to one with the same name: move the old checkout away first. m8r pulls from `origin`
-    and from nothing else: git refuses a branch that follows another remote, and that's an
-    error.
+    to one with the same name: move the old checkout away first.
   - **It's no repo of the Repos page.** m8r adds no repo at the checkout's place and clones
-    none there, and the settings take no dotfiles repo and no repos dir that would put the
-    checkout at a repo's clone. A run that worked in the checkout would change it under
-    the update. To have a task work on your dotfiles, give it a clone of its own at another
+    none there, and the settings take no dotfiles repo that would put the checkout at a
+    repo's clone. A run that worked in the checkout would change it under the repo's own
+    update. To have a task work on your dotfiles, give it a clone of its own at another
     path. A repo whose clone is at the checkout's place has an error until you remove it or
     change its path.
-- **The file's `repos_dir` wins.** When it says another place than the settings do, the
-  update moves the checkout there before `install` runs, and the settings take the file's
-  value. It moves no other clone, and [Settings](#settings) says what the page does with its
-  field while the file says a `repos_dir`. When a directory is in the checkout's new place
-  already, the update stops there, and its error says what to move. Two ways to write one
-  directory are no move: the settings take the file's way.
-- **An update** clones the dotfiles repo or pulls it, reads the file, keeps the tasks that
-  it declares, runs `install`, and then takes each tool, the file's and m8r's own: one whose
-  `version` fails gets its `install`, and any other gets its `update`, or its `install`
-  again if it has none. Last, m8r asks each tool for its `version` and its `status`, and
-  keeps what they say. A step that fails is an error, and the update goes on: a tool that
-  can't be installed doesn't stop the others. Only these end an update before the tools:
-  something else at the checkout's place, a file that it can't use, a checkout that can't
-  move to the file's `repos_dir`, and settings that got another dotfiles repo or repos dir
-  while git worked. With no dotfiles repo, or with one that m8r can't clone, an update is of
-  m8r's own tools. So a new account has them before its key is at the forge.
-- **Update now**, on the Tools page, runs an update in a [terminal](#terminals)
-  (`m8r task update`). You see each step there, and you answer what a command asks. It
-  waits while a run is in progress, and no run starts while it works. Of this update, the
-  Tools page keeps the steps and what failed, and says so. What the commands printed was in
-  the terminal.
-- **By itself.** The update is the run of the builtin task `update tools` (see
-  [Tasks](#tasks)). When a time of that task's schedule has come since the last update
-  ended, the next tick queues its run and starts it, when no run is in progress. Runs that
-  are due wait until it ends. Tools that were never updated are due at once, so a new m8r
-  installs its tools at its first tick. The run's page shows what the update prints as it
-  comes, and keeps it. A step that failed makes it a run that failed. "Run" on the task
-  asks for an update at the next tick.
-  Nobody is there: a command has no terminal and nothing to read, so one that asks a question
-  fails, git asks for no password, and ssh takes the key of a host that it sees for the
-  first time (it still refuses a host whose key changed). A command gets 20 minutes, and the
-  whole update 60.
-  A command that prints more than 16 MiB ends there, as one does at its time limit, and at
-  any time a `version` or a `status` that prints more than 1 MiB is one that gave no answer.
-  After that time m8r starts no command and asks no tool: a tool that it didn't get to has an
-  error that says so, until the next update. The Tools page keeps what the update printed until
-  the next one, and the log has a line for its start and one for its end, with how many
-  steps failed. An update that m8r missed while it was down comes at the next tick. So does one
-  that a stop of m8r ended: the stop ends the command in progress, m8r keeps nothing of what a
-  tool said while it ended, and the tick starts no run.
-- **A restart waits for an update,** as it waits for a run, and for a tool's **Install** or
-  **Update** in a terminal too. On the host, `m8r status` and `m8r task runs` show what's in
-  progress as a line with the ID 0, which no run has, and `m8r restart` waits for it.
-  `m8r restart --now` doesn't wait: it ends what's in progress, and an update that it ended
-  comes again at the first tick after the start. For **Restart m8r** in the pages, see
+- **`install`** runs by itself, one time for a checkout: at the first tick after m8r clones
+  the repo, or at the first tick that finds a checkout where it hasn't gone well yet. No run
+  starts before it ends. m8r keeps that it went well in the checkout's `.git`
+  (`m8r-installed`), so a new clone gets a new install. One that fails is the error
+  `install`, and the runs start all the same. After 60 minutes m8r pulls the repo and tries
+  again. **Install**, on the Tools page, runs it now, in a terminal.
+- **`update`** runs by itself before runs start: when a tick has runs to start and none is in
+  progress, it runs the command first, and then starts them. So the environment changes
+  under no run. A run's command is a login shell with nobody at a prompt, so nothing else
+  would start the update there. m8r keeps no time for it: the command says itself when
+  there's something to do, as `dotfiles update auto` does, which checks at most every 30
+  minutes. One that fails is the error `update`, until one goes well, and the runs start all
+  the same. **Update**, on the Tools page, runs it in a terminal.
+- **`auth`** runs only in a terminal, with **Auth** on the Tools page. It signs in each tool
+  that needs it, in the account that the agents run as. Most tools print an address to open
+  in another tab of your browser, and a code to type there or to paste back. m8r keeps
+  nothing of a sign-in: no token and no host.
+- **`auth_check`** says whether the tools are signed in. m8r runs it every 10 minutes, and
+  after each command that a terminal of the Tools page ran. **Auth check** runs it now. It
+  gets 60 seconds. One that fails is the error `auth`, with the end of what it printed, until
+  one passes. The page shows all of what the last one printed.
+- **With nobody there,** a command has no terminal and nothing to read: one that asks a
+  question fails, git asks for no password, and ssh takes the key of a host that it sees for
+  the first time (it still refuses a host whose key changed). A clone, a pull, an `install`
+  and an `update` each get 60 minutes, and one that prints more than 16 MiB ends there. The
+  Tools page keeps the end of what the last `install` and the last `update` printed. A stop
+  of m8r ends the command in progress, and the next tick starts again.
+- **In a terminal, nothing has a time limit:** you're there. A command there waits for no
+  run, and no run waits for it. When it ends, m8r checks the sign-ins, and an **Install** or
+  an **Update** that went well ends its error.
+- **A file that m8r can't use** is the error `m8r.toml`. Until it's right, the tasks are as
+  they were, and m8r runs none of the file's commands. So the repo's own `update` doesn't
+  run either, and m8r pulls the checkout itself every 10 minutes, with
+  `git pull --ff-only origin`: push the fix, and it gets there.
+- **A restart waits** for what a tick does before a run, as it waits for a run: the clone of
+  the dotfiles repo, its `install`, a clone of a repo, and the `update`. On the host,
+  `m8r restart` waits too, and `m8r restart --now` doesn't: it ends what's in progress, and
+  the next tick starts it again. For **Restart m8r** in the pages, see
   [Settings](#settings).
-- **The Tools page** shows the dotfiles repo, its checkout and the commit that it's at, what
-  the file says, when the tools were last updated, and what the last update printed. **Tools
-  updated at** is when the last update ended, whatever failed in it: the errors say what did.
-  It's of one dotfiles repo: a save of another one in the settings clears it, so that repo's
-  first update is due. The save ends what m8r said of the repo before, too: the errors of
-  its checkout, of its file and of its `install`, and what a tool's `install` or `update`
-  said. Each tool has its version, whether it's signed in, with what its `status` printed,
-  and when m8r last asked. m8r asks each tool every 10 minutes. **Check now** asks them all
-  at once.
-- **A tool's page** (`/tools/<name>`) is where its error links to, and its name on the Tools
-  page. It shows how the tool is, and what puts it right, in order: **Install** while it
-  isn't installed, and then **Sign in**. Sign in opens a terminal that runs the tool's
-  `login`, in the account that the agents run as. Most tools print an address to open in
-  another tab of your browser, and a code to type there or to paste back. For a tool with a
-  `token` command, the page also has a form: the host's name and an access token, which you
-  make at the forge. `glab` signs in that way with a personal access token (scopes `api` and
-  `write_repository`), and `gh` takes one too. The token goes to the tool on its stdin: m8r
-  keeps none of it, and it's on no command line and in no log.
-- **A tool's buttons** are the commands that it has: **Install**, **Update** and
-  **Sign in**. Install and Update each open a terminal that runs that one command, at once:
-  it doesn't wait for a run. When the command ends, m8r asks the tool again, and the page shows
-  the answer.
-  One thing at a time changes the tools: while an update is in progress, m8r opens no such
-  terminal, and says so. An **Install** or an **Update** counts as one for as long as its
-  terminal takes, so no update of the tools starts under it, and no second command. Close
-  its terminal if it waits for nobody. A **Sign in** holds nothing back.
-- **In a terminal, nothing has a time limit:** you're there. An update there holds the runs
-  back for as long as it takes, and a tool's **Install** or **Update** holds the next
-  updates back. One that's still in progress after 90 minutes is an error until it ends:
-  it may wait for an answer that nobody gives. Answer it, or close its terminal.
-- **What's wrong is an error** (see [Errors](#errors)): a dotfiles repo that m8r can't clone
-  or pull, a checkout with changes of its own or with something else at its place, a file
-  that it can't use, an `install` that failed, a tool that isn't installed, a tool that's
-  signed out, and an update or a command that has been in progress for long.
-- **Where m8r doesn't manage its account** (`M8R_MANAGED` is `false`), it clones, installs
-  and updates nothing, and the page has no button for that. If the dotfiles repo is cloned
-  at its place, the page shows what its file declares and how each tool is, and a tool that
-  isn't installed or is signed out is an error there too.
-- **With no dotfiles repo** in the settings, m8r reads no file and keeps no task of one. It
-  still looks after its own tools.
+- **The Tools page** shows the dotfiles repo, its checkout and the commit that it's at, each
+  thing that the file says by the name of its key, the last check of the sign-ins, and what
+  the last `install` and `update` printed.
+- **What's wrong is an error** (see [Errors](#errors)): a dotfiles repo that m8r can't
+  clone, something else at the checkout's place, a file that it can't use, an `install` or
+  an `update` that failed, and an `auth_check` that fails.
+- **Where m8r doesn't manage its account** (`M8R_MANAGED` is `false`), it clones nothing and
+  runs neither `install` nor `update`, and the page has no button for a command. If the
+  dotfiles repo is cloned at its place, m8r reads its file, keeps its tasks, and checks the
+  sign-ins with `auth_check`.
+- **With no dotfiles repo** in the settings, m8r reads no file, keeps no task of one, and
+  runs no command. The repos dir is the one that the record has.
 
 In m8r's container, only the home stays from one start to the next (see
-[On hyperion](#on-hyperion)), and the account has no `sudo`. So a tool must install into the
-home. The tools of the file above do: each one's installer downloads a build there, and the
-image has what the installers use (`bash`, `curl`, `git`, `tar`, `unzip`, `xz`, a C compiler
-and Python). So by what their installers do, none of them needs a package in
-`M8R_PACKAGES`. A tool that does need a Debian package says so when its `install` fails, in
-its error. [Deploying](#deploying) says how the image gets a package.
+[On hyperion](#on-hyperion)), and the account has no `sudo`. So the `install` must put the
+tools into the home, as mise does. The image has what such installers use (`bash`, `curl`,
+`git`, `tar`, `unzip`, `xz`, a C compiler and Python). A tool that needs one more Debian
+package says so when the `install` fails, in its error. [Deploying](#deploying) says how
+the image gets a package.
 
 ### Errors
 
 What's wrong is in one list. Every page shows the open errors at the top, one at a time, and
 the Errors page lists them with the ones that were cleared in the last 30 days. An error's
-subject is a link to where you put it right: a tool's error goes to that tool's page, with
-its **Install** and its **Sign in**, and the error of a missing task goes to a new task's
-form.
+subject is a link to where you put it right: the error `auth` goes to the Tools page, with
+its **Auth**, and the error of a missing task goes to a new task's form.
 
 Nobody clears an error by hand. Whatever raises one clears it too:
 
@@ -931,8 +786,7 @@ Nobody clears an error by hand. Whatever raises one clears it too:
   failed says why, with the end of what git said, and m8r tries again 10 minutes later. A tick
   raises the error, and clears it when it's put right: for a clone that failed, when a later
   one goes well or the clone is there.
-- **`tasks`:** there's no task of yours, so no agent runs. It clears when there's one. m8r's
-  own task, `update tools`, doesn't count.
+- **`tasks`:** there's no task, so no agent runs. It clears when there's one.
 - **`scheduler`:** a page found no tick for a few minutes. The next tick clears it.
 - **`API`:** a tick couldn't reach m8r's pages as a run would, so an agent can't change the
   watchlist. A tick that can clears it.
@@ -945,31 +799,26 @@ Nobody clears an error by hand. Whatever raises one clears it too:
 - **`gh`, `glab`:** the tool is missing, or it failed for a host, when m8r asked a forge about
   the watchlist. It clears when the tool works, or when no item needs it.
 - **`dotfiles`:** the address of the dotfiles repo gives its checkout no name, or something
-  else is at the checkout's place. Or, where m8r manages its account: an update of the tools
-  couldn't clone it, pull it or move its checkout, or the checkout has changes of its own
-  (see [Tools](#tools)). A repo that isn't cloned yet is no error: the next update clones
-  it. A tick clears what it can see for
-  itself, and an update clears the rest: after you put the checkout right, choose **Update
-  now**. A save of another dotfiles repo in the settings ends this error, and those of
-  `m8r.toml` and `install`.
+  else is at the checkout's place. Or, where m8r manages its account: m8r couldn't clone the
+  repo, or couldn't move the checkout that it cloned (see [Tools](#tools)). A repo that
+  isn't cloned yet is no error: the next tick clones it. A tick clears the error when it's
+  put right. A save of another dotfiles repo in the settings ends this error, and those of
+  `m8r.toml`, `install`, `update` and `auth`.
 - **`m8r.toml`:** m8r can't use the file of the dotfiles repo, and the error says why. A tick
-  reads the file again each minute, and clears the error when the file is right. So does an
-  update. While the error is open, the tools and the tasks are as they were. Push the fix:
-  the next update of the tools pulls it, and **Update now** pulls it at once.
+  reads the file again each minute, and clears the error when the file is right. While the
+  error is open, the tasks are as they were, and m8r runs none of the file's commands. Push
+  the fix: m8r pulls the checkout every 10 minutes until it can use the file.
 - **`m8r.toml tasks`:** the file declares a task that m8r can't keep, and the error says
   which and why: a repo that m8r doesn't have, a prompt that doesn't compile, or a name that
   two would have. The task stays as it was. Whatever reads the file clears the error when
   each task is right.
-- **`install`:** the dotfiles' `install` command failed at the last update of the tools. An
-  update where it goes well clears it.
-- **`update`:** an update of the tools, or a tool's **Install** or **Update** in a terminal,
-  has been in progress for more than 90 minutes. It clears when that ends.
-- **`tool <name>`:** the tool isn't installed, it's signed out, or its `install` or `update`
-  failed: at the last update, or when you ran it from the Tools page. What the tool says when
-  m8r asks it next clears the first two (see [Tools](#tools)). The third clears when that
-  tool's next `install` or `update` goes well, or when the settings get another dotfiles
-  repo. A tool that leaves the file takes its error with it. A tool that gives no answer in
-  time is no error: m8r can't tell how it is. The error links to the tool's page.
+- **`install`:** the file's `install` failed when m8r ran it by itself. It clears when one
+  goes well: m8r's next try, 60 minutes later, or **Install** on the Tools page.
+- **`update`:** the file's `update` failed when m8r ran it before the runs started. It
+  clears when one goes well: before the next runs, or **Update** on the Tools page.
+- **`auth`:** the file's `auth_check` fails, so a tool is signed out or isn't there, and the
+  error says what the check printed. The next check that passes clears it. Choose **Auth** on
+  the Tools page to sign in.
 
 ### Access
 
@@ -1153,11 +1002,10 @@ m8r task revoke name:duet                                   # ends one
   guest's stream lasts as long as its run. What can't be saved comes back as a 400 with the
   reason in `description`.
 - **The settings** are one record, at `/api/settings`, for a token with scope `all`. `GET`
-  gives `username`, `dotfiles_repo`, `repos_dir`, `ssh_public_key`, `fqdn`, `memory_limit_gb`,
-  `tools_updated_at` and `restart`. `tools_updated_at` is when the last update of the tools
-  ended: only an update sets it, and a save of another `dotfiles_repo` clears it. `PATCH`
-  changes `username`, `dotfiles_repo`, `repos_dir`, `fqdn` and `memory_limit_gb`, only the
-  fields supplied, and answers the same way. `memory_limit_gb` is a whole number, or `null`
+  gives `username`, `dotfiles_repo`, `repos_dir`, `ssh_public_key`, `fqdn`, `memory_limit_gb`
+  and `restart`. `PATCH` changes `username`, `dotfiles_repo`, `fqdn` and `memory_limit_gb`,
+  only the fields supplied, and answers the same way. Nobody sets `repos_dir` here: the
+  dotfiles repo's `m8r.toml` says it (see [Tools](#tools)). `memory_limit_gb` is a whole number, or `null`
   for no value. The body is an object, and
   m8r refuses a field that it doesn't know, by its name (422): a misspelled one, or a key. It
   refuses a `memory_limit_gb` that is text, such as `"16"`, the same way. Nothing gives or
@@ -1542,16 +1390,14 @@ place of the access link:
 - **A run's output stream** (`GET /api/runs/<id>/output`) ends when the session that opened
   it ends, or its token is revoked.
 
-m8r installs and updates the account's tools now, from the dotfiles repo of the settings (see
-[Tools](#tools)):
+m8r takes a dotfiles repo now, the one that the settings name (see [Tools](#tools)):
 
 - **Nothing changes until you name a dotfiles repo.** The settings start with none, so m8r
-  has no tools to look after, and the home stays as you set it up. To hand the tools over,
-  add an `m8r.toml` to the root of your dotfiles repo, and push. Give the repo's address on
-  the Settings page, and choose **Update now** on the Tools page. Where the home has the
-  dotfiles in the repos dir already, under the repo's name, m8r clones nothing: it pulls
-  there, if that clone's `origin` is the repo that you gave. Commit or take back what that
-  clone has of its own first: changes there are an error.
+  runs nothing for the account's tools, and the home stays as you set it up. To hand the
+  tools over, add an `m8r.toml` to the root of your dotfiles repo, and push. Give the repo's
+  address on the Settings page. Where the home has the dotfiles in the repos dir already,
+  under the repo's name, m8r clones nothing, if that clone's `origin` is the repo that you
+  gave: it runs the file's `install` there.
 - **The checkout of the dotfiles repo is no repo of the Repos page.** If you have a repo
   there for that clone, remove it or change its path before you name the dotfiles repo: the
   settings refuse a dotfiles repo whose checkout is a repo's clone. For a task that works on
@@ -1561,13 +1407,6 @@ m8r installs and updates the account's tools now, from the dotfiles repo of the 
 - **The Repos page clones a repo** in a terminal, where m8r manages its account. git clones
   to `<the directory>.cloning` first, so no repo's directory can have a name that ends with
   `.cloning` (see [Repos](#repos)).
-- **The database:** the same migration adds the table `tools`, with no rows, and the column
-  `settings.tools_updated_at`, with no value. Rolling it back drops both. Nothing else is
-  lost: the dotfiles repo says which tools there are, and m8r asks them again.
-- **`GET /api/settings`** has `tools_updated_at` too.
-- **A restart** has the updates of the tools to look at now: [Settings](#settings) says
-  what **Restart m8r** in the pages does under one, and [Tools](#tools) what `m8r restart` on
-  the host does.
 
 For the action migration, wait for active runs to finish and back up SQLite before updating.
 Requested issues become `triage`, requested PRs/MRs become `review` and unchecked items
@@ -1580,31 +1419,43 @@ task's action filter and replace `action_watchlist` or `requested_watchlist` wit
 `watchlist` in its prompt. Use `watchlist_items` for loops and `item.action` for each
 item's action. The built-in midnight cleanup also applies to existing done items.
 
-### Schedule, builtin tasks and m8r's own tools
+### Schedule
 
 A task's `when` is its `schedule` now, in the database, the pages, the API and the MCP
 tools. Nothing answers to `when` any more: change your scripts. The migration renames the
 column, and keeps every task.
 
-- **`update_when` is gone from `m8r.toml`.** The tools update as the run of the builtin task
-  `update tools` (see [Tasks](#tasks)), which the first tick after the update makes, with
-  the schedule `every day at 04:00`. m8r refuses a file that still has the key, as it does
-  any key that it doesn't know. Take it out, or say the time as a task:
+### The dotfiles repo sees to the tools
 
-  ```toml
-  [[tasks]]
-  name = "update tools"
-  schedule = "every day at 04:00"
-  ```
+m8r knows no tool any more. The dotfiles repo installs its tools, updates them and signs
+them in, and its `m8r.toml` names the commands for that (see [Tools](#tools)).
 
-- **m8r installs four tools by itself**: `claude`, `codex`, `gh` and `glab`, into the
-  account's home at the first update (see [Tools](#tools)). A tool of your `m8r.toml` with one
-  of those
-  names keeps its own commands.
-- **The update of the tools clones the dotfiles repo**, with nobody there. A repo that isn't
-  cloned yet is no error any more.
-- **Rolling the migration back** gives the column its old name, and removes the task
-  `update tools`. The other builtin tasks stay, as ordinary ones.
+- **`m8r.toml` has another format.** m8r refuses a file with `[[tools]]` tables, as it
+  refuses any key that it doesn't know. Write the file anew: `repos_dir`, which the file must
+  say now, the commands `install`, `update`, `auth` and `auth_check`, and the names of the
+  agents' tools. A `[[tasks]]` table stays as it is, but for the task `update tools`: take
+  it out.
+- **Until the file is right,** m8r has the error `m8r.toml`, runs none of the file's
+  commands, and pulls the checkout every 10 minutes. So push the new file before the update
+  or after it: m8r finds it.
+- **The file's `install` runs one time** in the checkout that's there, at the first tick
+  that reads the new file, before a run starts. The file's `update` runs before runs start
+  from then on.
+- **The task `update tools` is gone,** with its runs that waited. Its runs that ended stay
+  in the history. `m8r task update` is gone too.
+- **m8r brings no tool of its own.** What it installed stays in the home, signed in as it
+  was: `claude`, `codex`, `gh` and `glab`. From now on your dotfiles install them and keep
+  them up to date.
+- **A tool has no page** (`/tools/<name>`), and no form takes an access token. Sign the
+  tools in with **Auth** on the Tools page, or in a terminal.
+- **The repos dir is no setting** of the pages or of the API: `PATCH /api/settings` refuses
+  `repos_dir`, as a field that it doesn't know. `GET` still gives it, and no longer gives
+  `tools_updated_at`.
+- **The database:** the migration drops the table `tools` and the column
+  `settings.tools_updated_at`, removes the task `update tools`, and clears the open errors of
+  the tools. Rolling it back makes the table and the column again, with nothing in them.
+- **`m8r refresh`** is new on the host: it gives the account a new home, and keeps the
+  database (see [On hyperion](#on-hyperion)).
 
 ### Every update
 
@@ -1613,8 +1464,8 @@ If no run is in progress or waits, it then copies the database to `/var/lib/m8r/
 starts the container again with the new image. The new m8r migrates the database as it
 starts, so an older m8r never serves a newer database. If a run is in progress, `install`
 says so, and the container keeps the image that it has, over a reboot too, until you give it
-the new one. An update of the tools, or a tool's **Install** or **Update** in a terminal,
-counts as a run here (see [Tools](#tools)):
+the new one. A command of the dotfiles repo that m8r runs by itself counts as a run here
+(see [Tools](#tools)):
 
 ```sh
 m8r restart          # waits for the runs to end, and then does the same
@@ -1682,10 +1533,18 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   and 2 GiB of `/dev/shm`.
 - **The `m8r` command** (`src/usr/bin/m8r`) is for root, and runs itself with `sudo`:
   `m8r shell` (a login shell as the account), `m8r shell root`, `m8r code` (which is
-  `m8r task code`), `m8r status`, `m8r logs`, `m8r restart` and `m8r backup`. Any other
-  command is `m8r-cli`'s, in the container, as the account: `m8r task tick`, `m8r doctor`.
+  `m8r task code`), `m8r status`, `m8r logs`, `m8r restart`, `m8r refresh` and `m8r backup`.
+  Any other command is `m8r-cli`'s, in the container, as the account: `m8r task tick`, `m8r doctor`.
   The account has an `m8r` command in the container too, so `m8r code` and `m8r-cli`'s
   commands work in a terminal of the pages.
+- **A new home.** `m8r refresh` deletes all that's in the account's home, and starts the
+  container again. That's the clones of the repos, with the work in them that isn't pushed,
+  the tools and their sign-ins, and the dotfiles. The database stays, with the settings, the
+  tasks, the watchlist and the runs. From it, m8r sets the account up again: it writes the
+  account's SSH key, clones the dotfiles repo, runs its `install`, and clones the repos (see
+  [Tools](#tools)). Then sign the tools in, with **Auth** on the Tools page. `m8r refresh`
+  asks first, and waits for the runs as `m8r restart` does. `--yes` doesn't ask, and `--now`
+  doesn't wait.
 - **The network.** The container is on a bridge of its own, `m8r0`, at `10.51.50.2`, with
   IPv4 only: it reaches nothing over IPv6. For names it asks podman's resolver on the
   bridge, which asks the router's own (dnsmasq first). So a name of the LAN resolves, by its
@@ -1734,7 +1593,7 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - `m8r doctor` checks the config and the database.
 - `m8r task tick` does now what the scheduler does every minute.
 - `m8r task runs` lists the runs that aren't over, and `m8r task output id:12` prints what one
-  prints, as it comes. An update of the tools, or a tool's command in a terminal, has a line
+  prints, as it comes. A command of the dotfiles repo that m8r runs by itself has a line
   there while it's in progress, with the ID 0.
 - `m8r shell` is a shell as the account, to see what an agent sees. `m8r shell root` is one
   as the container's root, to look at the system. What root changes outside `/data` and
@@ -1926,30 +1785,22 @@ reaches the LAN and the router's own services, Redis among them.
   page, or the removal of its passkey. m8r opens no terminal's socket for its cookie after
   that. An open socket keeps no session alive: only what you type in it is a use.
 - **The dotfiles repo is code that runs as the account.** Its `m8r.toml` gives m8r lines for
-  the shell, and m8r runs them as the account, with every login in its home: `install` and each
-  tool's `install` or `update` at an update, and each tool's `version` and `status` every 10
-  minutes. An update runs with nobody there, at the times of the task `update tools`. It
-  clones or pulls, keeps the tasks that the new file declares, and runs what it says in the
-  same update, and a task's command runs at the task's times: nothing looks at a change between
-  your push and its run,
-  and m8r checks no signature. So whoever can push to the dotfiles repo has the account. Name a
-  repo that only you push to. The address is in the settings, which only a session or a token
-  of scope `all` changes. m8r reads the file only from a clone whose `origin` is that address,
-  or another address of the same project, and it pulls from `origin` only: a change of the
-  setting never makes m8r run the file of the repo that was there before. That's a check of the
-  clone's own config and no proof of where its commits came from, and whoever runs as the
-  account can change the checkout, as it can change anything in the home. The same callers get
-  the Tools page and its buttons. A button runs a command that the file gives, or that m8r
-  has for one of its own tools, and nothing that the request says: the request names a tool
-  and one of `install`, `update` and `login`. The token form sends a host's name and a token.
-  The host is letters, digits, `.`, `-` and `:`, and the tool's `token` command gets it in
-  `M8R_HOST`, and the token on stdin: neither is part of a command line. m8r keeps the token
-  nowhere.
-- **m8r's own tools come from the network.** An update runs the installers of `claude` and
-  `codex` as their makers publish them (`curl … | bash`), and takes the newest release of
-  `gh` and `glab` from GitHub and GitLab, over HTTPS and with no check of a signature. To
-  install one another way, declare a tool of that name in your dotfiles: its `install` is
-  then yours.
+  the shell, and m8r runs them as the account, with every login in its home: `install` after
+  a clone, `update` before runs start, and `auth_check` every 10 minutes. The first two run
+  with nobody there. The repo updates itself, m8r keeps the tasks that the new file
+  declares, and a task's command runs at the task's times: nothing looks at a change between
+  your push and its run, and m8r checks no signature. So whoever can push to the dotfiles
+  repo has the account. Name a repo that only you push to. The address is in the settings,
+  which only a session or a token of scope `all` changes. m8r reads the file only from a
+  clone whose `origin` is that address, or another address of the same project: a change of
+  the setting never makes m8r run the file of the repo that was there before. That's a check
+  of the clone's own config and no proof of where its commits came from, and whoever runs as
+  the account can change the checkout, as it can change anything in the home. The same
+  callers get the Tools page and its buttons. A button runs a command that the file gives,
+  and nothing that the request says: the request names one of `install`, `update` and
+  `auth`. m8r keeps no token of a tool: a sign-in is between the tool and its terminal.
+- **The tools come from the network,** as the dotfiles repo's `install` and `update` fetch
+  them. m8r checks nothing of that.
   **Clone** on the Repos page is a terminal, for the callers that open one. It gives git the
   URL as one word that's no option. The clone that m8r makes by itself has no terminal, and the
   same callers start one: only they add a repo that has no clone, or give a repo a path with
@@ -2164,28 +2015,23 @@ project. Building, running and testing m8r need no separate CLI installation.
   terminal: what the shell prints goes to a scrollback that's a mebibyte at most, and what
   the pages send goes to the shell. So a terminal is the pages' own, in no table and in no
   worker's queue. `terminals::open` also takes one command for the login shell to run, with a
-  name for the pages to show, and `Terminal::exit_status` waits for that command's end. A
-  tool's buttons and a repo's "Clone" use that. `terminals::open_own` starts m8r's own
-  program in a terminal, with no login shell between: "Update now" runs `m8r task update`
-  so (the process is `/opt/m8r/bin/m8r-cli task update`).
-- **The dotfiles and the tools** are in `src/dotfiles.rs`: the reader of `m8r.toml` (the
-  `toml` crate, which Loco has already), the checkout, what an update runs for a tool
-  (`Tool::at_update`), when one is due (`due`), the look that a tick and the Tools page take
-  (`look`), and the update itself (`update`), which a person's terminal and a tick both
-  call. A row of `tools` has what a tool's commands last said, and the commands stay in the
-  file. An update holds two locks in the data directory: `run.lock`, which is the ticks' own,
-  so no run starts and the pages refuse a restart, and `update.lock`, so one update runs at a
-  time. A tool's `install` or `update` from its button holds `update.lock` too, in the pages'
-  process, until its terminal ends, and the pages refuse a restart under that lock as well.
-  The lock file's time says since when it's held, which is how a look knows that one holds
-  on for long. `update.out` there has what the last update printed. A tick's update has no
-  terminal: each command leads a process group of its own, gets 20 minutes and 16 MiB of
-  output, and ends with m8r, as a run's command does (`tools::run_line`). The tick has one
-  listener for a stop of m8r (`tools::Stop`), from before its update to its last run: a
-  listener that starts later never hears of a signal that came before it, so one for each
-  command would lose a stop that comes between two. A look takes no lock for long: a row of
-  `tools` keeps when its answer was asked for, and takes no answer that was asked for
-  earlier, so a slow look never undoes what an update found.
+  name for the pages to show, and `Terminal::exit_status` waits for that command's end. The
+  buttons of the Tools page and a repo's "Clone" use that.
+- **The dotfiles repo** is in `src/dotfiles.rs`: the reader of `m8r.toml` (the `toml` crate,
+  which Loco has already), the checkout, the look that a tick and the Tools page take
+  (`look`), what a tick does before a run (`set_up` and `update`), and what follows a
+  command in a terminal (`ran`). No table has anything of it. What m8r must remember is in
+  files: `m8r-installed` in the checkout's `.git` says that the `install` went well there,
+  and the data directory has the marks of what failed (`dotfiles/`), what the last
+  `install` and `update` printed (`install.out`, `update.out`), and the last check of the
+  sign-ins (`auth_check.out`). The tick calls `set_up` and `update` under `run.lock`, which
+  is the ticks' own, so no run starts under one and the pages refuse a restart. Each command
+  there leads a process group of its own, gets 60 minutes and 16 MiB of output, and ends
+  with m8r, as a run's command does (`tools::run_line`). While one runs, it holds
+  `step.lock`, which is how `task runs` knows of it. The tick has one listener for a stop
+  of m8r (`tools::Stop`), from before its first command to its last run: a listener that
+  starts later never hears of a signal that came before it, so one for each command would
+  lose a stop that comes between two.
 - **A terminal's page** shows the terminal with [xterm.js](https://xtermjs.org) and its fit
   addon, and talks to it over a WebSocket (axum's `ws`): it's typed in, which server-sent
   events can't carry. `assets/static/terminals.js` is the page's own script. The xterm.js
@@ -2243,11 +2089,7 @@ errors           subject (one open error at most), message,
 tokens           name (unique), digest (unique), scope
 
 settings         one row: username, dotfiles_repo, repos_dir, ssh_public_key,
-                 ssh_private_key, fqdn, memory_limit_gb (optional; 1 or more),
-                 tools_updated_at (optional)
-
-tools            name (unique), version, installed (optional), status,
-                 signed_in (optional), error, checked_at (optional)
+                 ssh_private_key, fqdn, memory_limit_gb (optional; 1 or more)
 
 oauth_clients    client_id (unique: the address of the client's document), client_name,
                  redirect_uris (a list, one to a line)

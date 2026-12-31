@@ -18,7 +18,6 @@ pub struct Model {
     pub ssh_private_key: String,
     pub fqdn: String,
     pub memory_limit_gb: Option<i64>,
-    pub tools_updated_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

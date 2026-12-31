@@ -42,22 +42,3 @@ async fn m8r_is_managed_only_where_its_settings_say_so() {
     ctx.config.settings = Some(settings);
     assert!(Settings::from_context(&ctx).unwrap().managed);
 }
-
-#[tokio::test]
-#[serial]
-async fn m8r_has_its_own_tools_wherever_the_settings_dont_leave_them_out() {
-    let boot = boot_test::<App>().await.unwrap();
-    let mut ctx = boot.app_context;
-    // The tests' settings leave them out: their installers come from the network.
-    assert!(!Settings::from_context(&ctx).unwrap().builtin_tools);
-
-    // Settings that don't say have them, and no other file of m8r's says.
-    let mut settings = ctx.config.settings.clone().unwrap();
-    settings.as_object_mut().unwrap().remove("builtin_tools");
-    ctx.config.settings = Some(settings);
-    assert!(Settings::from_context(&ctx).unwrap().builtin_tools);
-    for file in ["config/production.yaml", "config/development.yaml"] {
-        let file = std::fs::read_to_string(file).unwrap();
-        assert!(!file.contains("builtin_tools"), "{file}");
-    }
-}

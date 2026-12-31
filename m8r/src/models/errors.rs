@@ -24,21 +24,23 @@ pub const API: &str = "API";
 /// start that goes well clears it (see `settings::start`).
 pub const ACCOUNT: &str = "account";
 
-/// The dotfiles repo can't be cloned or pulled, or it isn't cloned yet. An update of the
-/// tools raises and clears it, and so does a tick (see `crate::dotfiles`).
+/// The dotfiles repo has no checkout that m8r can use: m8r couldn't clone it, or something
+/// else is at its place. A tick raises and clears it (see `crate::dotfiles`).
 pub const DOTFILES: &str = "dotfiles";
-/// The dotfiles repo's `m8r.toml` can't be read. Whatever reads the file raises and clears
-/// it.
+/// The dotfiles repo's `m8r.toml` can't be read, or m8r can't take what it says. Whatever
+/// reads the file raises and clears it.
 pub const FILE: &str = "m8r.toml";
 /// m8r can't keep a task as the dotfiles repo's `m8r.toml` declares it. Whatever reads the
 /// file raises and clears it (see `tasks::Model::declare`).
 pub const FILE_TASKS: &str = "m8r.toml tasks";
-/// The file's `install` command failed at an update of the tools, and one that goes well
-/// clears it.
+/// The file's `install` command failed, and one that goes well clears it.
 pub const INSTALL: &str = "install";
-/// An update of the tools, or a tool's command in a terminal, has been in progress for a
-/// long time. A look raises and clears it (see `crate::dotfiles::look`).
+/// The file's `update` command failed before runs started, and one that goes well clears
+/// it.
 pub const UPDATE: &str = "update";
+/// The file's `auth_check` command fails: a tool isn't signed in. A check that passes
+/// clears it.
+pub const AUTH: &str = "auth";
 
 /// How long the list keeps an error that was cleared.
 const KEPT: Duration = Duration::days(30);
@@ -68,16 +70,6 @@ pub fn repo(path: &str) -> String {
 pub fn passkey(id: i64) -> String {
     format!("passkey {id}")
 }
-
-/// The subject of the tool `name`, which the dotfiles repo declares. Its error says that
-/// it isn't installed, that it's signed out, or that its command failed at an update.
-#[must_use]
-pub fn tool(name: &str) -> String {
-    format!("{TOOL_START}{name}")
-}
-
-/// How the subjects of the tools start.
-const TOOL_START: &str = "tool ";
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
@@ -216,23 +208,6 @@ impl Model {
         Ok(())
     }
 
-    /// The dotfiles repo declares the tools with these `names` now, or with none, there's
-    /// no dotfiles repo. The open errors of other tools are over.
-    ///
-    /// # Errors
-    /// When a query fails.
-    pub async fn clear_tools(db: &DatabaseConnection, names: &[&str]) -> ModelResult<()> {
-        let kept: Vec<String> = names.iter().map(|name| tool(name)).collect();
-        Entity::update_many()
-            .col_expr(Column::ClearedAt, Expr::value(Utc::now()))
-            .filter(Column::Subject.starts_with(TOOL_START))
-            .filter(Column::Subject.is_not_in(kept))
-            .filter(Column::ClearedAt.is_null())
-            .exec(db)
-            .await?;
-        Ok(())
-    }
-
     /// The open error of `subject`.
     ///
     /// # Errors
@@ -261,18 +236,15 @@ impl Model {
         }
     }
 
-    /// No agent runs without a task of yours, which is an error while it's missing. Every tick
-    /// asks, and so does every page, so that the error goes as soon as you look after you put
-    /// it right.
+    /// Nothing runs without a task, which is an error while it's missing. Every tick asks,
+    /// and so does every page, so that the error goes as soon as you look after you put it
+    /// right.
     ///
     /// # Errors
     /// When a query fails.
     pub async fn check_setup(db: &DatabaseConnection) -> ModelResult<()> {
-        // m8r's own task, which updates the tools, is no work for an agent.
-        let own = tasks::Model::own(db).await?.map_or(0, |own| own.id);
-        let others = tasks::Entity::find().filter(tasks::Column::Id.ne(own));
-        let has_one = others.count(db).await? > 0;
-        let problem = "There's no task of yours, so no agent runs. Add one.";
+        let has_one = tasks::Entity::find().count(db).await? > 0;
+        let problem = "There's no task, so nothing runs. Add one.";
         Self::set(db, TASKS, (!has_one).then_some(problem)).await
     }
 

@@ -8,7 +8,7 @@ const VIEWS: &str = "assets/views";
 
 /// Each table of the templates, in a page's order, with the columns that its cards name.
 /// `None`: the table is no list, because its rows have headings of their own.
-const TABLES: [(&str, Option<&[&str]>); 14] = [
+const TABLES: [(&str, Option<&[&str]>); 12] = [
     (
         "connections/index.html",
         Some(&["Scope", "Created at", "Last used at"]),
@@ -29,11 +29,6 @@ const TABLES: [(&str, Option<&[&str]>); 14] = [
     ),
     ("terminals/index.html", Some(&["Status", "Created at"])),
     ("tools/index.html", None),
-    (
-        "tools/index.html",
-        Some(&["Version", "Status", "Checked at"]),
-    ),
-    ("tools/show.html", None),
     ("watchlist/index.html", Some(&[])),
 ];
 

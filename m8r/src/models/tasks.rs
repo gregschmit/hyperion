@@ -4,7 +4,6 @@ pub use super::_entities::tasks::{ActiveModel, Column, Entity, Model};
 use hron::Schedule;
 use jiff::Zoned;
 use loco_rs::prelude::*;
-use sea_orm::SqlErr;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
@@ -21,17 +20,10 @@ const INTERVAL_UNITS: [&str; 8] = [
     "min", "mins", "minute", "minutes", "hour", "hours", "hr", "hrs",
 ];
 
-/// m8r's own task. At its times m8r updates the dotfiles and the tools (see
-/// `crate::dotfiles`), so it has no command, no repo and no prompt. m8r keeps it by this
-/// name, and makes it where it's missing.
-pub const UPDATE_TOOLS: &str = "update tools";
-
-/// The schedule that m8r's own task starts with.
-pub const UPDATE_TOOLS_SCHEDULE: &str = "every day at 04:00";
-
 /// What a builtin task gets for a change that isn't the pages' to make.
-const BUILTIN: &str = "is a builtin task: m8r keeps it by its name. Only its schedule, and \
-                       whether it's enabled, change here.";
+const BUILTIN: &str = "is a builtin task: the dotfiles repo's m8r.toml declares it, and m8r \
+                       keeps it by its name. Only its schedule, and whether it's enabled, \
+                       change here.";
 
 /// Which of its repo's watchlist items a task's runs get.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,21 +242,6 @@ impl Declared {
         if self.name.is_empty() {
             return Some("it has no name, and each task needs one.".to_string());
         }
-        if self.name == UPDATE_TOOLS {
-            let more = self.category.is_some()
-                || self.action.is_some()
-                || self.max_items.is_some()
-                || self.repos.is_some()
-                || self.command.is_some()
-                || self.prompt.is_some();
-            if more {
-                return Some(
-                    "it's m8r's own task, which updates the tools. The file says only its \
-                     schedule, and whether it's enabled."
-                        .to_string(),
-                );
-            }
-        }
         let times = self.schedule.iter().flat_map(Lines::iter);
         if let Some(why) = times.map(parse).find_map(Result::err) {
             let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -355,13 +332,10 @@ impl Params {
             && paths(self) == paths(other)
     }
 
-    /// Why these can't be saved, if they can't. m8r's `own` task has no repo and no command.
-    fn problem(&self, own: bool) -> Option<String> {
+    /// Why these can't be saved, if they can't.
+    fn problem(&self) -> Option<String> {
         if self.name.trim().is_empty() {
             return Some("Give the task a name.".to_string());
-        }
-        if own {
-            return self.schedule.iter().find_map(|time| parse(time).err());
         }
         if Items::parse(&self.category).is_none() {
             return Some(
@@ -388,17 +362,13 @@ impl Params {
         db: &DatabaseConnection,
         task: Option<&Model>,
     ) -> ModelResult<Checked<Vec<repos::Model>>> {
-        let own = task.is_some_and(Model::is_own);
-        if let Some(problem) = self.problem(own) {
+        if let Some(problem) = self.problem() {
             return Ok(Err(problem));
         }
         let name = self.name.trim();
         let named = Entity::find().filter(Column::Name.eq(name)).one(db).await?;
         if named.is_some_and(|other| Some(other.id) != task.map(|task| task.id)) {
             return Ok(Err(format!("There's already a task \"{name}\".")));
-        }
-        if own {
-            return Ok(Ok(Vec::new()));
         }
         // Each repo once, however its path is written: two runs mustn't work in one clone.
         let mut repos: Vec<repos::Model> = Vec::new();
@@ -575,7 +545,7 @@ impl Model {
 
     /// Change the task: `params` are all that it has from you. Of a builtin task, the pages
     /// and the API change only the schedule, and whether it's enabled: m8r keeps it by its
-    /// name, and the rest is m8r's own to say, or the dotfiles repo's file's.
+    /// name, and the rest is for the dotfiles repo's file to say.
     ///
     /// # Errors
     /// When a query fails.
@@ -639,10 +609,7 @@ impl Model {
         } else {
             &repos
         };
-        // The run of m8r's own task is in no repo, so only "off" drops it.
-        if !task.is_own() || !task.enabled {
-            runs::Model::unqueue(db, task.id, waits_in).await?;
-        }
+        runs::Model::unqueue(db, task.id, waits_in).await?;
         let paths = repos.iter().map(|repo| repo.path.as_str());
         errors::Model::clear_task(db, task.id, paths).await?;
         Ok(Ok((task, repos)))
@@ -684,21 +651,17 @@ impl Model {
     }
 
     /// Remove task `id`, and its runs that wait with it: a queued run needs its task to
-    /// start. Its other runs stay in the history. A builtin task stays: m8r would make it
-    /// again.
+    /// start. Its other runs stay in the history. A builtin task stays: the dotfiles repo's
+    /// file declares it, and m8r would make it again.
     ///
     /// # Errors
     /// `ModelError::EntityNotFound` when there's no such task, or when a query fails.
     pub async fn remove(db: &DatabaseConnection, id: i64) -> ModelResult<Checked<()>> {
         let (task, _) = Self::find(db, id).await?;
         if task.builtin {
-            let cure = if task.is_own() {
-                "Turn it off to stop it."
-            } else {
-                "Take it out of m8r.toml first, or turn it off to stop it."
-            };
             return Ok(Err(format!(
-                "\"{}\" is a builtin task, and m8r keeps it. {cure}",
+                "\"{}\" is a builtin task, and m8r keeps it. Take it out of m8r.toml first, \
+                 or turn it off to stop it.",
                 task.name
             )));
         }
@@ -724,9 +687,6 @@ impl Model {
         params: &runs::Params,
     ) -> ModelResult<Checked<Vec<runs::Model>>> {
         let (task, repos) = Self::find(db, id).await?;
-        if task.is_own() {
-            return Ok(Ok(vec![runs::Model::queue_own(db, &task).await?]));
-        }
         let record = settings::Model::get(db).await?;
         let repos = match params.chosen(&record, &repos) {
             Ok(repos) => repos,
@@ -774,67 +734,9 @@ impl Model {
         lines(&self.schedule)
     }
 
-    /// m8r's own task (see `UPDATE_TOOLS`), once a tick has made it.
-    ///
-    /// # Errors
-    /// When the query fails.
-    pub async fn own(db: &DatabaseConnection) -> ModelResult<Option<Self>> {
-        let named = Entity::find().filter(Column::Name.eq(UPDATE_TOOLS));
-        Ok(named.filter(Column::Builtin.eq(true)).one(db).await?)
-    }
-
-    /// m8r's own task (see `UPDATE_TOOLS`). m8r makes it where it's missing, with a
-    /// schedule to start with: each tick sees to that, and no page does. A task of
-    /// someone's that has the name becomes m8r's, and keeps its schedule.
-    ///
-    /// # Errors
-    /// When a query fails.
-    pub async fn keep_own(db: &DatabaseConnection) -> ModelResult<Self> {
-        let named = |db| Entity::find().filter(Column::Name.eq(UPDATE_TOOLS)).one(db);
-        match named(db).await? {
-            Some(task) if task.builtin => Ok(task),
-            Some(task) => {
-                let txn = db.begin().await?;
-                task.run_in(&txn, &[]).await?;
-                runs::Model::unqueue(&txn, task.id, &[]).await?;
-                let mut own = task.into_active_model();
-                own.set(&Params {
-                    name: UPDATE_TOOLS.to_string(),
-                    schedule: own.schedule.clone().unwrap().as_str().into(),
-                    enabled: own.enabled.clone().unwrap(),
-                    ..Params::default()
-                });
-                own.builtin = Set(true);
-                let own = own.update(&txn).await?;
-                txn.commit().await?;
-                Ok(own)
-            }
-            None => {
-                let mut own = ActiveModel::new();
-                own.set(&Params {
-                    name: UPDATE_TOOLS.to_string(),
-                    schedule: UPDATE_TOOLS_SCHEDULE.into(),
-                    ..Params::default()
-                });
-                own.builtin = Set(true);
-                match own.insert(db).await {
-                    Ok(own) => Ok(own),
-                    // A page and a tick looked in the same moment: a name has one task.
-                    Err(err)
-                        if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) =>
-                    {
-                        named(db).await?.ok_or_else(|| ModelError::EntityNotFound)
-                    }
-                    Err(err) => Err(err.into()),
-                }
-            }
-        }
-    }
-
     /// The dotfiles repo's file declares these tasks, and no others. Each one is a builtin
     /// task with what the file says: a new one, or the task that has its name. A builtin
-    /// task that the file no longer declares is the pages' again, as it is. m8r's own task
-    /// stays, and takes its schedule from the file if the file says one.
+    /// task that the file no longer declares is the pages' again, as it is.
     ///
     /// It gives what's wrong with the tasks that it couldn't keep as the file says: a line
     /// for each.
@@ -847,23 +749,9 @@ impl Model {
     ) -> ModelResult<Vec<String>> {
         let mut problems = Vec::new();
         for task in declared {
-            let was = if task.name == UPDATE_TOOLS {
-                Some(Self::keep_own(db).await?)
-            } else {
-                let named = Entity::find().filter(Column::Name.eq(task.name.as_str()));
-                named.one(db).await?
-            };
-            let params = match &was {
-                Some(own) if own.is_own() => {
-                    let open = Changes {
-                        schedule: task.schedule.clone(),
-                        enabled: task.enabled,
-                        ..Changes::default()
-                    };
-                    Params::changed(&(own.clone(), Vec::new()), open)
-                }
-                was => task.params(was.as_ref()),
-            };
+            let named = Entity::find().filter(Column::Name.eq(task.name.as_str()));
+            let was = named.one(db).await?;
+            let params = task.params(was.as_ref());
             // Most looks find the task as the file says, and write nothing.
             if let Some(was) = was.as_ref().filter(|was| was.builtin) {
                 if was.says(db, &params).await? {
@@ -886,7 +774,6 @@ impl Model {
             .col_expr(Column::Builtin, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(chrono::Utc::now()))
             .filter(Column::Builtin.eq(true))
-            .filter(Column::Name.ne(UPDATE_TOOLS))
             .filter(Column::Name.is_not_in(names))
             .exec(db)
             .await?;
@@ -900,12 +787,6 @@ impl Model {
         Ok(now.same_but_open(params)
             && self.enabled == params.enabled
             && self.schedule == params.schedule.kept())
-    }
-
-    /// Whether this is m8r's own task, which updates the tools (see `UPDATE_TOOLS`).
-    #[must_use]
-    pub fn is_own(&self) -> bool {
-        self.builtin && self.name == UPDATE_TOOLS
     }
 
     /// Whether the task is on, and one of its times comes in the minute of `at`.

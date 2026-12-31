@@ -22,7 +22,7 @@
 use std::{
     collections::VecDeque,
     fmt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -94,22 +94,6 @@ const LAST_WORDS_LIMIT: Duration = Duration::from_secs(1);
 pub fn open(ctx: &AppContext, name: &str, command: &str) -> Result<Checked<Arc<Terminal>>> {
     let shell = Settings::from_context(ctx)?.shell;
     Ok(Terminals::of(ctx)?.open(&shell, name, command))
-}
-
-/// Open a terminal for m8r's own program with `args`, such as `task update`, and call it
-/// `name` on the pages. The program starts as the pages' process did: in its directory and
-/// with its environment, so it finds the same database. No login shell is between them, and
-/// what the program starts gets its login shell from the program (see `tools`).
-///
-/// # Errors
-/// When m8r's settings are missing.
-pub fn open_own(ctx: &AppContext, name: &str, args: &[&str]) -> Result<Checked<Arc<Terminal>>> {
-    let terminals = Terminals::of(ctx)?;
-    let program = terminals.program();
-    let said = std::iter::once("m8r").chain(args.iter().copied());
-    let command = said.collect::<Vec<_>>().join(" ");
-    let start = || start_own(&program, args);
-    Ok(terminals.open_with(name, &command, &program.to_string_lossy(), start))
 }
 
 /// A terminal's size, in characters.
@@ -189,7 +173,6 @@ pub struct Terminal {
     /// What the pages call it.
     pub name: String,
     /// The line that the login shell runs. Blank: the terminal is the login shell itself.
-    /// For m8r's own program, what a person would type to start it (see `open_own`).
     pub command: String,
     pub created_at: DateTimeWithTimeZone,
     printed: watch::Sender<Printed>,
@@ -415,9 +398,6 @@ struct Kept {
     terminals: Vec<Arc<Terminal>>,
     /// The pages stop: `close_all` closed the terminals, and none opens after it.
     stopped: bool,
-    /// m8r's own program, where it isn't the one that this process runs (see
-    /// `Terminals::with_program`).
-    program: Option<PathBuf>,
 }
 
 impl Terminals {
@@ -455,37 +435,11 @@ impl Terminals {
         kept.terminals.len() >= MAX && kept.terminals.iter().all(|one| one.ended().is_none())
     }
 
-    /// These terminals, with `program` for m8r's own program. A test's process runs the
-    /// test and not m8r, so it says which program stands in.
-    #[must_use]
-    pub fn with_program(self, program: PathBuf) -> Self {
-        self.kept().program = Some(program);
-        self
-    }
-
-    /// m8r's own program: the one that this process runs.
-    fn program(&self) -> PathBuf {
-        let said = self.kept().program.clone();
-        said.or_else(|| std::env::current_exe().ok())
-            .unwrap_or_default()
-    }
-
     /// Open a terminal that `shell`, the login shell, starts (see `open`).
     ///
     /// # Panics
     /// Outside a Tokio runtime: the terminal's pump is a task of it.
     pub fn open(&self, shell: &str, name: &str, command: &str) -> Checked<Arc<Terminal>> {
-        self.open_with(name, command, shell, || start(shell, command))
-    }
-
-    /// Open a terminal whose process `start` starts: the program `starter` with `command`.
-    fn open_with(
-        &self,
-        name: &str,
-        command: &str,
-        starter: &str,
-        start: impl FnOnce() -> pty_process::Result<(pty_process::Pty, Child)>,
-    ) -> Checked<Arc<Terminal>> {
         // Under the lock until the terminal is in the list, so the bound holds.
         let mut kept = self.kept();
         if kept.stopped {
@@ -498,8 +452,8 @@ impl Terminals {
                 "{MAX} terminals are open, and m8r keeps no more. Close one first."
             ));
         }
-        let (pty, child) = start()
-            .map_err(|error| format!("m8r couldn't start a terminal with {starter}: {error}"))?;
+        let (pty, child) = start(shell, command)
+            .map_err(|error| format!("m8r couldn't start a terminal with {shell}: {error}"))?;
         // Only now: a shell that didn't start costs no terminal its place.
         if let Some(ended) = ended.filter(|_| kept.terminals.len() >= MAX) {
             kept.terminals.remove(ended);
@@ -590,20 +544,6 @@ fn start(shell: &str, command: &str) -> pty_process::Result<(pty_process::Pty, C
     }
     // The process leads a session and a process group of its own, with the pseudo-terminal
     // as its controlling terminal.
-    let child = process.spawn(pts)?;
-    Ok((pty, child))
-}
-
-/// Start m8r's own `program` with `args` on a new pseudo-terminal, as the pages' process
-/// itself started: in its directory, with its environment.
-fn start_own(program: &Path, args: &[&str]) -> pty_process::Result<(pty_process::Pty, Child)> {
-    let (pty, pts) = pty_process::open()?;
-    pty.resize(Size::START.bounded())?;
-    let process = pty_process::Command::new(program)
-        .args(args)
-        .env("TERM", TERM)
-        .env("COLORTERM", COLORTERM)
-        .kill_on_drop(true);
     let child = process.spawn(pts)?;
     Ok((pty, child))
 }

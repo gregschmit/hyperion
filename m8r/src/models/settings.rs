@@ -1,7 +1,8 @@
 //! The settings record: one row that says who m8r is on its host. It has the name of the
 //! account that m8r runs as, the developer's dotfiles repo, the directory that a repo's path
-//! is from, the account's SSH key pair, the name that people reach m8r at, a limit on m8r's
-//! memory, and when the tools were last updated.
+//! is from, the account's SSH key pair, the name that people reach m8r at, and a limit on
+//! m8r's memory. The directory is the one that the dotfiles repo's `m8r.toml` says, and
+//! nobody sets it here (see `Model::keep_repos_in`).
 //!
 //! It isn't `crate::settings::Settings`. That one is the `settings:` block of the config
 //! file, which an install is given. The record is what the developer says in the pages.
@@ -27,7 +28,7 @@ use loco_rs::prelude::*;
 use serde::{Deserialize, Deserializer};
 use tokio::process::Command;
 
-use super::{errors, repos, tools, Checked};
+use super::{errors, repos, Checked};
 use crate::{dotfiles, settings::Settings};
 
 /// The id of the one row. The table's check takes no other.
@@ -54,14 +55,14 @@ const MEMORY_MAX: &str = "/sys/fs/cgroup/memory.max";
 /// rollback lets the next writer in before the files are back.
 static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// What changes on the record: only what's there. Nobody sets the key pair. m8r refuses a
-/// field that it doesn't know: a misspelled `repos_dir` would else change nothing.
+/// What changes on the record: only what's there. Nobody sets the key pair, and nobody
+/// sets `repos_dir` here: the dotfiles repo says it. m8r refuses a field that it doesn't
+/// know: a misspelled `dotfiles_repo` would else change nothing.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changes {
     pub username: Option<String>,
     pub dotfiles_repo: Option<String>,
-    pub repos_dir: Option<String>,
     pub fqdn: Option<String>,
     /// With no field, the limit stays. `null` takes it away, and so does the blank text
     /// that the page sends.
@@ -121,7 +122,6 @@ impl Limit {
 struct Kept {
     username: Option<String>,
     dotfiles_repo: Option<String>,
-    repos_dir: Option<String>,
     fqdn: Option<String>,
     memory_limit_gb: Option<Option<i64>>,
 }
@@ -138,7 +138,6 @@ impl Changes {
         };
         let dotfiles_repo = self.dotfiles_repo.as_deref().map(clone_source);
         let dotfiles_repo = dotfiles_repo.transpose()?;
-        let repos_dir = self.repos_dir.as_deref().map(whole_place).transpose()?;
         let fqdn = self.fqdn.as_deref().map(host_name).transpose()?;
         let memory_limit_gb = match &self.memory_limit_gb {
             Some(Some(limit)) => Some(limit.checked()?),
@@ -148,7 +147,6 @@ impl Changes {
         Ok(Kept {
             username,
             dotfiles_repo,
-            repos_dir,
             fqdn,
             memory_limit_gb,
         })
@@ -704,11 +702,52 @@ impl Model {
         ]
     }
 
-    /// Change the record: only what `changes` has. A change of `repos_dir` moves no clone,
-    /// and it can't make two repos one clone.
+    /// The repos are in `repos_dir` from now on: the `m8r.toml` of the dotfiles repo says
+    /// so (see `dotfiles`), and nothing else sets it. It moves no clone. This gives why the
+    /// record can't take the place, if it can't: two repos would be one clone, or a repo's
+    /// clone would be the checkout of the dotfiles repo.
     ///
-    /// Where m8r manages its account, the `m8r.toml` of the dotfiles repo can say where the
-    /// repos are. While it does, `repos_dir` takes no other value (see `dotfiles`).
+    /// # Errors
+    /// When a query fails.
+    pub async fn keep_repos_in(
+        db: &DatabaseConnection,
+        repos_dir: &str,
+    ) -> ModelResult<Checked<()>> {
+        let repos_dir = match whole_place(repos_dir) {
+            Ok(repos_dir) => repos_dir,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let _one = SAVING.lock().await;
+        let txn = db.begin().await?;
+        let mut placed = Self::get(&txn).await?.into_active_model();
+        placed.repos_dir = Set(repos_dir);
+        let record = placed.update(&txn).await?;
+        // A task starts a run in each of its repos at once, and a clone takes one.
+        if let Some((one, other)) = repos::Model::in_one_clone(&txn, &record).await? {
+            return Ok(Err(format!(
+                "With the repos dir {}, the repos {} and {} are one clone, and a clone is one \
+                 repo. Change or remove one of them first.",
+                record.repos_dir, one.path, other.path
+            )));
+        }
+        // The checkout of the dotfiles repo is m8r's to keep, and no repo's clone.
+        if let Some(repo) = repos::Model::at_dotfiles(&txn, &record).await? {
+            return Ok(Err(format!(
+                "With the repos dir {}, the checkout of the dotfiles repo is the clone of the \
+                 repo {}. m8r keeps the checkout itself, so remove that repo or change its \
+                 path first.",
+                record.repos_dir, repo.path
+            )));
+        }
+        txn.commit().await?;
+        tracing::info!(
+            repos_dir = record.repos_dir,
+            "The repos dir is what the dotfiles repo says"
+        );
+        Ok(Ok(()))
+    }
+
+    /// Change the record: only what `changes` has.
     ///
     /// Where m8r manages its account (`managed`), a blank username is the name that the
     /// account has, another name must be free for the account to take, and the files of the
@@ -730,22 +769,6 @@ impl Model {
             Ok(checked) => checked,
             Err(problem) => return Ok(Err(problem)),
         };
-        // The file of the dotfiles repo wins over the record, where m8r applies it.
-        let from_file = match (managed, &changes.repos_dir) {
-            (Some(managed), Some(_)) => {
-                dotfiles::repos_dir(&before, &managed.shell, &managed.home).await
-            }
-            _ => None,
-        };
-        if let (Some(from_file), Some(repos_dir)) = (from_file, &changes.repos_dir) {
-            if from_file != *repos_dir {
-                return Ok(Err(format!(
-                    "The dotfiles repo's {} says that the repos are in {from_file}, and the \
-                     file wins. Change the repos dir there.",
-                    dotfiles::FILE
-                )));
-            }
-        }
         if let (Some(managed), Some(username)) = (managed, changes.username.as_mut()) {
             if username.is_empty() {
                 username.clone_from(&managed.username);
@@ -761,7 +784,6 @@ impl Model {
 
         // Only what's there is written, so a change of one field keeps what the record has
         // in another. That's so for the files too: each has the name of its field.
-        let placed = changes.repos_dir.is_some();
         let has_file: Vec<&str> = [
             ("username", changes.username.is_some()),
             ("fqdn", changes.fqdn.is_some()),
@@ -777,16 +799,9 @@ impl Model {
                 .collect()
         };
         let mut changed = before.clone().into_active_model();
-        // The time of the last update of the tools is of one dotfiles repo. Another repo has
-        // had no update, and its first one is due.
-        let another = |repo: &String| *repo != before.dotfiles_repo;
-        if changes.dotfiles_repo.as_ref().is_some_and(another) {
-            changed.tools_updated_at = Set(None);
-        }
         for (column, value) in [
             (&mut changed.username, changes.username),
             (&mut changed.dotfiles_repo, changes.dotfiles_repo),
-            (&mut changed.repos_dir, changes.repos_dir),
             (&mut changed.fqdn, changes.fqdn),
         ] {
             if let Some(value) = value {
@@ -798,29 +813,17 @@ impl Model {
         }
         let txn = db.begin().await?;
         let record = changed.update(&txn).await?;
-        // What an update or a look said of one dotfiles repo says nothing of another: its
-        // errors end with the save, and a look raises again what's true of the new one.
-        // Each tool keeps what m8r asked it, and its error says that much.
+        // What m8r said of one dotfiles repo says nothing of another: its errors end with
+        // the save, and a look raises again what's true of the new one.
         if record.dotfiles_repo != before.dotfiles_repo {
-            for subject in [errors::DOTFILES, errors::FILE, errors::INSTALL] {
+            for subject in [
+                errors::DOTFILES,
+                errors::FILE,
+                errors::INSTALL,
+                errors::UPDATE,
+                errors::AUTH,
+            ] {
                 errors::Model::clear(&txn, subject).await?;
-            }
-            for tool in tools::Model::forget_errors(&txn).await? {
-                let problem = tool.problem();
-                errors::Model::set(&txn, &errors::tool(&tool.name), problem.as_deref()).await?;
-            }
-        }
-        // A task starts a run in each of its repos at once, and a clone takes one. The look
-        // is after the write: the database takes one writer at a time, so no save of a repo
-        // comes between the two. It's for each repos dir that comes, and not only for a new
-        // one: another request could have changed what this one read.
-        if placed {
-            if let Some((one, other)) = repos::Model::in_one_clone(&txn, &record).await? {
-                return Ok(Err(format!(
-                    "With the repos dir {}, the repos {} and {} are one clone, and a clone is \
-                     one repo. Change or remove one of them first.",
-                    record.repos_dir, one.path, other.path
-                )));
             }
         }
         // The checkout of the dotfiles repo is m8r's to keep, and no repo's clone. This
@@ -849,15 +852,10 @@ impl Model {
                 "dotfiles_repo",
                 record.dotfiles_repo != before.dotfiles_repo,
             ),
-            ("repos_dir", record.repos_dir != before.repos_dir),
             ("fqdn", record.fqdn != before.fqdn),
             (
                 "memory_limit_gb",
                 record.memory_limit_gb != before.memory_limit_gb,
-            ),
-            (
-                "tools_updated_at",
-                record.tools_updated_at != before.tools_updated_at,
             ),
         ]
         .into_iter()

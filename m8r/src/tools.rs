@@ -1,6 +1,5 @@
 //! What m8r runs from its user's environment: the commands of the runs, which start the
-//! agents, `gh` and `glab`, and the commands that the dotfiles repo declares (see
-//! `dotfiles`). A terminal starts the same way (see `terminals`).
+//! agents, `gh` and `glab`, and the commands of the dotfiles repo (see `dotfiles`). A terminal starts the same way (see `terminals`).
 //!
 //! Each one starts through the user's login shell, so it gets the `PATH` and the environment
 //! that the developer set up there. Any of them can be missing. It gets nothing of m8r's own
@@ -162,53 +161,6 @@ pub async fn ask(
         code: status.code(),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
-    })
-}
-
-/// Give `input` to `line`, a line for the shell, on its stdin, with `env` added to what a
-/// tool gets, and return what it printed. That's how a tool gets a secret: on no command
-/// line, and in no file.
-///
-/// # Errors
-/// When the shell can't start, or the line takes longer than `limit`.
-pub async fn give(
-    shell: &str,
-    line: &str,
-    dir: &Path,
-    env: &[(&str, &str)],
-    input: &str,
-    limit: Duration,
-) -> io::Result<Output> {
-    let mut child = login(shell)
-        .args(["-lc", line])
-        .envs(env.iter().copied())
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
-    let group = child.id();
-    let stdin = child.stdin.take();
-    let given = tokio::time::timeout(limit, async {
-        if let Some(mut stdin) = stdin {
-            // A line that reads nothing closes its end, and that's no failure of this.
-            let _ = stdin.write_all(input.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        }
-        child.wait_with_output().await
-    })
-    .await;
-    if let Some(group) = group {
-        signal_group(group, "-KILL").await;
-    }
-    let output =
-        given.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "gave no answer in time"))??;
-    Ok(Output {
-        code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }
 
@@ -396,10 +348,8 @@ async fn longer(file: &File, until: Option<u64>) {
 }
 
 /// Run `line`, a line for the shell, in `dir`, with `env` in its environment, and wait for
-/// it to end. An update of the tools runs its commands so (see `dotfiles`).
-///
-/// With `apart`, the line has no terminal and no input. With none, it has what m8r has:
-/// its terminal, where a person reads and answers, and so no time limit.
+/// it to end. It runs `apart`, with no terminal and no input. m8r runs the commands of the
+/// dotfiles repo so, and its clones (see `dotfiles` and `models::repos`).
 ///
 /// # Errors
 /// When the shell can't start.
@@ -407,24 +357,17 @@ pub async fn run_line(
     shell: &str,
     line: &str,
     dir: &Path,
-    apart: Option<Apart<'_>>,
+    apart: Apart<'_>,
     env: &[(&str, String)],
 ) -> io::Result<End> {
-    let mut command = login(shell);
-    command
-        .args(["-lc", line])
-        .current_dir(dir)
-        .envs(env.iter().map(|(name, value)| (name, value)));
-    let Some(apart) = apart else {
-        // In m8r's own process group: what the terminal sends to one, it sends to both.
-        let status = command.status().await?;
-        return Ok(End::Exited(status.code()));
-    };
     if apart.stop.came() {
         return Ok(End::Interrupted);
     }
     let until = apart.until()?;
-    let child = command
+    let child = login(shell)
+        .args(["-lc", line])
+        .current_dir(dir)
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::from(apart.output.try_clone()?))
         .stderr(Stdio::from(apart.output.try_clone()?))

@@ -328,7 +328,7 @@ async fn a_line_of_an_update_that_prints_more_than_it_may_ends_there() {
         stop: &mut stop,
     };
     let line = "head -c 1000 /dev/zero | tr '\\0' x";
-    let end = tools::run_line(&sandbox.shell(), line, &dir, Some(apart), &[]).await;
+    let end = tools::run_line(&sandbox.shell(), line, &dir, apart, &[]).await;
     assert_eq!(end.unwrap(), End::Exited(Some(0)));
     assert_eq!(length(), had + 1000);
 
@@ -346,7 +346,7 @@ async fn a_line_of_an_update_that_prints_more_than_it_may_ends_there() {
         stop: &mut stop,
     };
     let started = Instant::now();
-    let end = tools::run_line(&sandbox.shell(), &line, &dir, Some(apart), &[]).await;
+    let end = tools::run_line(&sandbox.shell(), &line, &dir, apart, &[]).await;
     let end = end.unwrap();
     assert_eq!(end, End::PrintedTooMuch);
     assert!(started.elapsed() < Duration::from_secs(3));
@@ -366,7 +366,7 @@ async fn a_line_of_an_update_that_prints_more_than_it_may_ends_there() {
         stop: &mut stop,
     };
     let line = "echo 0123456789abcdef";
-    let end = tools::run_line(&sandbox.shell(), line, &dir, Some(apart), &[]).await;
+    let end = tools::run_line(&sandbox.shell(), line, &dir, apart, &[]).await;
     assert_eq!(end.unwrap(), End::PrintedTooMuch);
     assert_eq!(length(), had + 2010);
     assert!(fs::read_to_string(&printed)
@@ -393,7 +393,7 @@ async fn a_line_of_an_update_prints_to_the_end_of_its_file_and_ends_at_its_limit
         most: None,
         stop: &mut stop,
     };
-    let end = tools::run_line(&sandbox.shell(), line, &dir, Some(apart), &env).await;
+    let end = tools::run_line(&sandbox.shell(), line, &dir, apart, &env).await;
     assert_eq!(end.unwrap(), End::Exited(Some(0)));
     assert_eq!(
         fs::read_to_string(&printed).unwrap(),
@@ -405,7 +405,7 @@ async fn a_line_of_an_update_prints_to_the_end_of_its_file_and_ends_at_its_limit
         most: None,
         stop: &mut stop,
     };
-    let end = tools::run_line(&sandbox.shell(), "exit 9", &dir, Some(apart), &[]).await;
+    let end = tools::run_line(&sandbox.shell(), "exit 9", &dir, apart, &[]).await;
     assert_eq!(end.unwrap(), End::Exited(Some(9)));
 
     // One that hangs is killed at the limit, with what it started.
@@ -422,14 +422,10 @@ async fn a_line_of_an_update_prints_to_the_end_of_its_file_and_ends_at_its_limit
         most: None,
         stop: &mut stop,
     };
-    let end = tools::run_line(&sandbox.shell(), &line, &dir, Some(apart), &[]).await;
+    let end = tools::run_line(&sandbox.shell(), &line, &dir, apart, &[]).await;
     assert_eq!(end.unwrap(), End::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(fs::read_to_string(&printed).unwrap().ends_with("started\n"));
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(!child.exists(), "what the line started outlived it");
-
-    // With no file, the line has what m8r has, which here is this test's own output.
-    let end = tools::run_line(&sandbox.shell(), "exit 4", &dir, None, &[]).await;
-    assert_eq!(end.unwrap(), End::Exited(Some(4)));
 }

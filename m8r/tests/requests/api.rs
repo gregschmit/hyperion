@@ -585,27 +585,34 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
         let why = refused["description"].as_str().unwrap();
         assert!(why.starts_with("The prompt doesn't compile."), "{why}");
 
-        // m8r keeps a builtin task by its name. Here that's m8r's own, which a tick makes.
-        // A change of its schedule, or of whether it's enabled, is all that it takes, and
+        // m8r keeps a builtin task by its name: the dotfiles repo's file declares it. A
+        // change of its schedule, or of whether it's enabled, is all that it takes, and
         // it stays.
-        let own = tasks::Model::keep_own(&ctx.db).await.unwrap();
-        let own_path = format!("{tasks}/{}", own.id);
-        let res = request.get(&own_path).authorization_bearer(&token).await;
+        let assets = format!("{here}/assets");
+        support::repo(&ctx.db, &assets, "").await;
+        let declared = tasks::Declared {
+            name: "nightly review".to_string(),
+            repos: Some(vec![assets.clone()]),
+            command: Some("cat".to_string()),
+            ..tasks::Declared::default()
+        };
+        let problems = tasks::Model::declare(&ctx.db, &[declared]).await;
+        assert_eq!(problems.unwrap(), Vec::<String>::new());
+        let kept = tasks::Entity::find().filter(tasks::Column::Name.eq("nightly review"));
+        let kept = kept.one(&ctx.db).await.unwrap().unwrap();
+        let kept_path = format!("{tasks}/{}", kept.id);
+        let res = request.get(&kept_path).authorization_bearer(&token).await;
         let (_, shown) = answer(&res);
         assert_eq!(
             (&shown["name"], &shown["builtin"], &shown["schedule"]),
-            (
-                &json!("update tools"),
-                &json!(true),
-                &json!(["every day at 04:00"])
-            )
+            (&json!("nightly review"), &json!(true), &json!([]))
         );
         assert_eq!(
             (&shown["command"], &shown["repos"]),
-            (&json!(""), &json!([]))
+            (&json!("cat"), &json!([assets]))
         );
         let res = request
-            .patch(&own_path)
+            .patch(&kept_path)
             .authorization_bearer(&token)
             .json(&json!({ "schedule": ["every sunday at 03:00"], "enabled": false }))
             .await;
@@ -623,25 +630,30 @@ async fn tasks_are_listed_added_changed_run_and_removed() {
                 &json!(true)
             )
         );
-        let builtin = "\"update tools\" is a builtin task: m8r keeps it by its name. Only its \
-                       schedule, and whether it's enabled, change here.";
+        let builtin = "\"nightly review\" is a builtin task: the dotfiles repo's m8r.toml \
+                       declares it, and m8r keeps it by its name. Only its schedule, and \
+                       whether it's enabled, change here.";
         for change in [
             json!({ "name": "nightly" }),
             json!({ "command": "apt upgrade" }),
-            json!({ "repos": [src] }),
+            json!({ "max_items": 3 }),
             json!({ "schedule": [], "prompt": "Do more." }),
         ] {
             let res = request
-                .patch(&own_path)
+                .patch(&kept_path)
                 .authorization_bearer(&token)
                 .json(&change)
                 .await;
             assert_eq!(answer(&res), bad_request(builtin), "{change}");
         }
-        let res = request.delete(&own_path).authorization_bearer(&token).await;
-        let stays = "\"update tools\" is a builtin task, and m8r keeps it. Turn it off to stop it.";
+        let res = request
+            .delete(&kept_path)
+            .authorization_bearer(&token)
+            .await;
+        let stays = "\"nightly review\" is a builtin task, and m8r keeps it. Take it out of \
+                     m8r.toml first, or turn it off to stop it.";
         assert_eq!(answer(&res), bad_request(stays));
-        let (kept, _) = tasks::Model::find(&ctx.db, own.id).await.unwrap();
+        let (kept, _) = tasks::Model::find(&ctx.db, kept.id).await.unwrap();
         assert_eq!(kept.schedule, "every sunday at 03:00");
         // "Run", with nothing more: the answer is the runs that wait, one for each repo, and
         // again the same ones.

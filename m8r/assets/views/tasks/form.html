@@ -10,22 +10,15 @@
 {% include "tasks/run_script.html" %}
 {% endif %}
 {% if has_problem %}<div class="problem"><pre>{{ problem }}</pre></div>{% endif %}
-{% if own %}
-<div class="setup" id="builtin">This is m8r's own task: its run updates the dotfiles and the
-  tools (see <a href="/tools">Tools</a>). m8r keeps it by its name, so it stays, and you change
-  its schedule and whether it's enabled{% if from_file %}, where the dotfiles repo's
-  <code>m8r.toml</code> doesn't say them{% endif %}. A run that was due while m8r was down, or
-  while runs were in progress, starts as soon as it can.</div>
-{% elif builtin %}
+{% if builtin %}
 <div class="setup" id="builtin">The dotfiles repo's <code>m8r.toml</code> declares this task, so
   m8r keeps it by its name: the file says all of it but the schedule and whether it's enabled,
-  and those too where it gives them. Change the rest in the file, and push it: the next update
-  of the tools takes it.</div>
+  and those too where it gives them. Change the rest in the file, and push it: m8r takes it once
+  the checkout has it.</div>
 {% endif %}
 <form method="post" action="{% if is_new %}/tasks{% else %}/tasks/{{ id }}{% endif %}">
   <label for="name">Name <small>what the task is for, in your words</small></label>
   <input type="text" id="name" name="name" value="{{ form.name }}" placeholder="nightly review" required{% if builtin %} disabled{% endif %}>
-{% if not own %}
 <fieldset class="plain"{% if builtin %} disabled{% endif %}>
 
   <label>Repos <small>where the command starts. A run starts in each, side by side.</small></label>
@@ -70,7 +63,6 @@
     priority order, with items that have an action first. 0 for all of them.</small></label>
   <input type="number" id="max_items" name="max_items" value="{{ form.max_items }}" min="0" step="1">
 </fieldset>
-{% endif %}
 
   <label for="schedule">Schedule <small>{% if schedule_from_file %}<code>m8r.toml</code> says it.
     {% endif %}in words, such as <code>every weekday at 06:00</code>,
@@ -85,7 +77,6 @@
     {% endif %}it runs at its times. Uncheck it to stop the task for a
     while: it then starts nothing by itself, and "Run" still works.</small></label>
   <input type="checkbox" id="enabled" name="enabled" value="true"{% if form.enabled %} checked{% endif %}{% if enabled_from_file %} disabled{% endif %}>
-{% if not own %}
 <fieldset class="plain"{% if builtin %} disabled{% endif %}>
 
   <label for="command">Command <small>the exact line that a run starts, in its repo, through the
@@ -104,12 +95,10 @@
     {% endfor %}
   </table>
 </fieldset>
-{% endif %}
 
   <p><button class="primary">Save</button> <a href="/tasks">Back</a></p>
 </form>
 
-{% if not own %}
 <h2>Compiled</h2>
 <p class="muted">The prompt as a run would get it now{% if compiled_in %} in
   <span class="mono">{{ compiled_in }}</span>{% endif %}, with the watchlist as it is
@@ -121,6 +110,5 @@
 <div class="problem"><pre>{{ compiled }}</pre></div>
 {% else %}
 <pre>{{ compiled }}</pre>
-{% endif %}
 {% endif %}
 {% endblock content %}

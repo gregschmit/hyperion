@@ -241,45 +241,6 @@ impl Model {
         Ok(runs)
     }
 
-    /// Queue the run of m8r's own `task`, which updates the tools (see
-    /// `tasks::UPDATE_TOOLS`): one run, in no repo and with no prompt. Where one waits
-    /// already, that's the one.
-    ///
-    /// # Errors
-    /// When a query fails.
-    pub async fn queue_own(db: &DatabaseConnection, task: &tasks::Model) -> ModelResult<Self> {
-        // As `queue`: two who ask at the same moment get one run.
-        let options = TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..TransactionOptions::default()
-        };
-        let txn = db.begin_with_options(options).await?;
-        if let Some(run) = Self::waiting_of(&txn, task.id).await? {
-            return Ok(run);
-        }
-        let mut run = ActiveModel::new();
-        run.task_id = Set(Some(task.id));
-        run.name = Set(task.name.clone());
-        run.repo = Set(String::new());
-        run.status = Set(Status::Queued.as_str().to_string());
-        let run = run.insert(&txn).await?;
-        txn.commit().await?;
-        Ok(run)
-    }
-
-    /// The run of task `task_id` that has waited the longest, if one waits.
-    ///
-    /// # Errors
-    /// When the query fails.
-    pub async fn waiting_of(db: &impl ConnectionTrait, task_id: i64) -> ModelResult<Option<Self>> {
-        Ok(Entity::find()
-            .filter(Column::Status.eq(Status::Queued.as_str()))
-            .filter(Column::TaskId.eq(task_id))
-            .order_by_asc(Column::Id)
-            .one(db)
-            .await?)
-    }
-
     /// Take back run `id`, which waits: it goes, and never starts. False for a run that has
     /// started: that one stays.
     ///
@@ -323,25 +284,16 @@ impl Model {
         Ok(())
     }
 
-    /// The run that has waited the longest. The run of m8r's own task isn't one of these:
-    /// it starts no command in a repo, and the tick takes it by itself (see `waiting_of`).
+    /// The run that has waited the longest.
     ///
     /// # Errors
     /// When the query fails.
     pub async fn next(db: &DatabaseConnection) -> ModelResult<Option<Self>> {
-        let own = tasks::Entity::find()
-            .filter(tasks::Column::Builtin.eq(true))
-            .filter(tasks::Column::Name.eq(tasks::UPDATE_TOOLS))
+        Ok(Entity::find()
+            .filter(Column::Status.eq(Status::Queued.as_str()))
+            .order_by_asc(Column::Id)
             .one(db)
-            .await?;
-        let mut queued = Entity::find().filter(Column::Status.eq(Status::Queued.as_str()));
-        if let Some(own) = own {
-            let others = Condition::any()
-                .add(Column::TaskId.is_null())
-                .add(Column::TaskId.ne(own.id));
-            queued = queued.filter(others);
-        }
-        Ok(queued.order_by_asc(Column::Id).one(db).await?)
+            .await?)
     }
 
     /// The runs that start next, together: the one that has waited the longest, and the other
@@ -400,16 +352,6 @@ impl ActiveModel {
         self.command = Set(task.command.clone());
         self.repo_id = Set(Some(repo.id));
         self.repo = Set(repo.path.clone());
-    }
-
-    /// The run of m8r's own task starts: it has no repo, no command and no input.
-    ///
-    /// # Errors
-    /// When the update fails: `DbErr::RecordNotUpdated` when the run is gone.
-    pub async fn started_own(mut self, db: &DatabaseConnection) -> ModelResult<Model> {
-        self.status = Set(Status::Running.as_str().to_string());
-        self.started_at = Set(Some(chrono::Utc::now().into()));
-        Ok(self.update(db).await?)
     }
 
     /// The run starts, with this input: what its command gets on stdin. It takes its task and

@@ -38,7 +38,7 @@ async fn tasks_are_added_changed_run_and_removed() {
         // What's missing is in the alert, on every page.
         assert!(
             page.contains(
-                r#"<strong><a href="/tasks/new">tasks</a>:</strong> There&#39;s no task of yours"#
+                r#"<strong><a href="/tasks/new">tasks</a>:</strong> There&#39;s no task, so nothing runs."#
             ),
             "{page}"
         );
@@ -1021,12 +1021,8 @@ async fn run_takes_a_repo_by_its_path_from_the_repos_dir() {
         let sandbox = Sandbox::new("run-repos-dir");
         let clones = sandbox.another_repo("clones");
         let clones = clones.to_string_lossy().into_owned();
-        let moved = record::Changes {
-            repos_dir: Some(clones.clone()),
-            ..record::Changes::default()
-        };
-        let moved = record::Model::change(&ctx.db, None, moved).await;
-        assert_eq!(moved.unwrap().unwrap().record.repos_dir, clones);
+        let moved = record::Model::keep_repos_in(&ctx.db, &clones).await;
+        moved.unwrap().unwrap();
         // m8r has each repo as its form saves it: by its path from the repos dir.
         for path in ["o/r", "o/s"] {
             sandbox.another_repo(&format!("clones/{path}"));

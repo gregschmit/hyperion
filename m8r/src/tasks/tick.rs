@@ -11,7 +11,7 @@ use loco_rs::prelude::*;
 use tokio::task::JoinSet;
 
 use crate::{
-    dotfiles::{self, Account, Alone, Limits, Way},
+    dotfiles::{self, Account, Limits},
     initializers::access,
     models::{
         errors, repos, runs, sessions, settings as record, sign_in_codes, tasks, watchlist_items,
@@ -37,11 +37,11 @@ impl Task for Tick {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "tick".to_string(),
-            detail: "Queue the tasks that are due, look at the repos and the tools, ask \
-                     the forges about the watchlist, update the tools when their time has \
-                     come, clone the repos that have no clone, and start the runs of the \
-                     task that has waited the longest. The scheduler runs this every \
-                     minute."
+            detail: "Queue the tasks that are due, look at the repos and the dotfiles repo, \
+                     ask the forges about the watchlist, set the account's environment up \
+                     from the dotfiles repo, clone the repos that have no clone, and start \
+                     the runs of the task that has waited the longest, after the dotfiles \
+                     repo's update. The scheduler runs this every minute."
                 .to_string(),
         }
     }
@@ -64,8 +64,8 @@ impl Task for Tick {
 
         queue_due(ctx, &now).await?;
 
-        // One tick at a time talks to the forges and asks the tools: a slow answer mustn't
-        // pile ticks up.
+        // One tick at a time talks to the forges and checks the sign-ins: a slow answer
+        // mustn't pile ticks up.
         let account = Account::of(ctx)?;
         if let Some(_checking) = lock(&settings.data.join("check.lock"))? {
             watchlist_items::Model::refresh(&ctx.db, &settings.shell).await?;
@@ -84,28 +84,28 @@ impl Task for Tick {
         // of them: one that comes between two commands ends the next one too.
         let stop = Stop::listen()?;
 
-        // The tools update here, where no run is in progress and none starts: an update
-        // changes what a run uses. It's the run of m8r's own task, and the runs that wait
-        // start after it.
-        let own = tasks::Model::keep_own(&ctx.db).await?;
-        let record = record::Model::get(&ctx.db).await?;
-        if dotfiles::updates(&record, &account) && dotfiles::due(&own, &record, &now) {
-            runs::Model::queue_own(&ctx.db, &own).await?;
-        }
-        if let Some(run) = runs::Model::waiting_of(&ctx.db, own.id).await? {
-            let alone = Alone {
-                limits: Limits::default(),
-                stop: stop.clone(),
-            };
-            // m8r was told to stop, so nothing more starts.
-            if update(ctx, &account, run, alone).await? || stop.came() {
-                return Ok(());
-            }
+        // The account gets its environment here, where no run is in progress and none
+        // starts: the clone of the dotfiles repo, and its install. The runs that wait start
+        // after it.
+        dotfiles::set_up(&ctx.db, &account, Limits::default(), &mut stop.clone()).await?;
+        if stop.came() {
+            return Ok(());
         }
 
         // A repo whose clone isn't there gets it here, for the same reason: no run starts in
-        // half a clone. The runs that wait start after it.
+        // half a clone.
         repos::Model::clone_missing(&ctx.db, &settings, &mut stop.clone()).await?;
+        if stop.came() {
+            return Ok(());
+        }
+
+        let batch = runs::Model::next_batch(&ctx.db).await?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+        // The dotfiles repo updates the environment before the runs start, and never under
+        // one. Its own command decides whether there's something to do.
+        dotfiles::update(&ctx.db, &account, Limits::default(), &mut stop.clone()).await?;
         if stop.came() {
             return Ok(());
         }
@@ -115,9 +115,9 @@ impl Task for Tick {
         // runs never work in the same clone at once.
         // They all get one look at the settings record: with a `repos_dir` that changed
         // between two looks, two of them could start in one clone.
-        let record = Arc::new(record);
+        let record = Arc::new(record::Model::get(&ctx.db).await?);
         let mut running = JoinSet::new();
-        for run in runs::Model::next_batch(&ctx.db).await? {
+        for run in batch {
             running.spawn(execute(
                 ctx.clone(),
                 settings.clone(),
@@ -140,7 +140,6 @@ impl Task for Tick {
 /// Take the lock file at `path`, or nothing if another process holds it. The lock goes when
 /// the file is dropped, or when the process dies.
 pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
-    // The file keeps its time, which says since when a lock is held (see `dotfiles::lock`).
     let file = File::options().create(true).append(true).open(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
@@ -149,66 +148,11 @@ pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Run the update of the tools as `run`, the run of m8r's own task: its page shows what
-/// the update prints as it comes, and keeps it. A step that failed makes the run one that
-/// failed, and the errors of the tools say what did. True: m8r was told to stop.
-async fn update(
-    ctx: &AppContext,
-    account: &Account,
-    run: runs::Model,
-    alone: Alone,
-) -> Result<bool> {
-    let started = run.into_active_model().started_own(&ctx.db).await;
-    let Some(run) = still_there(started)? else {
-        return Ok(false);
-    };
-    // The update writes its own file. The run's page reads the run's, which is that one
-    // for as long as the update takes.
-    let printed = account.settings.output_file(run.id);
-    let _ = fs::remove_file(&printed);
-    let _ = std::os::unix::fs::symlink(account.settings.update_file(), &printed);
-    let updated = dotfiles::update(&ctx.db, account, Way::Unattended(alone)).await;
-    let output = read_start(&account.settings.update_file());
-    let _ = fs::remove_file(&printed);
-    let (stopped, problem) = match updated {
-        Ok(Ok(outcome)) if outcome.stopped => (true, Some("m8r stopped".to_string())),
-        Ok(Ok(outcome)) => match outcome.problems.len() {
-            0 => (false, None),
-            failed => (
-                false,
-                Some(format!(
-                    "{failed} of the update's steps failed. The errors of the tools say which."
-                )),
-            ),
-        },
-        // No update started, so the file has the one before.
-        Ok(Err(why)) => {
-            let failed = run
-                .into_active_model()
-                .finished(&ctx.db, runs::Status::Failed, String::new(), why)
-                .await;
-            return still_there(failed).map(|_| false);
-        }
-        Err(err) => (false, Some(format!("m8r couldn't update the tools: {err}"))),
-    };
-    let status = if problem.is_some() {
-        runs::Status::Failed
-    } else {
-        runs::Status::Done
-    };
-    let finished = run
-        .into_active_model()
-        .finished(&ctx.db, status, output, problem.unwrap_or_default())
-        .await;
-    still_there(finished).map(|_| stopped)
-}
-
 /// Queue the runs of each task whose time has come: one for each of its repos. A time asks
-/// for nothing of its own, so they have no prompt. m8r's own task isn't one of these: its
-/// run is due by when the tools were last updated (see `dotfiles::due`).
+/// for nothing of its own, so they have no prompt.
 async fn queue_due(ctx: &AppContext, now: &Zoned) -> Result<()> {
     for (task, repos) in tasks::Model::list(&ctx.db).await? {
-        if task.is_due(now) && !task.is_own() {
+        if task.is_due(now) {
             runs::Model::queue(&ctx.db, &task, &repos, "").await?;
         }
     }

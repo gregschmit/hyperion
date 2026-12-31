@@ -9,7 +9,6 @@ use std::{
 use loco_rs::{boot::ServeParams, prelude::*};
 use m8r::{
     app::App,
-    dotfiles,
     models::settings::{self as record, Changes, Limit},
     restart::{Pending, Restart},
     settings::Settings,
@@ -93,8 +92,8 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
     tick.try_lock().unwrap();
     assert_eq!(
         restart.ask(db, &settings).await.unwrap().unwrap_err(),
-        "A run or an update of the tools is in progress, and a restart would end it. \
-         Restart m8r when nothing is in progress."
+        "m8r sets its account up, clones a repo or updates the account's environment, and \
+         a restart would end that. Restart m8r when nothing is in progress."
     );
     let review = start(db, queue(db, "review", "/a", "cat").await, "p").await;
     assert_eq!(
@@ -136,72 +135,6 @@ async fn a_restart_is_refused_while_a_run_is_in_progress() {
 
 #[tokio::test]
 #[serial]
-async fn a_restart_is_refused_while_a_command_of_a_tool_is_in_progress() {
-    let boot = boot_test::<App>().await.unwrap();
-    let db = &boot.app_context.db;
-    let sandbox = Sandbox::new("restart-tool");
-    let settings = managed(&sandbox, &boot.app_context);
-    let restart = Restart::default();
-
-    // A tool's Install or Update from its button runs in a terminal, which a restart
-    // ends. It holds the lock of the tools' updates, and no run lock: runs go on under it.
-    let command = dotfiles::lock(&settings).unwrap().unwrap();
-    assert_eq!(
-        restart.ask(db, &settings).await.unwrap().unwrap_err(),
-        "A run or an update of the tools is in progress, and a restart would end it. \
-         Restart m8r when nothing is in progress."
-    );
-    assert!(!restart.is_asked());
-    // The pages took no run lock for a restart that they refused.
-    let run_lock = File::create(settings.lock_file()).unwrap();
-    assert!(run_lock.try_lock().is_ok());
-    drop(run_lock);
-
-    // The command ends, and the restart comes.
-    drop(command);
-    assert_eq!(restart.ask(db, &settings).await.unwrap(), Ok(()));
-    assert!(restart.is_asked());
-}
-
-#[tokio::test]
-#[serial]
-async fn a_save_under_a_command_of_a_tool_waits_for_the_restart() {
-    let boot = boot_test::<App>().await.unwrap();
-    let db = &boot.app_context.db;
-    let sandbox = Sandbox::new("restart-save-tool");
-    // A place where m8r manages its account.
-    let mut ctx = sandbox.context(&boot.app_context, "cat");
-    ctx.config.settings.as_mut().unwrap()["managed"] = json!(true);
-    let settings = Settings::from_context(&ctx).unwrap();
-    let restart = Restart::default();
-
-    // A tool's Install works in its terminal, and holds the lock of the tools' updates.
-    let command = dotfiles::lock(&settings).unwrap().unwrap();
-    let limit = Changes {
-        memory_limit_gb: Some(Some(Limit::Number(8))),
-        ..Changes::default()
-    };
-    let saved = record::Model::change(db, None, limit).await;
-    let saved = saved.unwrap().unwrap();
-    assert!(saved.needs_restart);
-    // The record has the change, and its restart waits as it does under a run: m8r stays
-    // up, and the terminal with it.
-    let pending = restart.after_save(&ctx, &saved).await;
-    assert_eq!(pending.unwrap(), Pending::Waits);
-    assert!(!restart.is_asked());
-    let run_lock = File::create(settings.lock_file()).unwrap();
-    assert!(run_lock.try_lock().is_ok());
-    drop(run_lock);
-
-    // The command ends. The change still waits, for the Restart button, which works now.
-    drop(command);
-    assert_eq!(restart.pending(), Pending::Waits);
-    assert_eq!(restart.ask(db, &settings).await.unwrap(), Ok(()));
-    assert_eq!(restart.pending(), Pending::Now);
-}
-
-#[tokio::test]
-#[serial]
 async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
@@ -228,8 +161,8 @@ async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
         ..Changes::default()
     };
     // The page sends each field, changed or not: these change another field only.
-    let other = |repos_dir: &str| Changes {
-        repos_dir: Some(repos_dir.to_string()),
+    let other = |dotfiles_repo: &str| Changes {
+        dotfiles_repo: Some(dotfiles_repo.to_string()),
         fqdn: Some("m8r.example.com".to_string()),
         ..Changes::default()
     };
@@ -261,10 +194,10 @@ async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
         memory_limit_gb(None),
     ] {
         let restart = Restart::default();
-        let saved = save(other("/srv/clones")).await;
+        let saved = save(other("git@git.example.com:you/dotfiles.git")).await;
         let pending = restart.after_save(&ctx, &saved).await;
         assert_eq!(pending.unwrap(), Pending::No);
-        let saved = save(other("~/git")).await;
+        let saved = save(other("")).await;
         assert!(!saved.needs_restart);
 
         let saved = save(change.clone()).await;
@@ -283,7 +216,7 @@ async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
     let pending = restart.after_save(&ctx, &saved).await;
     assert_eq!(pending.unwrap(), Pending::Waits);
     drop(tick);
-    let saved = save(other("/srv/clones")).await;
+    let saved = save(other("git@git.example.com:you/dotfiles.git")).await;
     let pending = restart.after_save(&ctx, &saved).await;
     assert_eq!(pending.unwrap(), Pending::Waits);
     assert!(!restart.is_asked());
@@ -300,7 +233,7 @@ async fn a_save_that_changes_what_a_start_applies_asks_for_the_restart() {
     // from then on gets the same answer: m8r is on its way out.
     let lock = File::create(settings.lock_file()).unwrap();
     assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
-    let saved = save(other("~/git")).await;
+    let saved = save(other("")).await;
     let pending = restart.after_save(&ctx, &saved).await;
     assert_eq!(pending.unwrap(), Pending::Now);
 }

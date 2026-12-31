@@ -38,6 +38,13 @@ Try the mobile website while traveling before deciding whether to build an app.
       m8r's source. Tested in a VM, with a browser at a phone's width.
 - [ ] Do the same from a real phone, against a real forge.
 
+## Later — pick a task's agent
+
+- [ ] **Select the agent tool of a task,** in place of typing the whole
+      command with its arguments. The choices are the `tools` that the dotfiles
+      repo's `m8r.toml` lists, and m8r knows the command line of each. A full
+      command that I type myself must still work.
+
 ## Design questions, as decided
 
 ### What should persist?
@@ -49,14 +56,16 @@ identity) and the home (tool logins, clones, and unfinished work).
 ### Where should the environment be declared?
 
 In one database record, on the Settings page: the username, the FQDN, the
-memory limit, the dotfiles repo, and the directory for clones. Deployment
+memory limit, and the dotfiles repo. The dotfiles repo's `m8r.toml` says the
+directory for clones. Deployment
 configuration keeps the first start's username and FQDN, the agent's command,
 and extra Debian packages. A username change restarts m8r, moves the home, and
 leaves a link at the old path.
 
 ### How much should m8r know about each tool?
 
-Nothing. An `m8r.toml` in the dotfiles repo lists the tools, and for each one
-the commands that install it, update it, ask its version, sign it in, and ask
-whether it's signed in. The Tools page runs them in a terminal, and m8r runs
-the updates by itself at the file's time.
+Nothing. The dotfiles repo sees to its tools itself. Its `m8r.toml` names four
+commands: the ones that install the environment, update it, sign the tools in,
+and check that they're signed in. m8r runs the install after a clone and the
+update before runs start, and the Tools page runs each in a terminal. The file
+also lists the tools that an agent can be.

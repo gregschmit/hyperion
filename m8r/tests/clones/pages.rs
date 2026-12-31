@@ -60,7 +60,6 @@ impl Install {
             .env_clear()
             .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
             .env("LOCO_ENV", "production")
-            .env("LOCO_CONFIG_FOLDER", crate::support::production_config())
             .env("DATABASE_URL", self.database())
             .env("HOST", "https://m8r.example.com")
             // No secret: what a test says, in the form that m8r reads one in.

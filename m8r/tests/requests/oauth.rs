@@ -1306,7 +1306,7 @@ async fn a_connections_token_opens_the_mcp_endpoint_and_nothing_else() {
         let res = request
             .patch("/api/settings")
             .authorization_bearer(access_token)
-            .json(&json!({ "repos_dir": "/srv/clones" }))
+            .json(&json!({ "fqdn": "other.example.com" }))
             .await;
         assert_eq!(res.status_code(), 401);
         assert_eq!(res.json::<Value>()["description"], only_mcp);
