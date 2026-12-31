@@ -15,6 +15,7 @@ git
 jq
 python3
 speedtest-cli
+vim
 podman
 # podman's resolver for a container's network: m8r's container asks it for names.
 aardvark-dns
