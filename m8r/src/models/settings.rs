@@ -360,7 +360,7 @@ impl Managed {
 
     /// The name that people reach m8r at now, if `settings.url` is `https://` and a host
     /// name, and nothing more. A record with no `fqdn` takes it. An address with a port, a
-    /// path or a user stays in the environment: `https://<fqdn>` would be another address.
+    /// path or a user gives none: `https://<fqdn>` would be another address.
     fn fqdn(&self) -> Option<String> {
         let url = url::Url::parse(self.url.trim()).ok()?;
         let Some(url::Host::Domain(host)) = url.host() else {
@@ -911,7 +911,7 @@ impl Model {
     ///   another account has, which the account can never take. Another name stays: it's
     ///   the one that the developer saved, and the account gets it at the next start.
     /// - A blank `fqdn` takes the name that people reach m8r at, if `settings.url` has one.
-    ///   So the name that was only in the environment is in the record from then on.
+    ///   So a new m8r has the name that it started with in its record.
     /// - The files of the data directory say what the record says, for what starts m8r.
     /// - A record with no key pair takes the one in the home, which the forges may know. A
     ///   home with none gets a new one.

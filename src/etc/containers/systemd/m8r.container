@@ -31,8 +31,6 @@ GIDMap=0:1000000:65536
 # is new at each start.
 Volume=/var/lib/m8r/data:/data
 Volume=/var/lib/m8r/home:/home
-# Where m8r is reached, the account's first name, and the agent's command.
-EnvironmentFile=/etc/default/m8r
 # A task's times are on the router's clock.
 Timezone=local
 

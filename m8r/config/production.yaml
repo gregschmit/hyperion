@@ -2,7 +2,8 @@
 # when X is unset, which is better than running with a development secret.
 #
 # The variables this file needs: M8R_SECRET, HOST, DATABASE_URL and M8R_DATA. m8r's image
-# (see ../Containerfile) sets the last two, and BINDING and M8R_MANAGED.
+# (see ../Containerfile) sets the last two, and BINDING and M8R_MANAGED. Its entrypoint sets
+# the first two, from the data directory (see ../container/entrypoint).
 
 logger:
   enable: true

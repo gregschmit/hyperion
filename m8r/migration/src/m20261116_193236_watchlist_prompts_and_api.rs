@@ -86,9 +86,8 @@ impl MigrationTrait for Migration {
         // A schedule says when in words, and hron reads the cron expressions that are there.
         rename_column(m, "schedules", "cron", "hron").await?;
         // A schedule has a command of its own, and a run keeps a copy. Until now, each run
-        // started the agent's command from the settings: production has it in M8R_AGENT, and
-        // development's is `cat`.
-        let agent = std::env::var("M8R_AGENT").unwrap_or_else(|_| "cat".to_string());
+        // started the one command of the settings, which this migration can't read: the rows
+        // get development's, `cat`.
         for table in ["schedules", "runs"] {
             add_column(
                 m,
@@ -100,7 +99,7 @@ impl MigrationTrait for Migration {
             m.exec_stmt(
                 Query::update()
                     .table(Alias::new(table))
-                    .value(Alias::new("command"), agent.as_str())
+                    .value(Alias::new("command"), "cat")
                     .to_owned(),
             )
             .await?;

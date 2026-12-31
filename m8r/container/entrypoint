@@ -6,10 +6,12 @@
 # nothing can become it.
 #
 # The account has uid and gid 1000, and the developer's own username: the first line of
-# /data/username, which m8r writes, or else the name that the account had at the last start,
-# or else $M8R_USERNAME, or else "m8r". Its home is /home/<username>. m8r's address is
-# https://<name>, with the name in the first line of /data/fqdn, which m8r writes too, or
-# else $HOST. /data and /home are directories of the host. All else is new at each start.
+# /data/username, or else the name that the account had at the last start, or else "m8r". Its
+# home is /home/<username>. m8r's address is https://<name>, with the name in the first line
+# of /data/fqdn. m8r writes both files from its settings. For a new m8r, what installs it may
+# write them first, and the first start takes them into the settings. With no name in
+# /data/fqdn, m8r has no public address until the Settings page gets one. /data and /home are
+# directories of the host. All else is new at each start.
 
 set -eu
 
@@ -87,13 +89,12 @@ fi
 last=$(first_line $MADE)
 if ! free "$last"; then last=""; fi
 name=$(first_line /data/username)
-# With no name there, the account keeps the one that it has: $M8R_USERNAME is for the first
-# start, and the home would move back to that name.
-name=${name:-${last:-${M8R_USERNAME:-m8r}}}
+# With no name there, the account keeps the one that it has.
+name=${name:-${last:-m8r}}
 if ! free "$name"; then
-  echo "m8r: the username in /data/username, or else in M8R_USERNAME, can't be the account's" \
-    "name: lowercase letters, digits, \".\", \"-\" and \"_\", and not a user that the image" \
-    "has. The account is \"${last:-m8r}\"." >&2
+  echo "m8r: the username in /data/username can't be the account's name: lowercase letters," \
+    "digits, \".\", \"-\" and \"_\", and not a user that the image has. The account is" \
+    "\"${last:-m8r}\"." >&2
   name=${last:-m8r}
 fi
 home=/home/$name
@@ -131,24 +132,26 @@ write $MADE "$name"
 
 # The secret signs the sessions' cookies, the share links and the runs' tokens, and seals the
 # sign-in codes and the refresh tokens, so a new one ends them all.
-if [ -z "${M8R_SECRET:-}" ]; then
-  M8R_SECRET=$(first_line /data/secret)
-  if [ -z "$M8R_SECRET" ]; then
-    echo "m8r: new secret in /data/secret"
-    M8R_SECRET=$(head -c 64 /dev/urandom | base64 -w0)
-    (umask 077 && write /data/secret "$M8R_SECRET")
-  fi
-  export M8R_SECRET
+M8R_SECRET=$(first_line /data/secret)
+if [ -z "$M8R_SECRET" ]; then
+  echo "m8r: new secret in /data/secret"
+  M8R_SECRET=$(head -c 64 /dev/urandom | base64 -w0)
+  (umask 077 && write /data/secret "$M8R_SECRET")
 fi
+export M8R_SECRET
 
-# Where m8r is reached, for its links and for what belongs to a name (passkeys, connections).
-# The name in m8r's settings rules. With none there, HOST is as the container got it.
+# Where m8r is reached, for its links and for what belongs to a name (passkeys, connections):
+# the name in m8r's settings. With none there, m8r goes by its own address in the container,
+# and the Settings page takes the name (FQDN).
 fqdn=$(line /data/fqdn)
 if host_name "$fqdn"; then
   export HOST="https://$fqdn"
-elif [ -e /data/fqdn ] || [ -L /data/fqdn ]; then
-  echo "m8r: /data/fqdn isn't a file with a host name in its first line, so m8r's address" \
-    "is ${HOST:-not set}, from the container's environment." >&2
+else
+  export HOST=http://localhost:5150
+  if [ -e /data/fqdn ] || [ -L /data/fqdn ]; then
+    echo "m8r: /data/fqdn isn't a file with a host name in its first line, so m8r goes by" \
+      "$HOST. m8r writes the file again from its settings: then start it again (m8r restart)." >&2
+  fi
 fi
 
 # What a login gives. m8r hands these on to a run's command, and starts it through the shell.

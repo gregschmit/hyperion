@@ -77,8 +77,9 @@ On hyperion, [install](../install) does m8r's part, as root (`sudo ./install`). 
 
 - builds the image, `localhost/m8r`, from the [Containerfile](Containerfile): m8r, which the
   build compiles, on a Debian with what a developer's tools expect. The host needs no Rust;
-- writes the settings, `/etc/default/m8r`, once: your username is the account's name there;
 - makes the directories that the container keeps, `/var/lib/m8r/data` and `/var/lib/m8r/home`;
+- gives a new m8r its first two settings: the name that nginx serves it at, and your
+  username for the account;
 - starts the container, `m8r.service`, and a copy of the database each day,
   `m8r-backup.timer`.
 
@@ -109,10 +110,9 @@ nothing to do: it starts no agent until you give it work. Your part, in this ord
 
 4. Set up the account, in the pages. Each step is under **Settings**, but the last two:
 
-   1. **The username.** The Settings page shows the account's name. It's `M8R_USERNAME` of
-      `/etc/default/m8r`, until you save another on that page. The save restarts m8r at
-      once, which takes some seconds. The file keeps the name that it has: from then on,
-      the settings say the name.
+   1. **The username.** The Settings page shows the account's name: your own, which
+      `install` gave the new m8r. To change it, save another on that page. The save
+      restarts m8r at once, which takes some seconds.
    2. **The SSH key.** Copy the SSH public key from the Settings page, and add it to your
       account on each forge that m8r clones from or pushes to.
    3. **The tools.** Your dotfiles repo brings them. Give its address on the Settings page,
@@ -129,8 +129,8 @@ nothing to do: it starts no agent until you give it work. Your part, in this ord
       a prompt (see [Agents](#agents)). The first agent is the default one.
 
    The account has no `sudo`, and only its home stays from one start of the container to the
-   next. So a tool installs into the home. For a Debian package, name it in `M8R_PACKAGES`
-   in `/etc/default/m8r`, and run `sudo ./install`: the image then has it.
+   next. So a tool installs into the home. For a Debian package, add it to the list in the
+   [Containerfile](Containerfile), and run `sudo ./install`: the image then has it.
 
    For all else that the home needs, a [terminal](#terminals) in the pages is a shell of the
    account, and so is this, on the host:
@@ -1029,8 +1029,7 @@ logo and web manifest, and what an OAuth client needs before it has a token (see
   sign someone in must come from m8r's own page as well.
 - **Rotating the secret** ends every session, share link and sign-in code, and the token of
   each run in progress. Delete `/var/lib/m8r/data/secret` and run `m8r restart`: the
-  container makes a new one as it starts. If `M8R_SECRET` is in `/etc/default/m8r`, that one
-  counts and not the file: change it there. Enrolled passkeys and API tokens remain. A
+  container makes a new one as it starts. Enrolled passkeys and API tokens remain. A
   connection ends at its next refresh, within the hour for a client in use: the secret seals
   each refresh token. Connect each client again. Only a secret that someone else may have
   needs this. A lost device doesn't: do what **Removing a passkey** says above. The one
@@ -1333,8 +1332,8 @@ then has the wrong owner).
 5. Load the firewall and the site, as in "Deploying", step 2. The new site sends requests
    to the container, and passes a WebSocket on to m8r, which a terminal's page needs.
 
-6. Run `sudo ./install`. It builds the image, which takes a few minutes, writes
-   `/etc/default/m8r` with your username and m8r's address in it, for the first start, and
+6. Run `sudo ./install`. It builds the image, which takes a few minutes, gives the new m8r
+   your username and its name for the first start (see [On hyperion](#on-hyperion)), and
    starts the container. Before that start, it copies the database to `/var/lib/m8r/backup`.
    The new m8r migrates the database as it starts. From here on, an enabled task starts at
    its time, with the tools that the account's home has.
@@ -1623,8 +1622,7 @@ hand in the database. Update when no run is in progress, as for every update.
   or after it. The tasks that the file declared stay, as tasks of the pages, and nothing of
   one is closed to the form any more. The error `m8r.toml tasks` is gone, and the migration
   clears an open one.
-- **`M8R_AGENT` does nothing.** Take its line out of `/etc/default/m8r`. A new task starts
-  with the default agent.
+- **`M8R_AGENT` does nothing.** A new task starts with the default agent.
 - **Tokens and connections:** the scopes `watchlist_items`, `tasks` and `runs` are
   `git_items`, `agent_tasks` and `agent_task_runs`. The migration renames them in the tokens
   and the connections that you have, so they cover what they did. Two scopes are new:
@@ -1659,6 +1657,23 @@ line with the agent's model and effort. A task whose agent's prompt starts with
 `{{ m8r_prompt }}` gets that at the start of its own prompt again. The rest of an agent's
 prompt is lost, and so are the agents and every session. The runs that the update dropped
 don't come back.
+
+### No settings file on the host
+
+Nothing reads `/etc/default/m8r` now. m8r's settings are on its Settings page, and the
+container gets no environment from the host. Update as for every update, and then remove
+the file: `sudo rm /etc/default/m8r`. What its lines said:
+
+- **`HOST` and `M8R_USERNAME`** were the first start's values. The settings have both since
+  that start, as FQDN and Username, so nothing changes. A new box gets them from `install`
+  (see [On hyperion](#on-hyperion)).
+- **`M8R_PACKAGES`** is gone. A Debian package that a tool needs goes in the list in the
+  [Containerfile](Containerfile). If the file named packages, add them there before the
+  update.
+- **`M8R_SECRET`** in the file counts no more: the secret is the one in
+  `/var/lib/m8r/data/secret`. If the file had one, write it to that file before the update,
+  as its one line. If you don't, m8r makes a new secret, and every session, share link and
+  connection ends.
 
 ### Every update
 
@@ -1695,8 +1710,8 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
 - **The account.** The container starts in its [entrypoint](container/entrypoint), as its
   root. The entrypoint makes the account, with uid 1000 and bash as its login shell, and then
   becomes it for good: from then on nothing in the container is root, and nothing can become
-  root. There's no `sudo`. The account's name is your username: `M8R_USERNAME` in the
-  settings, until m8r writes another to `/var/lib/m8r/data/username`. Its home is
+  root. There's no `sudo`. The account's name is your username: the one on the Settings
+  page, which m8r writes to `/var/lib/m8r/data/username`. Its home is
   `/home/<username>`. When the name changes, m8r ends, the container starts again, and the
   entrypoint moves the home and leaves a link at the old path.
 - **On the host, the account is nobody.** The container has ids of its own. Its root is uid
@@ -1706,21 +1721,19 @@ The app is in `m8r/` in this repo, and its host files are in `src/` like everyth
   progress), and `/var/lib/m8r/home`, which is `/home`. All else in the container comes from
   the image, new at each start.
 - **The image** is a Debian with git, a C compiler, Python and the like (see the
-  [Containerfile](Containerfile)), and m8r. `install` builds it. `M8R_PACKAGES` in the
-  settings adds Debian packages. `install` asks for Debian's newest base image each time,
-  and builds on it: that is how the packages in the image get their updates.
-- **The settings** are in `/etc/default/m8r`, which `install` writes once and then leaves to
-  you: where m8r is reached (`HOST`), the account's name (`M8R_USERNAME`), and the packages
-  (`M8R_PACKAGES`). They are the container's environment. After a change, run `m8r restart`.
-  `HOST` and `M8R_USERNAME` are the first start's values: m8r then keeps the name that it's
-  reached at (FQDN) and the username on its Settings page, and those rule. The container
-  reads them at each start, from `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`,
-  which m8r writes. m8r takes the name from a `HOST` that is `https://` and a name, and no
-  more. A `HOST` with a port or a path stays m8r's address until the Settings page has an
-  FQDN.
+  [Containerfile](Containerfile)), and m8r. `install` builds it. A Debian package that a tool
+  needs goes in the Containerfile's list. `install` asks for Debian's newest base image each
+  time, and builds on it: that is how the packages in the image get their updates.
+- **The settings** are m8r's own, on its Settings page. No file of the host sets one, and
+  the container gets no environment from the host. Two of them count before m8r is up: the
+  name that it's reached at (FQDN) and the account's name (Username). m8r writes those to
+  `/var/lib/m8r/data/fqdn` and `/var/lib/m8r/data/username`, and the container reads them at
+  each start. On a box with no data directory yet, `install` writes both files once, with
+  `m8r.schmit.net` and your username: the first start takes them into the settings. With no
+  name in `fqdn`, m8r goes by `http://localhost:5150` until the Settings page has an FQDN.
 - **The secret** signs the sessions' cookies, the share links and the agents' tokens, and
   seals the sign-in codes and the refresh tokens. The entrypoint makes it at the first start, in
-  `/var/lib/m8r/data/secret`. `M8R_SECRET` in the container's environment takes its place.
+  `/var/lib/m8r/data/secret`.
 - **Limits.** The container's memory limit is the one on m8r's Settings page (Memory limit
   GB), or else 62.5% of the router's memory. m8r writes it to
   `/var/lib/m8r/data/memory_limit_gb`, and the unit reads it before each start of the

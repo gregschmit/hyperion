@@ -174,42 +174,20 @@ install_sudoers() {
 # with a sign-in code (`m8r code`) and adds a task. An m8r that runs something older than what
 # is here starts again, unless a run is in progress or waits.
 install_m8r() {
-  local defaults=/etc/default/m8r
+  local data=/var/lib/m8r/data
   local image=localhost/m8r
   # The build's name, until `m8r restart` makes it the image that the container runs.
   local next=localhost/m8r:next
   local m8r="$REPO/src/usr/bin/m8r"
-  local username packages base out status started fresh file new
+  local username first base out status started fresh file new
 
   # Without podman (see pkglist), skip it (e.g. in test/run).
   if ! command -v podman >/dev/null; then return; fi
 
-  # This box's settings, which are the developer's to change: written once, and then left alone.
-  if [ ! -e "$defaults" ]; then
-    echo "m8r:         new settings in $defaults"
-    username=${SUDO_USER:-m8r}
-    if [ "$username" = root ]; then username=m8r; fi
-    # For root alone: the developer may keep a secret here (M8R_SECRET).
-    install -m 600 /dev/null "$defaults"
-    cat >"$defaults" <<EOF
-# m8r's settings on this box: the environment of m8r's container (see
-# /etc/containers/systemd/m8r.container, and $REPO/m8r/config/production.yaml for what m8r
-# reads). install wrote this file once, and leaves your changes alone. Plain NAME=value lines:
-# no quotes, and comments only on their own lines. After a change, run \`m8r restart\`.
-
-# Where m8r is reached. When this is https:// and a name, and no more (no port, no path), m8r
-# takes the name into its settings at its first start (FQDN, on the Settings page). From then
-# on that one rules, and a change here does nothing. nginx serves the name (see
-# nginx/conf.d/m8r.schmit.net.conf).
-HOST=https://m8r.schmit.net
-# The name of the account that m8r and its agents run as in the container, at its first
-# start. From then on the Settings page rules here too.
-M8R_USERNAME=$username
-# More Debian packages for the image, with spaces between them: what your tools need and the
-# image lacks (see $REPO/m8r/Containerfile). After a change, run install.
-M8R_PACKAGES=
-EOF
-  fi
+  # Only a box with no data directory yet gets the first values below: from the first start
+  # on, the container's account can put anything in that directory.
+  first=""
+  if [ ! -e "$data" ]; then first=1; fi
 
   # What the container keeps (see m8r.container): m8r's data, and the homes. Its root is
   # 1000000 here, and its account 1001000. The copies of the database are the account's too,
@@ -217,13 +195,25 @@ EOF
   # its copies.
   install -d -o root -g root -m 755 /var/lib/m8r
   install -d -o 1000000 -g 1000000 -m 755 /var/lib/m8r/home
-  install -d -o 1001000 -g 1001000 -m 700 /var/lib/m8r/data
+  install -d -o 1001000 -g 1001000 -m 700 "$data"
   install -d -o 1001000 -g 1001000 -m 700 /var/lib/m8r/backup
+
+  # m8r's settings say where it's reached and what its account is called, and write both to
+  # files here, which the container reads as it starts (see m8r/container/entrypoint). A new
+  # m8r starts with the name that nginx serves (see nginx/conf.d/m8r.schmit.net.conf) and
+  # with your username. Its Settings page changes both.
+  if [ -n "$first" ]; then
+    username=${SUDO_USER:-m8r}
+    if [ "$username" = root ]; then username=m8r; fi
+    echo "m8r:         new, as $username at m8r.schmit.net"
+    echo m8r.schmit.net >"$data/fqdn"
+    echo "$username" >"$data/username"
+    chown 1001000:1001000 "$data/fqdn" "$data/username"
+  fi
 
   if ! podman image exists "$image"; then
     echo "Building:    m8r's image, which takes a few minutes the first time"
   fi
-  packages=$(sed -n 's/^M8R_PACKAGES=//p' "$defaults" | tail -n 1)
   # Debian's updates reach the image with a newer base image: ask its registry for one. With
   # no answer (no internet, or the registry is down), the build uses the one that is here.
   base=$(sed -n 's/^FROM \([^ ]*\)$/\1/p' "$REPO/m8r/Containerfile" | tail -n 1)
@@ -234,8 +224,7 @@ EOF
   # goes below, and the build's cache with it. The build is $next, and not yet the image
   # that the container starts with: `m8r restart` sees to that, after it copied the database.
   if ! out=$(podman build --network host --target build --tag "$image-build" "$REPO/m8r" 2>&1 &&
-    podman build --network host --tag "$next" --build-arg "M8R_PACKAGES=$packages" \
-      "$REPO/m8r" 2>&1); then
+    podman build --network host --tag "$next" "$REPO/m8r" 2>&1); then
     echo "ERROR: m8r's image didn't build:" >&2
     echo "$out" | tail -n 40 >&2
     exit 1
@@ -248,14 +237,14 @@ EOF
   systemctl enable -q --now m8r-backup.timer
 
   # The container is as new as what is here if it runs this build, and if it started after the
-  # last change to its units and its settings.
+  # last change to its units.
   started=$(podman container inspect --format '{{.State.StartedAt.Unix}}' m8r 2>/dev/null || true)
   fresh=$started
   if [ "$(podman container inspect --format '{{.Image}}' m8r 2>/dev/null)" != \
     "$(podman image inspect --format '{{.Id}}' "$next")" ]; then
     fresh=""
   fi
-  for file in "$defaults" "$REPO"/src/etc/containers/systemd/m8r.*; do
+  for file in "$REPO"/src/etc/containers/systemd/m8r.*; do
     if [ -n "$fresh" ] && [ "$(stat -c %Y "$file")" -gt "$started" ]; then fresh=""; fi
   done
   if [ -n "$fresh" ]; then
